@@ -10,7 +10,6 @@ import { join, resolve } from 'node:path';
 // either browser journey failing; image replacement during the journey; or a
 // stale result must not produce a passing browser qualification.
 describe('default browser qualification', () => {
-  const verifier = resolve(import.meta.dirname, '../release/verify-browser-qualification.mjs');
   const source = 'a'.repeat(40);
   const appDigest = `sha256:${'b'.repeat(64)}`;
   const operatorDigest = `sha256:${'c'.repeat(64)}`;
@@ -18,14 +17,15 @@ describe('default browser qualification', () => {
   const app = `${repo}:candidate-0.1.107-${source}@${appDigest}`;
   const operator = `${repo}:candidate-operator-0.1.107-${source}@${operatorDigest}`;
 
-  async function run(options: { failure?: string; profile?: string; stale?: boolean } = {}) {
+  async function run(options: { failure?: string; image?: string; profile?: string; stale?: boolean } = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'or3-browser-qualification-'));
     try {
       const deploy = join(dir, 'or3-cloud-candidate'); const scripts = join(dir, 'scripts');
       await mkdir(join(deploy, '.or3-cloud'), { recursive: true });
       await mkdir(join(dir, 'package/assets'), { recursive: true }); await mkdir(scripts);
-      await copyFile(verifier, join(scripts, 'verify-browser-qualification.mjs'));
-      await copyFile(resolve(import.meta.dirname, '../release/browser-process.mjs'), join(scripts, 'browser-process.mjs'));
+      for (const name of ['verify-browser-qualification.mjs', 'browser-process.mjs', 'qualification.mjs', 'managed-qualification.mjs']) {
+        await copyFile(resolve(import.meta.dirname, '../release', name), join(scripts, name));
+      }
       await writeFile(join(deploy, '.env'), 'fixture=1\n');
       await writeFile(join(deploy, '.or3-cloud/state.json'), JSON.stringify({ schemaVersion: 1, mode: 'local', appVersion: '0.1.107', imageDigest: appDigest, image: options.failure === 'candidate-ref' ? app : `${repo}@${appDigest}`, deploymentId: 'd'.repeat(32), composeProject: 'fixture', port: 3017 }));
       await writeFile(join(dir, 'package/package.json'), JSON.stringify({ name: '@or3/cloud', version: '0.1.107', or3Cloud: { imageDigest: appDigest, operatorImageDigest: operatorDigest, sourceRevision: options.failure === 'package' ? '0'.repeat(40) : source } }));
@@ -43,7 +43,7 @@ describe('default browser qualification', () => {
       await chmod(docker, 0o755);
       const output = join(dir, 'browser.json');
       if (options.stale) await writeFile(output, 'stale');
-      const result = spawnSync('node', [join(scripts, 'verify-browser-qualification.mjs'), '--deployment', deploy, '--image', app, '--operator', operator, '--profile', options.profile ?? 'basic-sqlite-fs', '--source-sha', source, '--run-id', '123', '--candidate-digest', appDigest, '--operator-digest', operatorDigest, '--tarball', tarball, '--qualification-out', output], { cwd: dir, env: { ...process.env, GITHUB_ACTIONS: options.failure === 'not-runner' ? 'false' : 'true', RUNNER_TEMP: options.failure === 'wrong-runner-path' ? join(dir, 'other') : dir, PATH: `${dir}:${process.env.PATH}`, TRACE: trace, CALLS: calls, CADDYFILE: caddyfile, OR3_SMOKE_CADDYFILE: caddyfile, OR3_SMOKE_ARTIFACT_DIR: join(dir, 'artifacts'), FAIL: options.failure ?? '' }, encoding: 'utf8', timeout: 20_000 });
+      const result = spawnSync('node', [join(scripts, 'verify-browser-qualification.mjs'), '--deployment', deploy, '--image', options.image ?? app, '--operator', operator, '--profile', options.profile ?? 'basic-sqlite-fs', '--source-sha', source, '--run-id', '123', '--candidate-digest', appDigest, '--operator-digest', operatorDigest, '--tarball', tarball, '--qualification-out', output], { cwd: dir, env: { ...process.env, GITHUB_ACTIONS: options.failure === 'not-runner' ? 'false' : 'true', RUNNER_TEMP: options.failure === 'wrong-runner-path' ? join(dir, 'other') : dir, PATH: `${dir}:${process.env.PATH}`, TRACE: trace, CALLS: calls, CADDYFILE: caddyfile, OR3_SMOKE_CADDYFILE: caddyfile, OR3_SMOKE_ARTIFACT_DIR: join(dir, 'artifacts'), FAIL: options.failure ?? '' }, encoding: 'utf8', timeout: 20_000 });
       return { status: result.status, stderr: result.stderr, output: existsSync(output) ? await readFile(output, 'utf8') : null, trace: existsSync(trace) ? (await readFile(trace, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)) : [], sha, deploy: await realpath(deploy), dir };
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
@@ -70,8 +70,13 @@ describe('default browser qualification', () => {
   });
 
   it('refuses the unfinished Clerk browser path and stale output', async () => {
-    const wrong = await run({ profile: 'clerk-sqlite-s3' });
-    expect(wrong.status).not.toBe(0); expect(wrong.trace).toEqual([]); expect(wrong.output).toBeNull();
+    for (const image of [app, app.replace('candidate-', 'candidate-clerk-s3-')]) {
+      const wrong = await run({ profile: 'clerk-sqlite-s3', image });
+      expect(wrong.status).not.toBe(0);
+      expect(wrong.stderr).toContain('requires the pinned Basic candidate');
+      expect(wrong.trace).toEqual([]);
+      expect(wrong.output).toBeNull();
+    }
     const stale = await run({ stale: true });
     expect(stale.status).not.toBe(0); expect(stale.output).toBe('stale');
   });

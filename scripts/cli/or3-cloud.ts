@@ -37,6 +37,7 @@ import {
 } from '../../shared/cloud/wizard/install-plan';
 import { readLastSessionId, readSession } from '../../shared/cloud/wizard/store';
 import { runDoctorChecks } from './or3-cloud-doctor';
+import { parseFlags, toBooleanFlag, toStringFlag, type CliFlags } from './flags';
 import {
     detectPackageManager,
     parsePackageManager,
@@ -48,51 +49,14 @@ import type {
     WizardStep,
 } from '../../shared/cloud/wizard/types';
 
-type CliFlags = {
-    [key: string]: string | boolean | undefined;
-};
-
 type PromptNavigation = 'nav-back' | 'nav-next';
 const NAV_BACK: PromptNavigation = 'nav-back';
 const NAV_NEXT: PromptNavigation = 'nav-next';
 const WIZARD_OWNED_ENV_KEY_SET = new Set<string>(WIZARD_OWNED_ENV_KEYS);
 let hasLoggedInvalidWizardModeWarning = false;
 
-function parseFlags(args: string[]): { command: string; rest: string[]; flags: CliFlags } {
-    const [command = 'help', ...restArgs] = args;
-    const rest: string[] = [];
-    const flags: CliFlags = {};
-
-    for (let index = 0; index < restArgs.length; index += 1) {
-        const value = restArgs[index];
-        if (!value.startsWith('--')) {
-            rest.push(value);
-            continue;
-        }
-        const key = value.slice(2);
-        const next = restArgs[index + 1];
-        if (!next || next.startsWith('--')) {
-            flags[key] = true;
-            continue;
-        }
-        flags[key] = next;
-        index += 1;
-    }
-
-    return { command, rest, flags };
-}
-
-function toStringFlag(flags: CliFlags, key: string): string | undefined {
-    const value = flags[key];
-    return typeof value === 'string' ? value : undefined;
-}
-
-function toBooleanFlag(flags: CliFlags, key: string): boolean {
-    return flags[key] === true;
-}
-
-function hasFlag(flags: CliFlags, key: string): boolean {
-    return Object.prototype.hasOwnProperty.call(flags, key);
+function strictFlag(flags: CliFlags): boolean | undefined {
+    return Object.hasOwn(flags, 'strict') ? toBooleanFlag(flags, 'strict') : undefined;
 }
 
 function resolvePackageManagerFlag(flags: CliFlags) {
@@ -834,7 +798,7 @@ async function runUiInit(flags: CliFlags): Promise<void> {
 async function runFastInit(flags: CliFlags): Promise<void> {
     const api = new Or3CloudWizardApi();
     const dryRun = toBooleanFlag(flags, 'dry-run');
-    const strict = hasFlag(flags, 'strict') ? toBooleanFlag(flags, 'strict') : undefined;
+    const strict = strictFlag(flags);
     const instanceDir = toStringFlag(flags, 'instance-dir') ?? process.cwd();
     const envFile =
         (toStringFlag(flags, 'env-file') as '.env' | '.env.local') ?? '.env';
@@ -996,7 +960,7 @@ async function runInit(flags: CliFlags): Promise<void> {
     const prompt = new Prompt();
     const manualMode = toBooleanFlag(flags, 'manual');
     const dryRun = toBooleanFlag(flags, 'dry-run');
-    const strict = hasFlag(flags, 'strict') ? toBooleanFlag(flags, 'strict') : undefined;
+    const strict = strictFlag(flags);
     const autoInstallDependencies =
         toBooleanFlag(flags, 'enable-install') ||
         process.env.OR3_WIZARD_ENABLE_INSTALL === '1';
@@ -1566,7 +1530,7 @@ async function runValidate(flags: CliFlags, isDoctor = false): Promise<void> {
         instanceDir: process.cwd(),
         envFile,
     });
-    const strict = hasFlag(flags, 'strict') ? toBooleanFlag(flags, 'strict') : undefined;
+    const strict = strictFlag(flags);
     let config: ReturnType<typeof validateEnvConfig>['cloudConfig'] | null = null;
     let configOk = true;
 
@@ -1674,7 +1638,8 @@ async function runDeploy(flags: CliFlags): Promise<void> {
 }
 
 async function main(): Promise<void> {
-    const { command, rest, flags } = parseFlags(process.argv.slice(2));
+    const [command = 'help', ...args] = process.argv.slice(2);
+    const { rest, flags } = parseFlags(args);
 
     try {
         switch (command) {

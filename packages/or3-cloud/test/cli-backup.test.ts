@@ -5,24 +5,20 @@ import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, 
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { createSandbox, sha256 } from './process-harness';
+import { createBackup, createSandboxScope, inProcess, sha256 } from './process-harness';
 import type { Sandbox } from './process-harness';
 import { assertFilesystemPayloadHash } from '../src/backup/restore';
+import { parseEnv, serializeEnv } from '../src/deployment/env';
 import { writeBackupAuthentication } from '../src/backup/manifests';
 import { assertInspectionProfile, inspectCanonicalReferences, HISTORY_MIGRATIONS, QUALIFIED_MIGRATIONS, readBackupInventory } from '../../../scripts/docker/backup-inspect.mjs';
 
 // Each test drives several real CLI processes.
 setDefaultTimeout(30_000);
 
-const sandboxes: Sandbox[] = [];
+const { sandbox, cleanup } = createSandboxScope();
 const temporaryRoots: string[] = [];
-async function sandbox(options?: Parameters<typeof createSandbox>[0]) {
-  const created = await createSandbox(options);
-  sandboxes.push(created);
-  return created;
-}
 afterEach(async () => {
-  await Promise.all(sandboxes.splice(0).map((entry) => entry.cleanup()));
+  await cleanup();
   await Promise.all(temporaryRoots.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
 
@@ -65,7 +61,6 @@ test('restore refuses authenticated but invalid archived operator settings befor
 });
 
 test('restore preserves an operator file made valid by its archived environment override', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   const fixture = await sandbox();
   const content = JSON.stringify({ schemaVersion: 1, files: { storage: { capacityWarningPercent: 98, capacityCriticalPercent: 90 } } });
   await writeFile(join(fixture.directory, '.env'), serializeEnv({ ...fixture.env, OR3_STORAGE_CAPACITY_WARNING_PERCENT: '85' }), { mode: 0o600 });
@@ -81,7 +76,6 @@ test('restore preserves an operator file made valid by its archived environment 
 // A mixed or contradictory auth profile cannot be certified as the supported
 // Basic/SQLite/filesystem backup merely because its storage selector is fs.
 test('backup refuses an unsupported or inconsistent auth profile before journaling', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   for (const auth of [{ AUTH_PROVIDER: 'clerk', OR3_AUTH_PROVIDER: 'clerk' }, { AUTH_PROVIDER: 'basic-auth', OR3_AUTH_PROVIDER: 'clerk' }]) {
     const fixture = await sandbox();
     await writeFile(join(fixture.directory, '.env'), serializeEnv({ ...fixture.env, ...auth }), { mode: 0o600 });
@@ -107,7 +101,6 @@ test('backup refuses an unsupported or inconsistent auth profile before journali
 // can activate another provider even while the canonical fields say sqlite/fs.
 // A disabled provider also makes the intended inspection contract ambiguous.
 test('backup refuses effective runtime profile overrides before journaling', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   const changes = [
     { NUXT_STORAGE_PROVIDER: 's3' }, { OR3_STORAGE_PROVIDER: 's3' },
     { NUXT_SYNC_PROVIDER: 'convex' }, { NUXT_AUTH_PROVIDER: 'clerk' },
@@ -495,15 +488,6 @@ test('restore counts allocated bytes it will reclaim while keeping backup payloa
   expect((await fixture.readState()).incompleteOperation).toBeUndefined();
 });
 
-async function createBackup(fixture: Sandbox) {
-  const before = await fixture.backupIds();
-  const result = await fixture.cli(['backup']);
-  expect(result.exitCode, result.output).toBe(0);
-  const created = (await fixture.backupIds()).filter((entry) => !before.includes(entry));
-  expect(created).toHaveLength(1);
-  return created[0];
-}
-
 // Failure inventory: empty, unchecked safety snapshots, reference-only,
 // missing vault/assets, tampered and future-dated backups must not make a
 // monitor believe recovery is available.
@@ -872,9 +856,7 @@ test('restore requires --yes, an existing authenticated backup, and a clean depl
 // anything, otherwise a fresh empty vault could silently lose saved secrets.
 test('restore refuses missing vault custody before recording or mutating anything', async () => {
   const fixture = await sandbox();
-  const backup = await fixture.cli(['backup']);
-  expect(backup.exitCode, backup.output).toBe(0);
-  const [backupId] = await fixture.backupIds();
+  const backupId = await createBackup(fixture);
   const stateBefore = await fixture.readStateText();
   const envBefore = await fixture.readEnvText();
   await fixture.reset();
@@ -1281,33 +1263,68 @@ crossDevice('a tampered export fails direct purge eligibility verification', asy
 // must use captured bytes after restart; progress/terminal writes must never
 // discard a verified artifact or its recovery journal. Exercise the production
 // commands with the same fake Docker processes as the CLI cases above.
-async function inProcess(fixture: Sandbox, run: () => Promise<unknown>) {
-  const previous = process.env.PATH;
-  process.env.PATH = `${join(fixture.root, 'bin')}:${previous}`;
-  try { return await run(); }
-  finally {
-    process.env.PATH = previous;
-    for (const key of Object.keys(lifecycleFaults)) delete lifecycleFaults[key as keyof typeof lifecycleFaults];
-  }
-}
-
-// The staged S3 lane exercises future recovery internals while public recovery
-// remains gated for legacy state; only this child replaces that one guard.
-async function stagedS3Recovery(fixture: Sandbox) {
-  const envModule = new URL('../src/deployment/env.ts', import.meta.url).href;
-  const command = new URL('../src/commands/recover.ts', import.meta.url).href;
-  const script = `import { mock } from 'bun:test'; const original = await import(${JSON.stringify(envModule)}); mock.module(${JSON.stringify(envModule)}, () => ({ ...original, assertLegacyManagedProfile: () => {} })); const { recoverCommand } = await import(${JSON.stringify(command)}); try { await recoverCommand(process.cwd(), {restore:true,yes:true}); } catch (error) { console.error(error.message); process.exitCode = 1; }`;
-  const child = Bun.spawn([process.execPath, '-e', script], { cwd: fixture.directory, env: process.env, stdout: 'pipe', stderr: 'pipe' });
-  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  return { stdout, stderr, output: stdout + stderr, exitCode };
-}
-
 import { createBackup as captureBackup } from '../src/backup/create';
 import { backupCommand } from '../src/commands/backup';
 import { recoverCommand } from '../src/commands/recover';
 import { lifecycleFaults } from '../src/lifecycle-faults';
 import { streamCommandToFile, streamFileToCommand } from '../src/runtime/command-runner';
 import type { BackupProgress } from '../src/deployment/contracts';
+
+function s3Env(fixture: Sandbox, auth: 'basic-auth' | 'clerk' = 'basic-auth'): Record<string, string> {
+  const clerk = auth === 'clerk';
+  const base = clerk ? { ...fixture.env, AUTH_PROVIDER: 'clerk', OR3_AUTH_PROVIDER: 'clerk' } : fixture.env;
+  return {
+    ...base,
+    NUXT_PUBLIC_STORAGE_PROVIDER: 's3',
+    OR3_STORAGE_S3_ENDPOINT: clerk ? 'https://source.example.invalid' : 'https://storage.example.invalid',
+    OR3_STORAGE_S3_REGION: 'us-east-1',
+    OR3_STORAGE_S3_BUCKET: clerk ? 'source-bucket' : 'fixture-bucket',
+    OR3_STORAGE_S3_KEY_PREFIX: 'prefix/',
+    OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id',
+    OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret',
+  };
+}
+
+async function writeS3Source(fixture: Sandbox, auth: 'basic-auth' | 'clerk') {
+  const env = s3Env(fixture, auth);
+  await writeFile(join(fixture.directory, '.env'), serializeEnv(env), { mode: 0o600 });
+  return env;
+}
+
+function s3Target(source: Record<string, string>) {
+  return { ...source, OR3_STORAGE_S3_ENDPOINT: 'https://target.example.invalid', OR3_STORAGE_S3_BUCKET: 'target-bucket' };
+}
+
+// Each invocation gets a fresh process. Recovery replaces just the legacy
+// profile guard. The other staged commands replace the two backup profile
+// guards. Public CLI calls in the same tests keep all production checks.
+async function stagedS3Command(fixture: Sandbox, ...args: ['restore', string] | ['rollback'] | ['update'] | ['recover']) {
+  const [operation, backupId] = args;
+  const recovery = operation === 'recover';
+  const guards = new URL(recovery ? '../src/deployment/env.ts' : '../src/backup/references.ts', import.meta.url);
+  const overrides = recovery
+    ? 'assertLegacyManagedProfile: () => {}'
+    : 'assertSupportedBackupProfile: () => {}, assertBackupSourceProfile: async () => {}';
+  const command = new URL(`../src/commands/${operation}.ts`, import.meta.url);
+  const commandArgs = {
+    restore: [{ yes: true }, [backupId]],
+    rollback: [{ yes: true }],
+    update: [{}],
+    recover: [{ restore: true, yes: true }],
+  };
+  const script = `
+    import { mock } from 'bun:test';
+    const guards = ${JSON.stringify(guards.href)};
+    const original = await import(guards);
+    mock.module(guards, () => ({ ...original, ${overrides} }));
+    const { ${operation}Command } = await import(${JSON.stringify(command.href)});
+    try { await ${operation}Command(process.cwd(), ...${JSON.stringify(commandArgs[operation])}); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }
+  `;
+  const child = Bun.spawn([process.execPath, '-e', script], { cwd: fixture.directory, env: process.env, stdout: 'pipe', stderr: 'pipe' });
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { stdout, stderr, output: stdout + stderr, exitCode };
+}
 
 // Incomplete S3 configuration and public managed commands must still refuse
 // before mutation while the complete recovery lifecycle is unavailable.
@@ -1331,10 +1348,8 @@ test('safety snapshots refuse incomplete S3 storage before service mutation', as
 });
 
 test('internal S3 safety snapshot records references offline without sending credentials to helpers', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   const fixture = await sandbox();
-  const env = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://storage.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'fixture-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
-  await writeFile(join(fixture.directory, '.env'), serializeEnv(env), { mode: 0o600 });
+  const env = await writeS3Source(fixture, 'basic-auth');
   await inProcess(fixture, async () => {
     const result = await captureBackup(fixture.directory, fixture.state, env, { restartAfter: false, safetySnapshot: true });
     expect(result.manifest).toMatchObject({ schemaVersion: 2, storage: 's3', remote: { kind: 's3-reference-v1', sha256: sha256('fixture-remote-inventory') } });
@@ -1417,10 +1432,8 @@ test('restored database verification checks the selected profile with real SQLit
 // authenticate a schema-2 backup after offline verification. Public managed
 // commands remain gated until restore and rollback are integrated.
 test('internal S3 capture restarts before transfer and removes failed artifacts', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   const fixture = await sandbox();
-  const env = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://storage.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'fixture-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
-  await writeFile(join(fixture.directory, '.env'), serializeEnv(env), { mode: 0o600 });
+  const env = await writeS3Source(fixture, 'basic-auth');
   const stages: string[] = [];
   await inProcess(fixture, async () => {
     const result = await captureBackup(fixture.directory, fixture.state, env, { onProgress: progress => { stages.push(progress.stage); } });
@@ -1448,12 +1461,10 @@ test('internal S3 capture restarts before transfer and removes failed artifacts'
 // The public restore command remains gated until its complete journal path is
 // integrated and qualified; this exercises the shared restore operation only.
 test('internal S3 restore requires remote objects before and after startup', async () => {
-  const { serializeEnv, parseEnv } = await import('../src/deployment/env');
   const { restoreBackupData } = await import('../src/backup/restore');
   const fixture = await sandbox();
-  const source = { ...fixture.env, AUTH_PROVIDER: 'clerk', OR3_AUTH_PROVIDER: 'clerk', NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://source.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'source-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
-  const target = { ...source, OR3_STORAGE_S3_ENDPOINT: 'https://target.example.invalid', OR3_STORAGE_S3_BUCKET: 'target-bucket' };
-  await writeFile(join(fixture.directory, '.env'), serializeEnv(source), { mode: 0o600 });
+  const source = await writeS3Source(fixture, 'clerk');
+  const target = s3Target(source);
   await inProcess(fixture, async () => {
     const { markPending, updatePending } = await import('../src/deployment/state-store');
     await markPending(fixture.directory, fixture.state, { id: 'test-history-restore', operation: 'restore', phase: 'target-mutating', startedAt: new Date().toISOString() });
@@ -1496,11 +1507,9 @@ test('internal S3 restore requires remote objects before and after startup', asy
 // refuse missing objects; restoring a pre-mutation byte-preservation snapshot
 // must warn about known missing objects instead of abandoning local recovery.
 test('internal S3 reference restore checks original bucket and distinguishes safety recovery', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   const { restoreBackupData, restorePreMutationSnapshot } = await import('../src/backup/restore');
   const fixture = await sandbox();
-  const env = { ...fixture.env, AUTH_PROVIDER: 'clerk', OR3_AUTH_PROVIDER: 'clerk', NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://source.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'source-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
-  await writeFile(join(fixture.directory, '.env'), serializeEnv(env), { mode: 0o600 });
+  const env = await writeS3Source(fixture, 'clerk');
   await inProcess(fixture, async () => {
     const { markPending, updatePending } = await import('../src/deployment/state-store');
     await markPending(fixture.directory, fixture.state, { id: 'test-history-restore', operation: 'restore', phase: 'target-mutating', startedAt: new Date().toISOString() });
@@ -1554,11 +1563,9 @@ test('internal S3 reference restore checks original bucket and distinguishes saf
 // path may stop the app, and a failed check must leave the journal untouched.
 test('S3 restore preflight reconciles copies and refuses incomplete references before journaling', async () => {
   const { preflightRemoteRestore } = await import('../src/backup/remote');
-  const { serializeEnv } = await import('../src/deployment/env');
   const fixture = await sandbox();
-  const source = { ...fixture.env, AUTH_PROVIDER: 'clerk', OR3_AUTH_PROVIDER: 'clerk', NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://source.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'source-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
-  const target = { ...source, OR3_STORAGE_S3_ENDPOINT: 'https://target.example.invalid', OR3_STORAGE_S3_BUCKET: 'target-bucket' };
-  await writeFile(join(fixture.directory, '.env'), serializeEnv(source), { mode: 0o600 });
+  const source = await writeS3Source(fixture, 'clerk');
+  const target = s3Target(source);
   await inProcess(fixture, async () => {
     const full = await captureBackup(fixture.directory, fixture.state, source);
     const ref = await captureBackup(fixture.directory, fixture.state, source, { safetySnapshot: true });
@@ -1590,22 +1597,13 @@ test('S3 restore preflight reconciles copies and refuses incomplete references b
 // switch: the child mocks the temporary public profile and source gates. All other
 // source, backup, Docker and state behavior follows the process harness.
 test('staged S3 restore records additive counts and preserves the journal after startup failure', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   const fixture = await sandbox();
-  const source = { ...fixture.env, AUTH_PROVIDER: 'clerk', OR3_AUTH_PROVIDER: 'clerk', NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://source.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'source-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
-  const target = { ...source, OR3_STORAGE_S3_ENDPOINT: 'https://target.example.invalid', OR3_STORAGE_S3_BUCKET: 'target-bucket' };
-  await writeFile(join(fixture.directory, '.env'), serializeEnv(source), { mode: 0o600 });
+  const source = await writeS3Source(fixture, 'clerk');
+  const target = s3Target(source);
   await inProcess(fixture, async () => {
     const backup = await captureBackup(fixture.directory, fixture.state, source);
     await writeFile(join(fixture.directory, '.env'), serializeEnv(target), { mode: 0o600 });
-    const refs = new URL('../src/backup/references.ts', import.meta.url).href;
-    const command = new URL('../src/commands/restore.ts', import.meta.url).href;
-    const script = `import { mock } from 'bun:test'; const original = await import(${JSON.stringify(refs)}); mock.module(${JSON.stringify(refs)}, () => ({ ...original, assertSupportedBackupProfile: () => {}, assertBackupSourceProfile: async () => {} })); const { restoreCommand } = await import(${JSON.stringify(command)}); try { await restoreCommand(process.cwd(), {yes:true}, [${JSON.stringify(backup.backupId)}]); } catch (error) { console.error(error.message); process.exitCode = 1; }`;
-    const invoke = async () => {
-      const child = Bun.spawn([process.execPath, '-e', script], { cwd: fixture.directory, env: process.env, stdout: 'pipe', stderr: 'pipe' });
-      const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-      return { stdout, stderr, exitCode };
-    };
+    const invoke = () => stagedS3Command(fixture, 'restore', backup.backupId);
     const before = await fixture.readStateText();
     await fixture.reset();
     await fixture.configure({ failures: [{ match: 'remote-objects.mjs reconcile', message: 'fixture transfer failure' }] });
@@ -1634,7 +1632,7 @@ test('staged S3 restore records additive counts and preserves the journal after 
     const gatedRecovery = await fixture.cli(['recover', '--restore', '--yes']);
     expect(gatedRecovery.exitCode).not.toBe(0);
     expect((await fixture.readState()).incompleteOperation).toBeDefined();
-    const recovered = await stagedS3Recovery(fixture);
+    const recovered = await stagedS3Command(fixture, 'recover');
     expect(recovered.exitCode, recovered.output).toBe(0);
     expect(recovered.output).toMatch(/missing.*S3 objects/i);
     expect((await fixture.readState()).incompleteOperation).toBeUndefined();
@@ -1642,10 +1640,8 @@ test('staged S3 restore records additive counts and preserves the journal after 
 });
 
 test('staged S3 rollback refuses missing references and preserves post-start failure for recovery', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   const fixture = await sandbox();
-  const env = { ...fixture.env, AUTH_PROVIDER: 'clerk', OR3_AUTH_PROVIDER: 'clerk', NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://source.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'source-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
-  await writeFile(join(fixture.directory, '.env'), serializeEnv(env), { mode: 0o600 });
+  const env = await writeS3Source(fixture, 'clerk');
   await inProcess(fixture, async () => {
     const point = await captureBackup(fixture.directory, fixture.state, env, { safetySnapshot: true });
     const state = { ...fixture.state, rollback: { appVersion: point.manifest.appVersion, image: point.manifest.image, imageDigest: point.manifest.imageDigest, backupId: point.backupId, createdAt: point.manifest.createdAt } };
@@ -1655,14 +1651,7 @@ test('staged S3 rollback refuses missing references and preserves post-start fai
     expect(gated.exitCode).not.toBe(0);
     expect(gated.stderr).toContain('Unsupported offline backup inspection provider profile');
     expect(await fixture.traceText()).not.toMatch(DESTRUCTIVE);
-    const refs = new URL('../src/backup/references.ts', import.meta.url).href;
-    const command = new URL('../src/commands/rollback.ts', import.meta.url).href;
-    const script = `import { mock } from 'bun:test'; const original = await import(${JSON.stringify(refs)}); mock.module(${JSON.stringify(refs)}, () => ({ ...original, assertSupportedBackupProfile: () => {}, assertBackupSourceProfile: async () => {} })); const { rollbackCommand } = await import(${JSON.stringify(command)}); try { await rollbackCommand(process.cwd(), {yes:true}); } catch (error) { console.error(error.message); process.exitCode = 1; }`;
-    const invoke = async () => {
-      const child = Bun.spawn([process.execPath, '-e', script], { cwd: fixture.directory, env: process.env, stdout: 'pipe', stderr: 'pipe' });
-      const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-      return { stdout, stderr, exitCode };
-    };
+    const invoke = () => stagedS3Command(fixture, 'rollback');
     const before = await fixture.readStateText();
     await fixture.reset(); await fixture.configure({ s3Check: { checked: 1, missing: ['prefix/workspace/hash'], mismatched: [] } });
     const missing = await invoke();
@@ -1678,23 +1667,17 @@ test('staged S3 rollback refuses missing references and preserves post-start fai
     expect(trace.lastIndexOf('remote-objects.mjs check')).toBeGreaterThan(trace.lastIndexOf(' up -d'));
     await fixture.configure({ failures: [] });
     expect((await fixture.cli(['recover', '--restore', '--yes'])).exitCode).not.toBe(0);
-    expect((await stagedS3Recovery(fixture)).exitCode).toBe(0);
+    expect((await stagedS3Command(fixture, 'recover')).exitCode).toBe(0);
     expect((await fixture.readState()).incompleteOperation).toBeUndefined();
   });
 });
 
 test('staged S3 update restores its safety snapshot with a warning after a pre-start failure', async () => {
-  const { serializeEnv } = await import('../src/deployment/env');
   const fixture = await sandbox();
-  const env = { ...fixture.env, AUTH_PROVIDER: 'clerk', OR3_AUTH_PROVIDER: 'clerk', NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://source.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'source-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
-  await writeFile(join(fixture.directory, '.env'), serializeEnv(env), { mode: 0o600 });
+  await writeS3Source(fixture, 'clerk');
   await inProcess(fixture, async () => {
-    const refs = new URL('../src/backup/references.ts', import.meta.url).href;
-    const command = new URL('../src/commands/update.ts', import.meta.url).href;
-    const script = `import { mock } from 'bun:test'; const original = await import(${JSON.stringify(refs)}); mock.module(${JSON.stringify(refs)}, () => ({ ...original, assertSupportedBackupProfile: () => {}, assertBackupSourceProfile: async () => {} })); const { updateCommand } = await import(${JSON.stringify(command)}); try { await updateCommand(process.cwd(), {}); } catch (error) { console.error(error.message); process.exitCode = 1; }`;
     await fixture.configure({ s3Check: { checked: 1, missing: ['prefix/workspace/hash'], mismatched: [] }, failures: [{ match: ' stop or3', skip: 1, times: 1, message: 'fixture replacement failure' }] });
-    const child = Bun.spawn([process.execPath, '-e', script], { cwd: fixture.directory, env: process.env, stdout: 'pipe', stderr: 'pipe' });
-    const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const { stdout, stderr, exitCode } = await stagedS3Command(fixture, 'update');
     expect(exitCode).not.toBe(0);
     expect(stderr).toContain('failed and was restored');
     expect(stderr).toMatch(/missing.*S3 objects/i);
@@ -1794,14 +1777,33 @@ test('backup helper mounts only a regular recovery archive read-only', async () 
   });
 });
 
+async function s3ArchiveDirectory(fixture: Sandbox, name: string) {
+  const dir = join(fixture.root, name);
+  await mkdir(dir, { mode: 0o700 });
+  await writeFile(join(dir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
+  return dir;
+}
+
+async function copiedS3Snapshot(fixture: Sandbox, name: string) {
+  const dir = await s3ArchiveDirectory(fixture, name);
+  const bytes = 'fixture-remote-archive';
+  await writeFile(join(dir, 'remote-objects.tar'), bytes, { mode: 0o600 });
+  const remote = {
+    kind: 's3-copy-v1' as const, file: 'remote-objects.tar' as const,
+    sha256: sha256(bytes), bytes: Buffer.byteLength(bytes), inventorySha256: 'c'.repeat(64),
+    objectCount: 1, payloadBytes: 23, providerVersion: '0.0.15',
+    source: { endpointOrigin: 'https://source.example.invalid', bucket: 'source-bucket', keyPrefix: 'prefix/' },
+  };
+  return { dir, remote, target: s3Target(s3Env(fixture)) };
+}
+
 // The managed capture must preflight space before network transfer, validate
 // the copied bytes offline, and keep credentials out of the command trace.
 test('S3 backup capture orders summary, transfer and offline verification', async () => {
   const { captureRemoteSnapshot } = await import('../src/backup/remote');
   const fixture = await sandbox();
-  const dir = join(fixture.root, 'remote-backup'); await mkdir(dir, { mode: 0o700 });
-  await writeFile(join(dir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
-  const env = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://storage.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'fixture-bucket', OR3_STORAGE_S3_KEY_PREFIX: '/prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
+  const dir = await s3ArchiveDirectory(fixture, 'remote-backup');
+  const env = { ...s3Env(fixture), OR3_STORAGE_S3_KEY_PREFIX: '/prefix/' };
   await inProcess(fixture, async () => {
     await fixture.configure({ s3Summary: { contract: 2, references: 1, payloadBytes: 23, providerVersion: '0.0.16' } });
     const result = await captureRemoteSnapshot(fixture.directory, fixture.state, env, dir);
@@ -1822,8 +1824,7 @@ test('S3 backup capture orders summary, transfer and offline verification', asyn
     expect(trace).not.toContain('fixture-secret');
     expect(trace).not.toContain('fixture-id');
     await fixture.configure({ s3Verification: { contract: 2, kind: 's3-copy-v1', objectCount: 0, payloadBytes: 23, inventorySha256: 'c'.repeat(64) } });
-    const mismatchDir = join(fixture.root, 'remote-mismatch'); await mkdir(mismatchDir, { mode: 0o700 });
-    await writeFile(join(mismatchDir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
+    const mismatchDir = await s3ArchiveDirectory(fixture, 'remote-mismatch');
     await expect(captureRemoteSnapshot(fixture.directory, fixture.state, env, mismatchDir)).rejects.toThrow('did not match');
   });
 });
@@ -1833,9 +1834,8 @@ test('S3 backup capture orders summary, transfer and offline verification', asyn
 test('S3 safety snapshot derives and verifies an offline reference inventory', async () => {
   const { captureRemoteInventory } = await import('../src/backup/remote');
   const fixture = await sandbox();
-  const dir = join(fixture.root, 'remote-inventory'); await mkdir(dir, { mode: 0o700 });
-  await writeFile(join(dir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
-  const env = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://storage.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'fixture-bucket', OR3_STORAGE_S3_KEY_PREFIX: '/prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
+  const dir = await s3ArchiveDirectory(fixture, 'remote-inventory');
+  const env = { ...s3Env(fixture), OR3_STORAGE_S3_KEY_PREFIX: '/prefix/' };
   await inProcess(fixture, async () => {
     const result = await captureRemoteInventory(fixture.directory, fixture.state, env, dir);
     expect(result).toMatchObject({ kind: 's3-reference-v1', providerVersion: '0.0.15', file: 'remote-inventory.json', objectCount: 1, payloadBytes: 23, inventorySha256: sha256('fixture-remote-inventory') });
@@ -1847,12 +1847,10 @@ test('S3 safety snapshot derives and verifies an offline reference inventory', a
     expect(trace).not.toContain('OR3_STORAGE_S3_SECRET_ACCESS_KEY');
     expect(trace).not.toContain('remote-objects.mjs capture');
     await fixture.configure({ s3InventoryVerification: { contract: 2, kind: 's3-reference-v1', objectCount: 0, payloadBytes: 23, inventorySha256: 'c'.repeat(64) } });
-    const invalid = join(fixture.root, 'invalid-inventory'); await mkdir(invalid, { mode: 0o700 });
-    await writeFile(join(invalid, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
+    const invalid = await s3ArchiveDirectory(fixture, 'invalid-inventory');
     await expect(captureRemoteInventory(fixture.directory, fixture.state, env, invalid)).rejects.toThrow('did not match');
     await fixture.configure({ s3InventoryVerification: { contract: 2, kind: 's3-reference-v1', objectCount: 1, payloadBytes: 23, inventorySha256: 'c'.repeat(64) } });
-    const altered = join(fixture.root, 'altered-inventory'); await mkdir(altered, { mode: 0o700 });
-    await writeFile(join(altered, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
+    const altered = await s3ArchiveDirectory(fixture, 'altered-inventory');
     await expect(captureRemoteInventory(fixture.directory, fixture.state, env, altered)).rejects.toThrow('did not match');
   });
 });
@@ -1862,11 +1860,8 @@ test('S3 safety snapshot derives and verifies an offline reference inventory', a
 // mismatch without starting a networked helper.
 test('S3 restore verifies offline before reconciling a separate target', async () => {
   const { verifyRemoteSnapshot, reconcileRemoteTarget } = await import('../src/backup/remote');
-  const fixture = await sandbox(); const dir = join(fixture.root, 'remote-restore'); await mkdir(dir, { mode: 0o700 });
-  await writeFile(join(dir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
-  const bytes = 'fixture-remote-archive'; await writeFile(join(dir, 'remote-objects.tar'), bytes, { mode: 0o600 });
-  const remote = { kind: 's3-copy-v1' as const, file: 'remote-objects.tar' as const, sha256: sha256(bytes), bytes: Buffer.byteLength(bytes), inventorySha256: 'c'.repeat(64), objectCount: 1, payloadBytes: 23, source: { endpointOrigin: 'https://source.example.invalid', bucket: 'source-bucket', keyPrefix: 'prefix/' }, providerVersion: '0.0.15' };
-  const target = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://target.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'target-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
+  const fixture = await sandbox();
+  const { dir, remote, target } = await copiedS3Snapshot(fixture, 'remote-restore');
   await inProcess(fixture, async () => {
     await expect(reconcileRemoteTarget(fixture.directory, fixture.state, { ...target, OR3_STORAGE_S3_KEY_PREFIX: 'wrong/' }, dir, remote)).rejects.toThrow(/prefix/i);
     expect(await fixture.traceText()).not.toContain('remote-objects.mjs reconcile');
@@ -1886,11 +1881,8 @@ test('S3 restore verifies offline before reconciling a separate target', async (
 // post-start mismatch is reported to the lifecycle caller, never repaired here.
 test('S3 copied snapshot checks the target without writing after offline verification', async () => {
   const { checkRemoteCopyTarget } = await import('../src/backup/remote');
-  const fixture = await sandbox(); const dir = join(fixture.root, 'remote-check-copy'); await mkdir(dir, { mode: 0o700 });
-  await writeFile(join(dir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
-  const bytes = 'fixture-remote-archive'; await writeFile(join(dir, 'remote-objects.tar'), bytes, { mode: 0o600 });
-  const remote = { kind: 's3-copy-v1' as const, file: 'remote-objects.tar' as const, sha256: sha256(bytes), bytes: Buffer.byteLength(bytes), inventorySha256: 'c'.repeat(64), objectCount: 1, payloadBytes: 23, source: { endpointOrigin: 'https://source.example.invalid', bucket: 'source-bucket', keyPrefix: 'prefix/' }, providerVersion: '0.0.15' };
-  const target = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://target.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'target-bucket', OR3_STORAGE_S3_KEY_PREFIX: 'prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
+  const fixture = await sandbox();
+  const { dir, remote, target } = await copiedS3Snapshot(fixture, 'remote-check-copy');
   await inProcess(fixture, async () => {
     await expect(checkRemoteCopyTarget(fixture.directory, fixture.state, { ...target, OR3_STORAGE_S3_KEY_PREFIX: 'wrong/' }, dir, remote)).rejects.toThrow(/prefix/i);
     expect(await fixture.traceText()).not.toContain('remote-objects.mjs check-copy');
@@ -1907,11 +1899,11 @@ test('S3 copied snapshot checks the target without writing after offline verific
 // bucket. It must report missing/mismatched objects without writing anything.
 test('S3 reference checks refuse foreign targets and report missing objects', async () => {
   const { checkRemoteTarget } = await import('../src/backup/remote');
-  const fixture = await sandbox(); const dir = join(fixture.root, 'reference-check'); await mkdir(dir, { mode: 0o700 });
-  await writeFile(join(dir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
+  const fixture = await sandbox();
+  const dir = await s3ArchiveDirectory(fixture, 'reference-check');
   const bytes = 'fixture-remote-inventory'; await writeFile(join(dir, 'remote-inventory.json'), bytes, { mode: 0o600 });
   const remote = { kind: 's3-reference-v1' as const, file: 'remote-inventory.json' as const, sha256: sha256(bytes), bytes: Buffer.byteLength(bytes), inventorySha256: sha256(bytes), objectCount: 1, payloadBytes: 23, source: { endpointOrigin: 'https://source.example.invalid', bucket: 'source-bucket', keyPrefix: 'prefix/' }, providerVersion: '0.0.15' };
-  const target = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: remote.source.endpointOrigin, OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: remote.source.bucket, OR3_STORAGE_S3_KEY_PREFIX: remote.source.keyPrefix, OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
+  const target = { ...s3Env(fixture), OR3_STORAGE_S3_ENDPOINT: remote.source.endpointOrigin, OR3_STORAGE_S3_BUCKET: remote.source.bucket, OR3_STORAGE_S3_KEY_PREFIX: remote.source.keyPrefix };
   await inProcess(fixture, async () => {
     await expect(checkRemoteTarget(fixture.directory, fixture.state, { ...target, OR3_STORAGE_S3_BUCKET: 'other' }, dir, remote)).rejects.toThrow(/source|target/i);
     expect(await fixture.traceText()).not.toContain('remote-objects.mjs check');

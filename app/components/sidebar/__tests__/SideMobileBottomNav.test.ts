@@ -1,3 +1,4 @@
+import { agent, createSidebarNavigation } from './sidebar-fixtures';
 import { mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { defineComponent, ref, type Component } from 'vue';
@@ -21,33 +22,9 @@ vi.mock('~/features/desktop/DesktopAccountItem.vue', () => ({
     default: { template: '<button data-desktop-account>Sign in</button>' },
 }));
 
-// Mock the sidebar composables
-const defaultMockPages: Array<{
-    id: string;
-    label: string;
-    icon: string;
-    order: number;
-    component: ReturnType<typeof vi.fn>;
-}> = [
-    {
-        id: 'sidebar-files',
-        label: 'Files',
-        icon: 'pixelarticons:test',
-        order: 100,
-        component: vi.fn(),
-    },
-    {
-        id: 'test-page-2',
-        label: 'Test Page 2',
-        icon: 'pixelarticons:test2',
-        order: 50,
-        component: vi.fn(),
-    },
-];
-const mockListSidebarPages = ref(defaultMockPages.map((page) => ({ ...page })));
-
-const mockActivePageId = ref('sidebar-home');
-const mockSetActivePage = vi.fn().mockResolvedValue(true);
+const {
+    defaultMockPages, mockListSidebarPages, mockActivePageId, mockSetActivePage, resetPages,
+} = createSidebarNavigation('sidebar-files', 'Files');
 const mockToastAdd = vi.fn();
 const mockNavigateTo = vi.fn();
 const mockCloseSidebarIfMobile = vi.fn();
@@ -79,7 +56,6 @@ vi.mock('~/composables/agents/useAgentNavigation', async () => {
     const { computed } = await import('vue');
     return { useAgentNavigation: () => ({ connected: computed(() => agents.connected), newAgentThread: agents.start }) };
 });
-const agent = (id: string, displayName: string) => ({ id, displayName, agentKey: 'hermes', profileId: 'default' });
 
 vi.mock('~/composables/sidebar/useSidebarPages', () => ({
     useSidebarPages: () => ({
@@ -205,11 +181,7 @@ describe('SideMobileBottomNav', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         agents.connected = [];
-        mockListSidebarPages.value = defaultMockPages.map((page) => ({
-            ...page,
-        }));
-        mockActivePageId.value = 'sidebar-home';
-        mockSetActivePage.mockResolvedValue(true);
+        resetPages();
         testConfig.public.ssrAuthEnabled = false;
         mockSessionData.value = null;
         mockResolveAuthUiAdapter.mockReturnValue(null);

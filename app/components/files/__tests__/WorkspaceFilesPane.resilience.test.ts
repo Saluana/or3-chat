@@ -1,36 +1,19 @@
+import {
+    backfill, explorer, filesPaneStubs, lookup, observers, onWorkspaceChange,
+    resetFilesPane, row, writable,
+} from './workspace-files-fixture';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick, ref, type ComponentPublicInstance } from 'vue';
 import { renewExpiredSessionKey } from '~/composables/auth/session-renewal';
 import WorkspaceFilesPane from '../WorkspaceFilesPane.vue';
 
-type Observer = { query(): Promise<unknown>; next(value: unknown): void; error(error: Error): void; unsubscribe: () => void };
-const observers: Observer[] = [];
 const session = ref<{ session: { expiresAt: string } } | null>(null);
 const renew = vi.fn<() => Promise<void> | undefined>();
-const explorer = ref(false);
-const writable = ref(false);
-const backfill = vi.fn();
 const batch = vi.fn();
 const equals = vi.fn();
 const pending_ops = { where: () => ({ anyOf: () => ({ toArray: batch }), equals }) };
-const lookup = vi.fn();
-const onWorkspaceChange = vi.fn();
-const read = vi.fn();
-const row = (id: string) => ({
-    id, title: id, postType: 'doc', content: 'Contents of ' + id, updated_at: 1, file_hashes: '[]',
-});
 
-vi.mock('dexie', async importOriginal => ({
-    ...await importOriginal<typeof import('dexie')>(),
-    liveQuery: (query: Observer['query']) => ({
-        subscribe(observer: Observer) {
-            const subscription = { ...observer, query, unsubscribe: vi.fn() };
-            observers.push(subscription);
-            return subscription;
-        },
-    }),
-}));
 vi.mock('~/utils/chat/workspace-access', () => ({
     captureWorkspaceOperation: () => {
         if (session.value && Date.parse(session.value.session.expiresAt) <= Date.now()) throw new Error('Expired');
@@ -40,45 +23,16 @@ vi.mock('~/utils/chat/workspace-access', () => ({
         };
     },
 }));
-vi.mock('~/utils/chat/workspace-items', () => ({
-    readWorkspaceItem: (...args: unknown[]) => read(...args),
-}));
-vi.mock('~/db/files', () => ({ getFileBlob: vi.fn() }));
-vi.mock('~/utils/files/image-previews', () => ({ imagePreview: async () => new Blob() }));
-vi.mock('~/db/client', () => ({
-    getActiveWorkspaceId: () => 'workspace',
-    subscribeActiveWorkspaceDb: (callback: () => void) => { onWorkspaceChange.mockImplementation(callback); return vi.fn(); },
-}));
 vi.mock('~/db/explorer', () => ({ importPreviewExplorerRecords: () => backfill() }));
-vi.mock('~/db/explorer-items', () => ({}));
-vi.mock('~/db/explorer-admission', () => ({}));
-vi.mock('~/utils/errors', () => ({ reportError: (_: unknown, options: { message: string }) => options }));
-vi.mock('~/composables/useIcon', () => ({ useIcon: () => ref('icon') }));
 vi.mock('~/composables/auth/useLocalWorkspaceSession', () => ({ useLocalWorkspaceSession: () => session }));
-vi.mock('~/composables/auth/offline-workspace', () => ({ useOfflineWorkspace: () => ref(null) }));
-vi.mock('~/composables/files/useWorkspaceFileActions', () => ({ useWorkspaceFileActions: () => ref([]) }));
-vi.mock('~/composables/explorer/explorer-availability', () => ({ useExplorerAvailable: () => explorer }));
-vi.mock('~/composables/explorer/useExplorerReveal', () => ({
-    useFilesExplorerReveal: () => ref(null), useProjectExplorerReveal: () => ref(null),
-}));
-vi.mock('~/composables/explorer/useExplorerUndo', () => ({ useExplorerUndo: () => ({ clear: vi.fn() }) }));
-vi.mock('~/composables/sidebar/useProjectSidebar', () => ({ useProjectSidebar: () => ({}) }));
-vi.mock('~/components/search/PaletteImageThumb.vue', () => ({ default: {} }));
-vi.mock('~/components/ui/AppModal.vue', () => ({ default: { template: '<div />' } }));
 
 let pane: VueWrapper;
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    observers.length = 0;
+    resetFilesPane();
     session.value = null;
     renew.mockReset();
-    explorer.value = false;
-    writable.value = false;
-    backfill.mockReset();
     vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: true } }));
-    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-    lookup.mockReset().mockImplementation(async (id: string) => row(id));
-    read.mockReset().mockImplementation(async (_: unknown, { id }: { id: string }) => ({ row: row(id) }));
 });
 afterEach(() => {
     pane?.unmount();
@@ -89,13 +43,7 @@ afterEach(() => {
 async function mountPane(recordId: string | null) {
     pane = mount(WorkspaceFilesPane, {
         attachTo: document.body, props: { recordId },
-        global: { provide: { [renewExpiredSessionKey]: renew }, stubs: {
-            WorkspaceFilePreview: { props: ['title', 'imageUrl'], template: '<p>{{ title }} {{ imageUrl }}</p>' },
-            UButton: { props: ['label'], template: '<button>{{ label }}</button>' },
-            UAlert: { props: ['description'], template: '<p role="alert">{{ description }}</p>' },
-            UIcon: true, UInput: true, USelectMenu: true, USelect: true, UDropdownMenu: true,
-            UCheckbox: true, UProgress: true, UTree: true, UTooltip: true, UBadge: true,
-        } },
+        global: { provide: { [renewExpiredSessionKey]: renew }, stubs: filesPaneStubs() },
     });
     await flushPromises();
 }

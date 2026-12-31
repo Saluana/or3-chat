@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { watch, type Component } from 'vue';
 import {
@@ -10,37 +8,15 @@ import {
     type SidebarSection,
     type SidebarSectionPlacement,
 } from '../sidebar/useSidebarSections';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
-import {
-    captureDifferentialSurface,
-    compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
-    type DifferentialSurfaceAdapter,
-    type DifferentialSurfaceFixture,
+import type {
+    DifferentialSurfaceAdapter,
+    DifferentialSurfaceFixture,
 } from '../../../tests/plugin-runtime/differential-surface-harness';
-
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(
-            process.cwd(),
-            'planning/complete/plugin-runtime-v2/compatibility-profiles.json'
-        ),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
+import { compareProfile } from './surface-adapter.fixture';
 
 interface ProjectedSection {
     readonly section: SidebarSection;
     readonly placement: SidebarSectionPlacement;
-}
-
-function select(enabled: boolean) {
-    (
-        globalThis as { __or3ContributionSurfaceSelection?: unknown }
-    ).__or3ContributionSurfaceSelection = createContributionSurfaceSelection(
-        enabled ? ['sidebar-sections'] : []
-    );
 }
 
 function clear() {
@@ -110,13 +86,11 @@ describe('sidebar sections contribution adapter', () => {
                 },
             ],
         };
-        requireCompatibilityProfile(profiles, fixture.profileId);
-
-        select(false);
-        clear();
-        const expected = captureDifferentialSurface({
+        const actual = compareProfile({
+            surface: 'sidebar-sections',
+            clear,
             fixture,
-            adapter: adapter(),
+            adapter,
             getId: (section) => section.id,
             getProjectedId: (value) => value.section.id,
             identityValue: (value) => value.section,
@@ -130,30 +104,6 @@ describe('sidebar sections contribution adapter', () => {
                     value.section.component === finalReplacement,
             }),
         });
-
-        clear();
-        select(true);
-        clear();
-        const actual = captureDifferentialSurface({
-            fixture,
-            adapter: adapter(),
-            getId: (section) => section.id,
-            getProjectedId: (value) => value.section.id,
-            identityValue: (value) => value.section,
-            projectValue: (value) => ({
-                id: value.section.id,
-                placement: value.placement,
-                componentIdentity:
-                    value.section.component === componentA ||
-                    value.section.component === componentZ ||
-                    value.section.component === componentTop ||
-                    value.section.component === finalReplacement,
-            }),
-        });
-
-        clear();
-        select(false);
-        expect(compareDifferentialSurfaces(expected, actual)).toEqual([]);
         expect(actual.projectedValues).toEqual([
             { id: 'top', placement: 'top', componentIdentity: true },
             { id: 'a', placement: 'main', componentIdentity: true },

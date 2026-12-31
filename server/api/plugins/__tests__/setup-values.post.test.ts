@@ -1,11 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    bindCandidateOperationMock,
+    DIGEST_A,
+    DIGEST_B,
+    resetPackageSelection,
+    resolvePackageMock,
+    runPluginOperationMock,
+    selection,
+} from './package-selection.fixture';
 
-const resolvePackageMock = vi.fn();
 const patchSetupValuesMock = vi.fn();
-const bindCandidateOperationMock = vi.fn();
 const authorizeHostActivationMock = vi.fn();
 const checkHostActivationLiveMock = vi.fn();
-const runPluginOperationMock = vi.fn();
 const requirePluginAccessMock = vi.fn();
 const loadSetupStateMock = vi.fn();
 let body: Record<string, unknown> = {};
@@ -16,9 +22,6 @@ vi.mock('#imports', () => ({
     useRuntimeConfig: () => ({ admin: { pluginModuleLoaderV2Enabled: runtimeEnabled } }),
 }));
 
-const DIGEST_A = `sha256-${'a'.repeat(64)}`;
-const DIGEST_B = `sha256-${'b'.repeat(64)}`;
-
 vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     setResponseHeader: vi.fn(),
@@ -26,22 +29,6 @@ vi.mock('h3', () => ({
         Object.assign(new Error(options.statusMessage ?? 'error'), options),
     getQuery: () => query,
     getRouterParam: () => 'sample.plugin',
-}));
-
-vi.mock('../../../admin/plugins/package-store', () => ({
-    ImmutablePluginPackageStore: class {
-        runPluginOperation(pluginId: string, task: () => Promise<unknown>) {
-            return runPluginOperationMock(pluginId, task);
-        }
-    },
-    PluginPackageStoreError: class extends Error {
-        constructor(
-            readonly code: string,
-            message: string
-        ) {
-            super(message);
-        }
-    },
 }));
 
 vi.mock('../../../utils/plugins/isolation/activation-authorization', async importOriginal => ({
@@ -85,15 +72,6 @@ vi.mock('../../../utils/plugins/setup/state', () => ({
     loadSetupState: (...args: unknown[]) => loadSetupStateMock(...args),
 }));
 
-vi.mock('../../../admin/extensions/paths', () => ({
-    EXTENSIONS_BASE_DIR: '/tmp/extensions',
-}));
-
-vi.mock('../../../utils/plugins/setup/discovery', () => ({
-    resolvePluginPackage: (...args: unknown[]) => resolvePackageMock(...args),
-    bindCandidateOperation: (...args: unknown[]) => bindCandidateOperationMock(...args),
-}));
-
 vi.mock('../../../utils/plugins/setup/load-descriptors', () => ({
     loadPackageDescriptors: async () => ({
         problems: [],
@@ -113,10 +91,6 @@ vi.mock('../../../utils/plugins/setup/load-descriptors', () => ({
     }),
 }));
 
-vi.mock('../../../admin/stores/registry', () => ({
-    getWorkspaceSettingsStore: () => ({}),
-}));
-
 vi.mock('../../../utils/plugins/setup/settings-store', () => ({
     readSetupValues: vi.fn(async () => ({})),
     writeUnscopedSetupValues: vi.fn(),
@@ -131,6 +105,16 @@ vi.mock('~~/shared/plugins/setup/values', () => ({
         errors: [],
     }),
 }));
+
+function setupSelection(slot: 'current' | 'candidate' = 'current') {
+    return selection({
+        path: '/tmp/extensions/sample.plugin',
+        digest: DIGEST_B,
+        selectedSlot: slot,
+        status: slot === 'candidate' ? 'candidate' : 'ready',
+        pointerRevision: slot === 'candidate' ? 2 : 1,
+    });
+}
 
 async function callRoute(): Promise<Record<string, unknown>> {
     const handler = (await import('../[pluginId]/setup-values.post')).default;
@@ -150,25 +134,10 @@ describe('setup values candidate binding', () => {
             expectedRevision: 0,
             expectedPackageDigest: DIGEST_A,
         };
-        resolvePackageMock.mockReset().mockResolvedValue({
-            pluginId: 'sample.plugin',
-            path: '/tmp/extensions/sample.plugin',
-            source: 'package',
-            status: 'ready',
-            selectedSlot: 'current',
-            digest: DIGEST_B,
-            manifestDigest: `sha256-${'c'.repeat(64)}`,
-            pointerRevision: 1,
-            stateCompatibility: null,
-            issues: [],
-        });
+        resetPackageSelection('acq_oldform', setupSelection());
         patchSetupValuesMock.mockReset().mockResolvedValue({
             values: { token: 'stale-form' },
             revision: 1,
-        });
-        bindCandidateOperationMock.mockReset().mockResolvedValue({
-            ok: true,
-            operationId: 'acq_oldform',
         });
         authorizeHostActivationMock.mockReset().mockResolvedValue({
             ok: true,
@@ -179,11 +148,6 @@ describe('setup values candidate binding', () => {
             ok: true,
             record: { pluginId: 'sample.plugin' },
         });
-        runPluginOperationMock
-            .mockReset()
-            .mockImplementation(async (_pluginId: string, task: () => Promise<unknown>) =>
-                await task()
-            );
     });
 
     // Failure inventory: omitted runtime intent bypasses activation; a valid
@@ -279,18 +243,7 @@ describe('setup values candidate binding', () => {
             operationId: null,
             expectedPackageDigest: DIGEST_B,
         };
-        resolvePackageMock.mockResolvedValue({
-            pluginId: 'sample.plugin',
-            path: '/tmp/extensions/sample.plugin',
-            source: 'package',
-            status: 'candidate',
-            selectedSlot: 'candidate',
-            digest: DIGEST_B,
-            manifestDigest: `sha256-${'c'.repeat(64)}`,
-            pointerRevision: 2,
-            stateCompatibility: null,
-            issues: [],
-        });
+        resolvePackageMock.mockResolvedValue(setupSelection('candidate'));
         await callRoute();
         expect(bindCandidateOperationMock).toHaveBeenCalledWith({
             pluginId: 'sample.plugin',
@@ -315,18 +268,7 @@ describe('setup values candidate binding', () => {
             operationId: 'acq_other',
             expectedPackageDigest: DIGEST_B,
         };
-        resolvePackageMock.mockResolvedValue({
-            pluginId: 'sample.plugin',
-            path: '/tmp/extensions/sample.plugin',
-            source: 'package',
-            status: 'candidate',
-            selectedSlot: 'candidate',
-            digest: DIGEST_B,
-            manifestDigest: `sha256-${'c'.repeat(64)}`,
-            pointerRevision: 2,
-            stateCompatibility: null,
-            issues: [],
-        });
+        resolvePackageMock.mockResolvedValue(setupSelection('candidate'));
         bindCandidateOperationMock.mockResolvedValue({
             ok: false,
             code: 'setup-operation-conflict',
@@ -430,18 +372,7 @@ describe('setup values candidate binding', () => {
 
     it('resolves the package and binds its operation inside the lifecycle lease', async () => {
         body = { values: { token: 'candidate' }, expectedPackageDigest: DIGEST_B };
-        resolvePackageMock.mockResolvedValue({
-            pluginId: 'sample.plugin',
-            path: '/tmp/extensions/sample.plugin',
-            source: 'package',
-            status: 'candidate',
-            selectedSlot: 'candidate',
-            digest: DIGEST_B,
-            manifestDigest: `sha256-${'c'.repeat(64)}`,
-            pointerRevision: 2,
-            stateCompatibility: null,
-            issues: [],
-        });
+        resolvePackageMock.mockResolvedValue(setupSelection('candidate'));
         await callRoute();
         expect(runPluginOperationMock).toHaveBeenCalledWith(
             'sample.plugin',

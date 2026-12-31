@@ -1,3 +1,5 @@
+import { localOnly, openRouterKey } from './e2e-profile';
+import { spawnPlaywright } from './e2e-launch';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve, sep } from 'node:path';
@@ -34,11 +36,8 @@ await rm(reportPath, { force: true });
 try {
     const generated = Bun.spawn(['bun', 'run', 'generate:static'], {
         stdout: 'inherit', stderr: 'inherit',
-        env: { ...process.env, SSR_AUTH_ENABLED: 'false', OR3_USE_LOCAL_PACKAGES: 'false',
-            OR3_SYNC_ENABLED: 'false', OR3_CLOUD_SYNC_ENABLED: 'false',
-            OR3_STORAGE_ENABLED: 'false', OR3_CLOUD_STORAGE_ENABLED: 'false',
-            OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_HOSTED_BILLING_ENABLED: 'false',
-            OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '', NUXT_OPENROUTER_API_KEY: '',
+        env: { ...process.env, ...localOnly, ...openRouterKey(''),
+            OR3_USE_LOCAL_PACKAGES: 'false', OR3_HOSTED_BILLING_ENABLED: 'false',
             OR3_OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1' },
     });
     if (await generated.exited) throw new Error('Static generation failed');
@@ -85,16 +84,12 @@ try {
     };
     try {
         const urls = Object.fromEntries(Object.entries(fixtures).map(([name, fixture]) => [name, new URL('/mcp', fixture.url).href]));
-        const playwright = Bun.spawn(['node', 'node_modules/@playwright/test/cli.js', 'test',
-            'tests/e2e/connectors-static.spec.ts', '--workers=1', '--retries=0',
+        const exit = await spawnPlaywright(['tests/e2e/connectors-static.spec.ts', '--workers=1', '--retries=0',
             '--reporter=line,json', '--output=' + output + '/browser', ...Bun.argv.slice(2)], {
-            stdout: 'inherit', stderr: 'inherit',
-            env: { ...process.env, PW_SKIP_WEB_SERVER: 'true', PW_PORT: String(server.port), OR3_RESTART_E2E: 'false',
-                PLAYWRIGHT_JSON_OUTPUT_FILE: reportPath,
-                CONNECTORS_CALENDAR_OUTPUT: resolve(calendarOutput),
-                CONNECTORS_E2E_FIXTURES: JSON.stringify(urls), CONNECTORS_E2E_KEY: fixtureKey },
-        });
-        const exit = await playwright.exited;
+            ...process.env, PW_SKIP_WEB_SERVER: 'true', PW_PORT: String(server.port), OR3_RESTART_E2E: 'false',
+            PLAYWRIGHT_JSON_OUTPUT_FILE: reportPath, CONNECTORS_CALENDAR_OUTPUT: resolve(calendarOutput),
+            CONNECTORS_E2E_FIXTURES: JSON.stringify(urls), CONNECTORS_E2E_KEY: fixtureKey,
+        }, { cli: 'node' }).exited;
         report = JSON.parse(await readFile(reportPath, 'utf8')) as JSONReport;
         if (exit !== 0) throw new Error('Connector browser qualification failed');
     } finally {

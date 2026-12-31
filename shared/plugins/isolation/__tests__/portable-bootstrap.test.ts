@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { sha256Identity } from '../../digest';
 import type { PluginGrantReviewSnapshot } from '../../grant-review';
 import { PORTABLE_FRAME_CSP } from '../containment-policy';
@@ -16,7 +16,6 @@ import {
     createRpcResponse,
     parseRpcEnvelope,
     serializeRpcEnvelope,
-    type RpcEnvelope,
 } from '../rpc-envelope';
 import {
     PORTABLE_FRAME_DOCUMENT,
@@ -149,9 +148,7 @@ function createFrameHarness(
         outbound,
         attributes,
         emitFromFrame,
-        frameWindow,
         removed: () => removed,
-        isRemoved: () => removed,
     };
 }
 
@@ -190,6 +187,21 @@ async function startInput(
         ...overrides,
     };
     return { input, harness };
+}
+
+async function startWorker(input: StartPortableWorkerInput) {
+    const result = await startPortableWorker(input);
+    assert(result.status === 'started', 'Expected the portable sandbox to start');
+    return result;
+}
+
+function outboundRequest(outbound: HarnessMessage[]) {
+    for (const message of outbound) {
+        if (message[ENVELOPE] !== HOST_TO_FRAME.rpc) continue;
+        const parsed = parseRpcEnvelope(message.data);
+        if (parsed.ok && parsed.envelope.kind === 'request') return parsed.envelope;
+    }
+    throw new Error('Expected a request from the host');
 }
 
 describe('portable sandbox transport (4.1)', () => {
@@ -288,107 +300,73 @@ describe('portable sandbox transport (4.1)', () => {
 
     it('creates an opaque sandbox frame with the containment policy', async () => {
         const { input, harness } = await startInput();
-        const result = await startPortableWorker(input);
-        expect(result.status).toBe('started');
-        if (result.status !== 'started') return;
+        const result = await startWorker(input);
 
         expect(harness.attributes.get('sandbox')).toBe(PORTABLE_FRAME_SANDBOX);
         expect(harness.attributes.get('sandbox')).not.toContain('allow-same-origin');
         expect(harness.attributes.get('src')).toBe(PORTABLE_FRAME_URL);
         expect(harness.removed()).toBe(false);
-        if (result.status !== 'started') throw new Error('sandbox did not start');
         result.runtime.dispose();
     });
 
     it('passes the verified module source to the frame before any RPC', async () => {
         const { input, harness } = await startInput({ bytes: 'export const n = 41 + 1;' });
-        const result = await startPortableWorker(input);
-        expect(result.status).toBe('started');
+        const result = await startWorker(input);
 
-        const start = harness.outbound.find(
-            (message) => message[ENVELOPE] === HOST_TO_FRAME.start
-        );
+        const [start, bootstrap] = harness.outbound;
         expect(start).toMatchObject({
+            [ENVELOPE]: HOST_TO_FRAME.start,
             moduleSource: 'export const n = 41 + 1;',
             moduleUrl: '/plugin-assets/example.plugin/client.mjs',
+            pluginId: 'example.plugin',
         });
-        expect(start?.pluginId).toBe('example.plugin');
+        expect(bootstrap?.[ENVELOPE]).toBe(HOST_TO_FRAME.rpc);
+        expect(parseRpcEnvelope(bootstrap?.data)).toMatchObject({
+            ok: true,
+            envelope: {
+                kind: 'event',
+                name: 'runtime.bootstrap',
+                payload: {
+                    abiVersion: HOST_ABI_VERSION,
+                    session: result.session,
+                    version: '2.5.0',
+                    trust: 'isolated-client',
+                    features: [...input.abi.features],
+                    grants: [...input.grants.approvedGrants],
+                },
+            },
+        });
 
-        // The runtime bootstrap is buffered until the worker reports ready, so it
-        // can never arrive before the module listener exists.
-        const bootstrap = harness.outbound.find(
-            (message) => message[ENVELOPE] === HOST_TO_FRAME.rpc
-        );
-        expect(bootstrap).toBeTruthy();
-        const envelope = parseRpcEnvelope(bootstrap?.data);
-        expect(envelope.ok).toBe(true);
-        if (envelope.ok && envelope.envelope.kind === 'event') {
-            expect(envelope.envelope.name).toBe('runtime.bootstrap');
-            expect(envelope.envelope.payload).toMatchObject({ abiVersion: HOST_ABI_VERSION });
-            // The sandbox has no other source for these, and the SDK builds its
-            // context from them rather than inventing or ignoring them.
-            expect(envelope.envelope.payload).toMatchObject({
-                version: '2.5.0',
-                trust: 'isolated-client',
-                features: [...input.abi.features],
-                grants: [...input.grants.approvedGrants],
-            });
-        }
-
-        if (result.status !== 'started') throw new Error('sandbox did not start');
         result.runtime.dispose();
     });
 
     it('relays worker RPC responses back to the host session', async () => {
         const { input, harness } = await startInput();
-        const result = await startPortableWorker(input);
-        expect(result.status).toBe('started');
-        if (result.status !== 'started') return;
+        const result = await startWorker(input);
 
         const call = result.runtime.callPlugin('plugin.echo', { value: 1 });
-        const request = harness.outbound.find(
-            (message) =>
-                message[ENVELOPE] === HOST_TO_FRAME.rpc &&
-                parseRpcEnvelope(message.data).ok &&
-                (parseRpcEnvelope(message.data) as { envelope: RpcEnvelope }).envelope.kind ===
-                    'request'
-        );
-        expect(request).toBeTruthy();
-
+        const request = outboundRequest(harness.outbound);
+        expect(request).toMatchObject({ method: 'plugin.echo', params: { value: 1 } });
         harness.emitFromFrame({
             [ENVELOPE]: FRAME_TO_HOST.rpc,
             data: serializeRpcEnvelope(
-                createRpcResponse({ id: 'rpc-echo', result: { echoed: true } })
+                createRpcResponse({ id: 'rpc-echo', result: { echoed: false } })
             ),
         });
-        // The host session correlates by the id it generated; relay the matching
-        // response for whatever id the request used.
-        const requestEnvelope = parseRpcEnvelope(request?.data);
-        if (requestEnvelope.ok && requestEnvelope.envelope.kind === 'request') {
-            harness.emitFromFrame({
-                [ENVELOPE]: FRAME_TO_HOST.rpc,
-                data: serializeRpcEnvelope(
-                    createRpcResponse({
-                        id: requestEnvelope.envelope.id,
-                        result: { echoed: true },
-                    })
-                ),
-            });
-        }
+        harness.emitFromFrame({
+            [ENVELOPE]: FRAME_TO_HOST.rpc,
+            data: serializeRpcEnvelope(
+                createRpcResponse({ id: request.id, result: { echoed: true } })
+            ),
+        });
         await expect(call).resolves.toMatchObject({ ok: true, result: { echoed: true } });
-        if (result.status !== 'started') throw new Error('sandbox did not start');
         result.runtime.dispose();
     });
 
     it('enforces the host session on every portable activation (finding 1)', async () => {
-        const { input, harness } = await startInput();
-        const result = await startPortableWorker({
-            ...input,
-            grants: grants(['storage.read', 'hooks.register']),
-            services: { storage: { get: () => ({ value: 'from-host' }) } },
-        });
-        expect(result.status).toBe('started');
-        if (result.status !== 'started') return;
+        const get = vi.fn(() => ({ value: 'from-host' }));
+        const { input, harness } = await startInput({ services: { storage: { get } } });
+        const result = await startWorker(input);
 
         // The session is host-created, per activation, and bound to the sandbox
         // the host actually started (not to a caller-supplied value).
@@ -445,7 +423,9 @@ describe('portable sandbox transport (4.1)', () => {
             ).toBe(true);
         });
 
-        // The host-issued session works, so the boundary is not just refusing.
+        expect(get).not.toHaveBeenCalled();
+
+        // The host-issued session reaches the handler exactly once.
         harness.emitFromFrame({
             [ENVELOPE]: FRAME_TO_HOST.rpc,
             data: serializeRpcEnvelope({
@@ -456,18 +436,15 @@ describe('portable sandbox transport (4.1)', () => {
             }),
         });
         await vi.waitFor(() => {
-            expect(
-                relayedRequests().some(
-                    (envelope) =>
-                        envelope.kind === 'response' &&
-                        envelope.id === 'valid' &&
-                        (envelope as { result: unknown }).result instanceof Object
-                )
-            ).toBe(true);
+            expect(relayedRequests()).toContainEqual(expect.objectContaining({
+                kind: 'response',
+                id: 'valid',
+                result: { value: 'from-host' },
+            }));
         });
+        expect(get).toHaveBeenCalledOnce();
 
         // Termination retires the session: the same request can never be replayed.
-        if (result.status !== 'started') throw new Error('sandbox did not start');
         result.runtime.dispose();
         const before = harness.outbound.length;
         harness.emitFromFrame({
@@ -480,43 +457,30 @@ describe('portable sandbox transport (4.1)', () => {
             }),
         });
         expect(harness.outbound.length).toBe(before);
+        expect(get).toHaveBeenCalledOnce();
     });
 
     it.each([null, { foreign: true }])('accepts a response only from its frame window (other source %j)', async source => {
         const { input, harness } = await startInput();
-        const result = await startPortableWorker(input);
-        expect(result.status).toBe('started');
-        if (result.status !== 'started') return;
+        const result = await startWorker(input);
 
         const call = result.runtime.callPlugin('plugin.echo');
         let settled = false;
         void call.then(() => { settled = true; });
-        const request = harness.outbound.find(
-            (message) =>
-                message[ENVELOPE] === HOST_TO_FRAME.rpc &&
-                parseRpcEnvelope(message.data).ok &&
-                (parseRpcEnvelope(message.data) as { envelope: RpcEnvelope }).envelope.kind ===
-                    'request'
-        );
-        const requestEnvelope = parseRpcEnvelope(request?.data);
-        expect(requestEnvelope.ok).toBe(true);
-        if (!requestEnvelope.ok || requestEnvelope.envelope.kind !== 'request') throw new Error('request missing');
+        const request = outboundRequest(harness.outbound);
         harness.emitFromFrame({
             [ENVELOPE]: FRAME_TO_HOST.rpc,
-            data: serializeRpcEnvelope(createRpcResponse({ id: requestEnvelope.envelope.id, result: 'impostor' })),
+            data: serializeRpcEnvelope(createRpcResponse({ id: request.id, result: 'impostor' })),
         }, source);
         await Promise.resolve();
         expect(settled).toBe(false);
-        {
-            harness.emitFromFrame({
-                [ENVELOPE]: FRAME_TO_HOST.rpc,
-                data: serializeRpcEnvelope(
-                    createRpcResponse({ id: requestEnvelope.envelope.id, result: 'own' })
-                ),
-            });
-        }
+        harness.emitFromFrame({
+            [ENVELOPE]: FRAME_TO_HOST.rpc,
+            data: serializeRpcEnvelope(
+                createRpcResponse({ id: request.id, result: 'own' })
+            ),
+        });
         await expect(call).resolves.toMatchObject({ ok: true, result: 'own' });
-        if (result.status !== 'started') throw new Error('sandbox did not start');
         result.runtime.dispose();
     });
 
@@ -616,10 +580,6 @@ describe('portable sandbox transport (4.1)', () => {
 
     it('times out when the frame never reports itself', async () => {
         const harness = createFrameHarness({ autoFrameReady: false });
-        const { input } = await startInput({
-            createFrame: harness.createFrame,
-            addWindowMessageListener: harness.addWindowMessageListener,
-        });
         const sandbox = new PortableOpaqueSandbox({
             pluginId: 'example.plugin',
             moduleSource: 'export {};',
@@ -633,16 +593,12 @@ describe('portable sandbox transport (4.1)', () => {
         await expect(sandbox.start()).rejects.toThrow(/did not start in time/);
         sandbox.terminate();
         expect(harness.removed()).toBe(true);
-        void input;
     });
 
     it('terminates the frame and stops forwarding after disposal', async () => {
         const { input, harness } = await startInput();
-        const result = await startPortableWorker(input);
-        expect(result.status).toBe('started');
-        if (result.status !== 'started') return;
+        const result = await startWorker(input);
 
-        if (result.status !== 'started') throw new Error('sandbox did not start');
         result.runtime.dispose();
         expect(harness.removed()).toBe(true);
         const terminate = harness.outbound.find(

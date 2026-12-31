@@ -10,7 +10,7 @@ import { restoreCommand } from '../src/commands/restore';
 import { rollbackCommand } from '../src/commands/rollback';
 import { lifecycleFaults } from '../src/lifecycle-faults';
 import type { ManagedState } from '../src/deployment/contracts';
-import { NEW_DIGEST, OLD_DIGEST, OLD_VERSION, REPOSITORY, createSandbox, sha256 } from './process-harness';
+import { NEW_DIGEST, OLD_DIGEST, OLD_VERSION, REPOSITORY, clearLifecycleFaults, createBackup, createSandboxScope, inProcess, sha256 } from './process-harness';
 import type { Sandbox } from './process-harness';
 
 type Pending = NonNullable<ManagedState['incompleteOperation']>;
@@ -18,15 +18,10 @@ type Pending = NonNullable<ManagedState['incompleteOperation']>;
 // Each test drives several real CLI processes.
 setDefaultTimeout(30_000);
 
-const sandboxes: Sandbox[] = [];
-async function sandbox(options?: Parameters<typeof createSandbox>[0]) {
-  const created = await createSandbox(options);
-  sandboxes.push(created);
-  return created;
-}
+const { sandbox, cleanup } = createSandboxScope();
 afterEach(async () => {
-  for (const key of Object.keys(lifecycleFaults)) delete lifecycleFaults[key as keyof typeof lifecycleFaults];
-  await Promise.all(sandboxes.splice(0).map((entry) => entry.cleanup()));
+  clearLifecycleFaults();
+  await cleanup();
 });
 
 const NEW_IMAGE = `${REPOSITORY}@${NEW_DIGEST}`;
@@ -57,9 +52,7 @@ test('interrupted adoption requires explicit restore before any service or data 
 // not start the old source or tear down the target in its failure handler.
 test('failed adoption recovery preserves both deployments after a stop failure', async () => {
   const fixture = await sandbox();
-  const backup = await fixture.cli(['backup']);
-  expect(backup.exitCode, backup.output).toBe(0);
-  const [backupId] = await fixture.backupIds();
+  const backupId = await createBackup(fixture);
   const base = await fixture.readState();
   await fixture.writeState({ ...base, incompleteOperation: { id: 'adopt-fixture', operation: 'adopt', startedAt: base.updatedAt, message: 'fixture', phase: 'snapshot-created', backupId, sourceDirectory: fixture.directory, sourceInitiallyRunning: true } });
   await fixture.configure({ failures: [{ match: 'stop or3', times: 1, message: 'fixture stop failure' }] });
@@ -574,7 +567,7 @@ test('recover --dry-run classifies every durable phase without mutating anything
 
 /** Writes a target-ready journal whose proof matches the live target. */
 async function craftTargetReady(fixture: Sandbox, mutate: (evidence: NonNullable<Pending['evidence']>, pending: Pending) => void = () => undefined) {
-  const backupId = (await fixture.cli(['backup'])).exitCode === 0 ? (await fixture.backupIds())[0] : '';
+  const backupId = await createBackup(fixture);
   const target = { ...parseEnv(await fixture.readEnvText()), OR3_VERSION: PACKAGE_VERSION, OR3_IMAGE: NEW_IMAGE };
   await writeFile(join(fixture.directory, '.env'), serializeEnv(target), { mode: 0o600 });
   await fixture.configure({ runningImage: NEW_IMAGE });
@@ -683,8 +676,7 @@ test('recover does nothing when no operation is recorded', async () => {
 
 test('restore replaces the data from a verified backup behind a pre-restore snapshot', async () => {
   const fixture = await sandbox();
-  expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-  const [target] = await fixture.backupIds();
+  const target = await createBackup(fixture);
   await fixture.reset();
   const restored = await fixture.cli(['restore', target, '--yes']);
   expect(restored.exitCode, restored.output).toBe(0);
@@ -711,8 +703,7 @@ test('restore replaces the data from a verified backup behind a pre-restore snap
 
 test('a failed target replacement during restore returns to the pre-restore snapshot', async () => {
   const fixture = await sandbox();
-  expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-  const [target] = await fixture.backupIds();
+  const target = await createBackup(fixture);
   await fixture.configure({ failures: [{ match: 'tar xzf', times: 1, message: 'fixture extraction failure' }] });
   const failed = await fixture.cli(['restore', target, '--yes']);
   expect(failed.exitCode).toBe(1);
@@ -727,8 +718,7 @@ test('a failed target replacement during restore returns to the pre-restore snap
 
 test('a restore whose snapshot restoration also fails stays journaled and is recoverable', async () => {
   const fixture = await sandbox();
-  expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-  const [target] = await fixture.backupIds();
+  const target = await createBackup(fixture);
   await fixture.configure({ failures: [{ match: 'tar xzf', message: 'fixture extraction failure' }] });
   const failed = await fixture.cli(['restore', target, '--yes']);
   expect(failed.exitCode).toBe(1);
@@ -747,6 +737,17 @@ test('a restore whose snapshot restoration also fails stays journaled and is rec
   expect(state.lastError).toContain('Interrupted restore was rolled back to pre-mutation snapshot');
 });
 
+async function prepareReplacement(fixture: Sandbox, operation: 'restore' | 'rollback') {
+  const target = await createBackup(fixture);
+  if (operation === 'rollback') {
+    const state = await fixture.readState();
+    state.rollback = { appVersion: OLD_VERSION, image: fixture.image, imageDigest: OLD_DIGEST, backupId: target, createdAt: state.updatedAt };
+    await fixture.writeState(state);
+  }
+  await fixture.reset();
+  return target;
+}
+
 // A started target can accept application writes before Compose/deep-health
 // verification finishes. Failure after that boundary must retain its data and
 // journal, rather than silently extracting the pre-mutation snapshot again.
@@ -754,14 +755,7 @@ for (const operation of ['restore', 'rollback'] as const) {
   for (const failure of [' up -d', '{{.Image}}']) {
     test(`${operation} preserves the target when ${failure.trim()} fails after replacement`, async () => {
       const fixture = await sandbox();
-      expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-      const [target] = await fixture.backupIds();
-      if (operation === 'rollback') {
-        const state = await fixture.readState();
-        state.rollback = { appVersion: OLD_VERSION, image: fixture.image, imageDigest: OLD_DIGEST, backupId: target, createdAt: state.updatedAt };
-        await fixture.writeState(state);
-      }
-      await fixture.reset();
+      const target = await prepareReplacement(fixture, operation);
       await fixture.configure({ failures: [{ match: failure, times: 1, message: 'fixture target verification failure' }] });
       const result = await fixture.cli(operation === 'restore' ? ['restore', target, '--yes'] : ['rollback', '--yes']);
       expect(result.exitCode, result.output).toBe(1);
@@ -783,35 +777,22 @@ for (const operation of ['restore', 'rollback'] as const) {
   }
   test.each(['beforeStateWrite', 'afterStateWrite'] as const)(`${operation} preserves the target when terminal state recording fails at %s`, async (fault) => {
     const fixture = await sandbox();
-    expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-    const [target] = await fixture.backupIds();
-    if (operation === 'rollback') {
-      const state = await fixture.readState();
-      state.rollback = { appVersion: OLD_VERSION, image: fixture.image, imageDigest: OLD_DIGEST, backupId: target, createdAt: state.updatedAt };
-      await fixture.writeState(state);
-    }
-    await fixture.reset();
+    const target = await prepareReplacement(fixture, operation);
     let started = false;
     let failed = false;
-    lifecycleFaults.beforeCommand = (_command, args) => {
-      if (args[0] === 'inspect' && args.includes('{{.Image}}')) started = true;
-    };
-    lifecycleFaults[fault] = () => {
-      if (started && !failed) { failed = true; throw new Error('fixture terminal commit failure'); }
-    };
-    const previousPath = process.env.PATH;
-    process.env.PATH = `${join(fixture.root, 'bin')}:${previousPath}`;
-    try {
+    await inProcess(fixture, async () => {
+      lifecycleFaults.beforeCommand = (_command, args) => {
+        if (args[0] === 'inspect' && args.includes('{{.Image}}')) started = true;
+      };
+      lifecycleFaults[fault] = () => {
+        if (started && !failed) { failed = true; throw new Error('fixture terminal commit failure'); }
+      };
       const action = operation === 'restore'
         ? restoreCommand(fixture.directory, { yes: true }, [target])
         : rollbackCommand(fixture.directory, { yes: true });
       if (fault === 'beforeStateWrite') await expect(action).rejects.toThrow('NOT restored automatically');
       else await action;
-    } finally {
-      process.env.PATH = previousPath;
-      delete lifecycleFaults.beforeCommand;
-      delete lifecycleFaults[fault];
-    }
+    });
     expect(failed).toBe(true);
     if (fault === 'beforeStateWrite') expect((await fixture.readState()).incompleteOperation).toMatchObject({ operation, phase: 'starting-target' });
     else expect((await fixture.readState()).incompleteOperation).toBeUndefined();
@@ -823,8 +804,7 @@ for (const operation of ['restore', 'rollback'] as const) {
 
 test('a restore that stops before data replacement restarts the original deployment', async () => {
   const fixture = await sandbox();
-  expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-  const [target] = await fixture.backupIds();
+  const target = await createBackup(fixture);
   // The first archive is the pre-restore snapshot, before any replacement.
   await fixture.configure({ failures: [{ match: 'tar czf', times: 1, message: 'fixture snapshot failure' }] });
   const failed = await fixture.cli(['restore', target, '--yes']);
@@ -869,8 +849,7 @@ test('rollback refuses without confirmation, without a rollback point, and for a
   expect(noPoint.exitCode).toBe(1);
   expect(noPoint.stderr).toContain('No immediate rollback point is recorded');
 
-  expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-  const [id] = await fixture.backupIds();
+  const id = await createBackup(fixture);
   const state = await fixture.readState();
   state.rollback = { appVersion: '0.1.70', image: state.image, imageDigest: state.imageDigest, backupId: id, createdAt: new Date().toISOString() };
   await fixture.writeState(state);
@@ -884,14 +863,7 @@ test('rollback refuses without confirmation, without a rollback point, and for a
 for (const operation of ['restore', 'rollback'] as const) {
   test(`${operation} checks native database integrity before startup and safely restores a refused payload`, async () => {
     const fixture = await sandbox();
-    expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-    const [target] = await fixture.backupIds();
-    if (operation === 'rollback') {
-      const state = await fixture.readState();
-      state.rollback = { appVersion: OLD_VERSION, image: fixture.image, imageDigest: OLD_DIGEST, backupId: target, createdAt: state.updatedAt };
-      await fixture.writeState(state);
-    }
-    await fixture.reset();
+    const target = await prepareReplacement(fixture, operation);
     await fixture.configure({ failures: [{ match: 'quick_check', times: 1, message: 'fixture SQLITE_NOTADB' }] });
     const result = await fixture.cli(operation === 'restore' ? ['restore', target, '--yes'] : ['rollback', '--yes']);
     expect(result.exitCode, result.output).toBe(1);
@@ -912,8 +884,7 @@ for (const operation of ['restore', 'rollback'] as const) {
 
 test('native database verification failure during automatic recovery keeps the snapshot journal for explicit retry', async () => {
   const fixture = await sandbox();
-  expect((await fixture.cli(['backup'])).exitCode).toBe(0);
-  const [target] = await fixture.backupIds();
+  const target = await createBackup(fixture);
   await fixture.reset();
   await fixture.configure({ failures: [{ match: 'quick_check', times: 2, message: 'fixture verification interrupted' }] });
   const result = await fixture.cli(['restore', target, '--yes']);
@@ -986,14 +957,13 @@ test('RB-3 exposed update recovery preserves current bytes before source extract
 
 test('RB-10 a fault after the exposure journal never starts normally or auto-restores', async () => {
   const fixture = await sandbox();
-  const previousPath = process.env.PATH;
-  process.env.PATH = `${join(fixture.root,'bin')}:${previousPath}`;
   let injected = false;
-  lifecycleFaults.afterStateWrite = (state?: ManagedState) => {
-    if (!injected && state?.incompleteOperation?.admission?.state === 'may-be-open') { injected=true; throw new Error('exposure journal crash'); }
-  };
-  try { await expect(updateCommand(fixture.directory,{})).rejects.toThrow('exposure journal crash'); }
-  finally { process.env.PATH=previousPath; delete lifecycleFaults.afterStateWrite; }
+  await inProcess(fixture, async () => {
+    lifecycleFaults.afterStateWrite = (state?: ManagedState) => {
+      if (!injected && state?.incompleteOperation?.admission?.state === 'may-be-open') { injected=true; throw new Error('exposure journal crash'); }
+    };
+    await expect(updateCommand(fixture.directory, {})).rejects.toThrow('exposure journal crash');
+  });
   expect(injected).toBe(true);
   expect((await fixture.readState()).incompleteOperation).toMatchObject({ phase:'starting-target', admission:{state:'may-be-open'} });
   expect((await fixture.trace()).filter(args=>args.includes('up'))).toHaveLength(1);

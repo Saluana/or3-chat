@@ -10,6 +10,7 @@ test('the memory provider passes the provider test set', async () => {
     const host = await runHostChecks(() => network.host('second'), network.device);
     assert.deepEqual([...results, ...host].filter(({ ok, skipped }) => !ok || skipped), []);
     assert.equal(results.length, 13);
+    assert.equal(host.length, 1);
 });
 
 test('the test set notices a provider that breaks the rules', async () => {

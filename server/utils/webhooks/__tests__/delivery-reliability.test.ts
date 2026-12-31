@@ -1,7 +1,7 @@
+import { listenLocal } from '../../../../tests/utils/listen-local';
 /* @vitest-environment node */
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSqliteWebhookStore } from 'or3-provider-sqlite/webhooks/sqlite-store';
@@ -257,10 +257,10 @@ describe('webhook delivery reliability', () => {
                 response.writeHead(200).write('partial');
             });
         });
-        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const port = await listenLocal(server);
         try {
             const store = createStore();
-            const webhook = await register(store, { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/old` });
+            const webhook = await register(store, { url: `http://127.0.0.1:${port}/old` });
             await queue(store, webhook.id, 0);
             const dispatcher = dispatcherFor(store, { deliveryTimeoutMs: 300 });
             await dispatcher.claimAndProcess();

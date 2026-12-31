@@ -1,30 +1,25 @@
-import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
-import { useHooks, setHookEngine } from '~/core/hooks/useHooks';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
+import { setActiveWorkspaceDb } from '~/db/client';
+import { useHooks } from '~/core/hooks/useHooks';
+import { installWorkspaceFixture } from '../../__tests__/workspace.fixture';
 import { useActivePrompt } from '../useActivePrompt';
 
 vi.mock('#imports', async original => ({
     ...await original<typeof import('#imports')>(), useHooks: () => useHooks(),
 }));
+const createWorkspace = installWorkspaceFixture();
 let workspace: string;
 beforeEach(async () => {
-    workspace = `active-prompt-${crypto.randomUUID()}`;
-    setHookEngine(createTypedHookEngine(createHookEngine()));
-    const db = setActiveWorkspaceDb(workspace);
+    const { id: workspaceId, db } = createWorkspace('active-prompt', 'active');
+    workspace = workspaceId;
     for (const id of ['first', 'second']) await db.posts.put({
         id, title: id, postType: 'prompt', content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: id }] }] }),
         created_at: 1, updated_at: 1, clock: 1, deleted: false,
     });
     useActivePrompt().clearActivePrompt();
 });
-afterEach(async () => {
-    useActivePrompt().clearActivePrompt();
-    const name = getDb().name;
-    setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(name); setHookEngine(null);
-});
+afterEach(() => useActivePrompt().clearActivePrompt());
+
 // Failures: a delayed older selection can overwrite a newer one or resurrect a
 // cleared prompt; workspace navigation must clear settled and pending content.
 // Real prompt reads/hooks exercise the public selection boundary.

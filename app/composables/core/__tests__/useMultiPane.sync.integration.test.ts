@@ -1,43 +1,56 @@
 import { useWorkspaceTabHost, createPaneActivationCoordinator } from '../useWorkspaceTabHost';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, watch, type EffectScope } from 'vue';
-import Dexie from 'dexie';
-import { evictWorkspaceDb, setActiveWorkspaceDb } from '~/db/client';
+import { setActiveWorkspaceDb } from '~/db/client';
 import { useMultiPane } from '../useMultiPane';
 import { usePaneApps } from '../usePaneApps';
 import { useWorkspaceTabMetadata } from '../useWorkspaceTabMetadata';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
+import { useHooks } from '~/core/hooks/useHooks';
+import { createGate, installWorkspaceFixture } from '../../__tests__/workspace.fixture';
 
-let scope: EffectScope | undefined;
-const workspaces: string[] = [];
-beforeEach(() => setHookEngine(createTypedHookEngine(createHookEngine())));
-afterEach(async () => {
-    scope?.stop();
-    scope = undefined;
-    setActiveWorkspaceDb(null);
-    for (const id of workspaces.splice(0)) {
-        evictWorkspaceDb(id);
-        await Dexie.delete(`or3-db-${id}`);
-    }
-    setHookEngine(null);
-    vi.restoreAllMocks();
+const createWorkspace = installWorkspaceFixture();
+let scope: EffectScope;
+beforeEach(() => { scope = effectScope(); });
+afterEach(() => {
+    scope.stop();
+    vi.useRealTimers();
 });
+
+// Advance the resampling clock while IndexedDB continues to deliver real
+// transactions. Date remains independent for the wall-clock regression.
+function useHistoryClock() {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+}
+
+function openWorkspace(label: string) {
+    return createWorkspace(label, 'active').db;
+}
+
+async function openHistory(label: string, twoPanes = false) {
+    const db = openWorkspace(label);
+    const row = { id: 'reply', thread_id: 'thread', role: 'assistant', index: 0,
+        created_at: 1, updated_at: 1, clock: 1, deleted: false, data: { content: 'Initial' } };
+    await db.messages.put(row);
+    const pane = scope.run(() => useMultiPane())!;
+    await pane.setPaneThread(0, 'thread');
+    if (twoPanes) {
+        pane.addPane();
+        await pane.setPaneThread(1, 'thread');
+    }
+    await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Initial'));
+    return { db, pane, row };
+}
 
 describe('open workspace views receiving synced rows', () => {
     it.each(['finish', 'switch tabs', 'switch workspaces'])('isolates the newest turns while a cold tab loads: %s', async action => {
-        const id = 'progressive-' + crypto.randomUUID();
-        workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
+        const db = openWorkspace('progressive');
         const rows = Array.from({ length: 100 }, (_, index) => ({
             id: 'm' + index, thread_id: 'long', index, deleted: index === 97, clock: 1,
             role: index % 2 ? 'assistant' : 'user', created_at: 1, updated_at: 1,
             data: { content: 'Row ' + index },
         }));
         await db.messages.bulkPut(rows);
-        scope = effectScope();
         const multi = scope.run(() => useMultiPane())!;
         const pane = multi.panes.value[0]!;
         const host = useWorkspaceTabHost(multi);
@@ -71,9 +84,7 @@ describe('open workspace views receiving synced rows', () => {
             expect(changed).not.toHaveBeenCalled();
             if (action === 'switch tabs') await open('another');
             if (action === 'switch workspaces') {
-                const other = id + '-other';
-                workspaces.push(other);
-                setActiveWorkspaceDb(other);
+                openWorkspace('progressive-other');
             }
             if (action !== 'finish') expect(pane.historyPreview).toBeUndefined();
         } finally {
@@ -94,9 +105,7 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it('keeps range boundaries, moves, edits and new tail rows live in sparse histories', async () => {
-        const workspace = 'split-history-' + crypto.randomUUID();
-        workspaces.push(workspace);
-        const db = setActiveWorkspaceDb(workspace);
+        const db = openWorkspace('split-history');
         const row = (id: string, index: number, order_key = '') => ({
             id, thread_id: 'long', index, order_key, deleted: false, clock: 1,
             role: 'user', created_at: 1, updated_at: 1, data: { content: id },
@@ -109,7 +118,6 @@ describe('open workspace views receiving synced rows', () => {
             ...Array.from({ length: 40 }, (_, i) => row('late-' + i, 6_000_000 - 39 + i)),
         ];
         await db.messages.bulkPut(rows);
-        scope = effectScope();
         const multi = scope.run(() => useMultiPane())!;
         const pane = multi.panes.value[0]!;
         const host = useWorkspaceTabHost(multi);
@@ -138,9 +146,7 @@ describe('open workspace views receiving synced rows', () => {
     }, 6000);
 
     it('never previews an answer whose selection may live before the tail', async () => {
-        const id = 'revision-tail-' + crypto.randomUUID();
-        workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
+        const db = openWorkspace('revision-tail');
         const rows = Array.from({ length: 60 }, (_, index) => ({
             id: 'm' + index, thread_id: 'long', index, role: 'user', deleted: false, clock: 1,
             created_at: 1, updated_at: 1, data: { content: 'Row ' + index },
@@ -149,7 +155,6 @@ describe('open workspace views receiving synced rows', () => {
         await db.messages.update('m0', { data: { answer_revision_group: 'g', answer_revision_id: 'm0',
             answer_revision_selection: { clock: 3, hlc: '1:0:test', version_id: 'm0' } } });
         await db.messages.update('m59', { data: { answer_revision_group: 'g', answer_revision_id: 'm59' } });
-        scope = effectScope();
         const multi = scope.run(() => useMultiPane())!;
         const pane = multi.panes.value[0]!;
         const preview = vi.fn();
@@ -161,13 +166,10 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it.each(['new', 'existing'] as const)('does not publish a %s app pane after switching workspaces', async (target) => {
-        const workspaceId = `pane-app-${crypto.randomUUID()}`;
-        workspaces.push(workspaceId);
-        setActiveWorkspaceDb(workspaceId);
+        openWorkspace('pane-app');
         let finish!: (record: { id: string }) => void;
         const handle = usePaneApps().registerPaneApp({ id: 'workspace-delayed', label: 'Delayed', component: {},
             createInitialRecord: () => new Promise(resolve => { finish = resolve; }) });
-        scope = effectScope();
         const panes = scope.run(() => useMultiPane())!;
         const pending = target === 'new' ? panes.newPaneForApp('workspace-delayed') : panes.setPaneApp(0, 'workspace-delayed');
         setActiveWorkspaceDb(null);
@@ -179,56 +181,43 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it('bounds burst history updates and resamples all writes for both panes', async () => {
-        const id = `burst-${crypto.randomUUID()}`; workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
-        const row = { thread_id: 'thread', role: 'assistant', index: 0, created_at: 1, updated_at: 1, clock: 1, deleted: false };
-        await db.messages.put({ ...row, id: 'reply', data: { content: 'Initial' } });
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
-        await pane.setPaneThread(0, 'thread'); pane.addPane(); await pane.setPaneThread(1, 'thread');
-        await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Initial'));
+        const { db, pane, row } = await openHistory('burst', true);
+        useHistoryClock();
         const updates = vi.fn();
         scope.run(() => watch(() => pane.panes.value[0]!.messages, updates, { flush: 'sync' }));
         for (let n = 0; n < 10; n++) {
             await db.messages.update('reply', { data: { content: `Update ${n}` }, clock: n + 2 });
             if (n === 5) await db.messages.put({ ...row, id: 'added', index: 1, data: { content: 'Added' } });
-            await new Promise(resolve => setTimeout(resolve, 100));
+            await vi.advanceTimersByTimeAsync(100);
         }
         console.log('burst history assignments:', updates.mock.calls.length);
         expect(updates.mock.calls.length).toBeLessThanOrEqual(2);
+        await vi.advanceTimersByTimeAsync(2000);
         await vi.waitFor(() => expect(pane.panes.value.map(p => p.messages.map(m => m.content))).toEqual([
             ['Update 9', 'Added'], ['Update 9', 'Added'],
-        ]), { timeout: 3500 });
+        ]), { timeout: 1500 });
     }, 8000);
 
     it('bounds history reads across sustained writes and eventually delivers the last write', async () => {
-        const id = `sustained-${crypto.randomUUID()}`; workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
-        await db.messages.put({ id: 'reply', thread_id: 'thread', role: 'assistant', index: 0,
-            created_at: 1, updated_at: 1, clock: 1, deleted: false, data: { content: 'Initial' } });
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
-        await pane.setPaneThread(0, 'thread'); pane.addPane(); await pane.setPaneThread(1, 'thread');
-        await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Initial'));
-        await new Promise(resolve => setTimeout(resolve, 100));
+        const { db, pane } = await openHistory('sustained', true);
+        useHistoryClock();
+        await vi.advanceTimersByTimeAsync(100);
         const prototype = Object.getPrototypeOf(db.messages.toCollection());
         const reads = vi.spyOn(prototype, 'toArray');
         for (let n = 0; n < 25; n++) {
             await db.messages.update('reply', { data: { content: `Update ${n}` }, clock: n + 2 });
-            await new Promise(resolve => setTimeout(resolve, 200));
+            await vi.advanceTimersByTimeAsync(200);
         }
-        await vi.waitFor(() => expect(pane.panes.value.map(p => p.messages[0]?.content)).toEqual(['Update 24', 'Update 24']), { timeout: 3500 });
+        await vi.advanceTimersByTimeAsync(2000);
+        await vi.waitFor(() => expect(pane.panes.value.map(p => p.messages[0]?.content)).toEqual(['Update 24', 'Update 24']), { timeout: 1500 });
         console.log('sustained history reads:', reads.mock.calls.length);
         expect(reads.mock.calls.length).toBeLessThanOrEqual(4);
     }, 12000);
 
     it('serializes a slow history scan and delivers the trailing write', async () => {
-        const id = `serialized-${crypto.randomUUID()}`; workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
-        await db.messages.put({ id: 'reply', thread_id: 'thread', role: 'assistant', index: 0,
-            created_at: 1, updated_at: 1, clock: 1, deleted: false, data: { content: 'Initial' } });
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
-        await pane.setPaneThread(0, 'thread');
-        await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Initial'));
-        await new Promise(resolve => setTimeout(resolve, 150));
+        const { db, pane } = await openHistory('serialized');
+        useHistoryClock();
+        await vi.advanceTimersByTimeAsync(150);
         const prototype = Object.getPrototypeOf(db.messages.toCollection());
         const original = prototype.toArray;
         let release!: () => void;
@@ -242,7 +231,7 @@ describe('open workspace views receiving synced rows', () => {
             await db.messages.update('reply', { data: { content: 'Slow' } });
             await vi.waitFor(() => expect(entered).toBe(true));
             await db.messages.update('reply', { data: { content: 'Latest' } });
-            await new Promise(resolve => setTimeout(resolve, 2300));
+            await vi.advanceTimersByTimeAsync(2300);
             expect(maxActive).toBe(1);
             release();
             await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Latest'), { timeout: 3500 });
@@ -255,13 +244,7 @@ describe('open workspace views receiving synced rows', () => {
     }, 8000);
 
     it('bounds overlapping slow reads and stops work after detaching the pane', async () => {
-        const id = `slow-${crypto.randomUUID()}`; workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
-        await db.messages.put({ id: 'reply', thread_id: 'thread', role: 'assistant', index: 0,
-            created_at: 1, updated_at: 1, clock: 1, deleted: false, data: { content: 'Initial' } });
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
-        await pane.setPaneThread(0, 'thread');
-        await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Initial'));
+        const { db, pane } = await openHistory('slow');
         await new Promise(resolve => setTimeout(resolve, 100));
         const prototype = Object.getPrototypeOf(db.messages.toCollection());
         const original = prototype.toArray;
@@ -284,38 +267,33 @@ describe('open workspace views receiving synced rows', () => {
     }, 12000);
 
     it('delivers trailing writes after the wall clock moves backwards', async () => {
-        const id = `clock-${crypto.randomUUID()}`; workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
-        await db.messages.put({ id: 'reply', thread_id: 'thread', role: 'assistant', index: 0,
-            created_at: 1, updated_at: 1, clock: 1, deleted: false, data: { content: 'Initial' } });
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
-        await pane.setPaneThread(0, 'thread');
-        await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Initial'));
-        await new Promise(resolve => setTimeout(resolve, 100));
+        const { db, pane } = await openHistory('clock');
+        useHistoryClock();
+        await vi.advanceTimersByTimeAsync(100);
+        const content = () => pane.panes.value[0]!.messages[0]?.content;
+        await db.messages.update('reply', { data: { content: 'First' } });
+        await vi.waitFor(() => expect(content()).toBe('First'), { interval: 0 });
         const now = Date.now.bind(Date);
         vi.spyOn(Date, 'now').mockImplementation(() => now() - 3_600_000);
-        await db.messages.update('reply', { data: { content: 'First' } });
-        await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('First'));
-        await new Promise(resolve => setTimeout(resolve, 100));
+        await vi.advanceTimersByTimeAsync(100);
         await db.messages.update('reply', { data: { content: 'Final' } });
-        await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Final'), { timeout: 3500 });
+        await vi.advanceTimersByTimeAsync(1899);
+        expect(content()).toBe('First');
+        await vi.advanceTimersByTimeAsync(1);
+        await vi.waitFor(() => expect(content()).toBe('Final'), { interval: 0 });
     }, 6000);
 
+    // Keep the real monotonic clock here. Prompt delivery after a quiet period
+    // depends on the interval already elapsed when the pane opened.
     it('delivers an isolated write promptly and cancels pending history on workspace change', async () => {
-        const a = `quiet-${crypto.randomUUID()}`, b = `quiet-${crypto.randomUUID()}`;
-        workspaces.push(a, b); const db = setActiveWorkspaceDb(a);
-        const row = { id: 'reply', thread_id: 'thread', role: 'assistant', index: 0, created_at: 1, updated_at: 1, clock: 1, deleted: false, data: { content: 'Initial' } };
-        await db.messages.put(row);
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
-        await pane.setPaneThread(0, 'thread');
-        await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Initial'));
+        const { db, pane, row } = await openHistory('quiet');
         await new Promise(resolve => setTimeout(resolve, 2100));
         await db.messages.update('reply', { data: { content: 'Quiet' } });
         await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Quiet'), { timeout: 700 });
         await db.messages.update('reply', { data: { content: 'Burst' } });
         await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Burst'));
         await db.messages.update('reply', { data: { content: 'Stale' } });
-        const other = setActiveWorkspaceDb(b);
+        const other = openWorkspace('quiet');
         await other.messages.put({ ...row, data: { content: 'Other' } });
         await vi.waitFor(() => expect(pane.panes.value[0]!.messages[0]?.content).toBe('Other'));
         await new Promise(resolve => setTimeout(resolve, 2200));
@@ -323,15 +301,12 @@ describe('open workspace views receiving synced rows', () => {
     }, 8000);
 
     it('keeps unrelated histories idle while shared conversation views update and detach', async () => {
-        const workspaceId = `pane-observers-${crypto.randomUUID()}`;
-        workspaces.push(workspaceId);
-        const db = setActiveWorkspaceDb(workspaceId);
+        const db = openWorkspace('pane-observers');
         const row = { created_at: 1, updated_at: 1, deleted: false, clock: 1, role: 'assistant', index: 0 };
         await db.messages.bulkPut([
             { ...row, id: 'idle-row', thread_id: 'idle-thread', data: { content: 'Keep reading' } },
             { ...row, id: 'active-row', thread_id: 'active-thread', data: { content: 'Initial reply' } },
         ]);
-        scope = effectScope();
         const pane = scope.run(() => useMultiPane())!;
         await pane.setPaneThread(0, 'idle-thread');
         pane.addPane();
@@ -362,18 +337,15 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it('publishes the first visible message when initial workspace reads are invalidated', async () => {
-        const a = `initial-a-${crypto.randomUUID()}`, b = `initial-b-${crypto.randomUUID()}`;
-        workspaces.push(a, b);
-        const oldDb = setActiveWorkspaceDb(a);
+        const oldDb = openWorkspace('initial-a');
         const row = { id: 'reply', thread_id: 'thread', role: 'assistant', index: 0, created_at: 1,
             updated_at: 1, deleted: false, clock: 1, data: { content: 'Old' } };
         await oldDb.messages.put(row);
-        scope = effectScope();
         const pane = scope.run(() => useMultiPane())!;
         await pane.setPaneThread(0, 'thread');
         await vi.waitFor(() => expect(pane.panes.value[0]?.messages[0]?.content).toBe('Old'));
 
-        const db = setActiveWorkspaceDb(b);
+        const db = openWorkspace('initial-b');
         const seen: string[] = [];
         scope.run(() => watch(() => pane.panes.value[0]?.messages, messages => {
             for (const message of messages ?? []) seen.push(String(message.content));
@@ -406,11 +378,7 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it('refreshes an open conversation from user/assistant writes, edits and deletes, then releases the old workspace and scope', async () => {
-        const idA = `chat-sync-a-${crypto.randomUUID()}`;
-        const idB = `chat-sync-b-${crypto.randomUUID()}`;
-        workspaces.push(idA, idB);
-        const db = setActiveWorkspaceDb(idA);
-        scope = effectScope();
+        const db = openWorkspace('chat-sync-a');
         const pane = scope.run(() => useMultiPane())!;
         await pane.setPaneThread(0, 'shared-thread');
         const row = { thread_id: 'shared-thread', created_at: 1, updated_at: 1, deleted: false, clock: 1 };
@@ -422,7 +390,7 @@ describe('open workspace views receiving synced rows', () => {
         await vi.waitFor(() => expect(pane.panes.value[0]!.messages[1]!.content).toBe('Edited reply'), { timeout: 3500 });
         await db.messages.update('user-turn', { deleted: true, clock: 3 });
         await vi.waitFor(() => expect(pane.panes.value[0]!.messages.map(message => message.id)).toEqual(['reply']), { timeout: 3500 });
-        const otherDb = setActiveWorkspaceDb(idB);
+        const otherDb = openWorkspace('chat-sync-b');
         await otherDb.messages.put({ ...row, id: 'private-reply', role: 'assistant', data: { content: 'Other workspace' }, index: 0 });
         await vi.waitFor(() => expect(pane.panes.value[0]!.messages.map(message => message.content)).toEqual(['Other workspace']));
         await db.messages.update('reply', { data: { content: 'Old workspace must not leak' } });
@@ -435,15 +403,12 @@ describe('open workspace views receiving synced rows', () => {
     }, 12000);
 
     it.each([false, true])('preserves history on initial observation failure (fallback fails: %s)', async (fallbackFails) => {
-        const id = `observer-initial-${crypto.randomUUID()}`;
-        workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
+        const db = openWorkspace('observer-initial');
         const row = { role: 'assistant', index: 0, created_at: 1, updated_at: 1, clock: 1, deleted: false };
         await db.messages.bulkPut([
             { ...row, id: 'original', thread_id: 'original', data: { content: 'Original history' } },
             { ...row, id: 'requested', thread_id: 'requested', data: { content: 'Requested history' } },
         ]);
-        scope = effectScope();
         const pane = scope.run(() => useMultiPane())!;
         await pane.setPaneThread(0, 'original');
 
@@ -464,11 +429,10 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it('recovers the open history after a transient observer read failure without rebinding the pane', async () => {
-        const id = `observer-recovery-${crypto.randomUUID()}`; workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
+        const db = openWorkspace('observer-recovery');
         await db.messages.put({ id: 'reply', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 1, deleted: false, data: { content: 'Original' } });
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
+        const pane = scope.run(() => useMultiPane())!;
         await pane.setPaneThread(0, 'thread');
         await new Promise(resolve => setTimeout(resolve, 80));
         const collection = db.messages.toCollection();
@@ -484,8 +448,8 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it('preserves the outgoing document and reports rejection when thread selection is vetoed', async () => {
-        const id = `veto-${crypto.randomUUID()}`; workspaces.push(id); setActiveWorkspaceDb(id);
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
+        openWorkspace('veto');
+        const pane = scope.run(() => useMultiPane())!;
         pane.updatePane(0, { mode: 'doc', documentId: 'original-document', threadId: '', messages: [] });
         useHooks().addFilter('ui.pane.thread:filter:select', () => false as const);
         const host = useWorkspaceTabHost(pane);
@@ -497,15 +461,13 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it.each(['pane reindexed', 'activation superseded'] as const)('releases its pending chat intent after %s', async change => {
-        const id = `pending-intent-${crypto.randomUUID()}`; workspaces.push(id); setActiveWorkspaceDb(id);
-        scope = effectScope(); const pane = scope.run(() => useMultiPane())!;
+        openWorkspace('pending-intent');
+        const pane = scope.run(() => useMultiPane())!;
         pane.addPane();
         const target = pane.panes.value[1]!;
         const coordinator = createPaneActivationCoordinator();
-        let entered!: () => void; let release!: () => void;
-        const reached = new Promise<void>(resolve => { entered = resolve; });
-        const gate = new Promise<void>(resolve => { release = resolve; });
-        useHooks().addFilter('ui.pane.thread:filter:select', async thread => { entered(); await gate; return thread; });
+        const { reached, wait, release } = createGate();
+        useHooks().addFilter('ui.pane.thread:filter:select', async thread => { await wait(); return thread; });
         const host = useWorkspaceTabHost(pane);
         const binding = host.bindResourceToPane(target.id, { kind: 'chat', threadId: 'next-chat' }, coordinator.begin(target.id));
         try {
@@ -519,10 +481,7 @@ describe('open workspace views receiving synced rows', () => {
     });
 
     it('refreshes open tab titles after direct sync writes without document or thread CRUD hooks', async () => {
-        const id = `metadata-sync-${crypto.randomUUID()}`;
-        workspaces.push(id);
-        const db = setActiveWorkspaceDb(id);
-        scope = effectScope();
+        const db = openWorkspace('metadata-sync');
         const metadata = scope.run(() => useWorkspaceTabMetadata())!;
         const tabs: WorkspaceTab[] = [{ id: 'doc-tab', resource: { kind: 'document', documentId: 'doc' }, cachedTitle: 'Old title', createdAt: 1, lastActivatedAt: 1, ephemeral: false }];
         await db.posts.put({ id: 'doc', postType: 'doc', title: 'Original', content: '{}', created_at: 1, updated_at: 1, deleted: false, clock: 1 });

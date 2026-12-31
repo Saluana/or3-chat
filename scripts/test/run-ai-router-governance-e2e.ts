@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
+import { removeFixture } from './e2e-cleanup';
+import { filesystemStorage, fixtureSecret, installedProviders, openRouterKey, sqliteProfile } from './e2e-profile';
+import { reservePort, spawnPlaywright, stopDevServer } from './e2e-launch';
 import { createHash } from 'node:crypto';
 import { closeSync, openSync } from 'node:fs';
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { prepareSourceSecrets } from '../../shared/dev/secrets';
+import { linkVaultProject, openFixtureVault, type FixtureVault } from './e2e-vault';
 
 const archive = process.env.OR3_AI_WORKFLOW_ARCHIVE;
 if (!archive) throw new Error('Set OR3_AI_WORKFLOW_ARCHIVE to the Workflows V2 package archive.');
@@ -47,25 +49,16 @@ const provider = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     return Response.json({ choices: [{ message: { content: 'Governed fixture reply' }, finish_reason: 'stop' }],
         ...(prompt.includes('missing usage') ? {} : { usage: { prompt_tokens: 10, completion_tokens: 3 } }) });
 } });
-const listener = createServer();
-await new Promise<void>((accept, reject) => { listener.once('error', reject); listener.listen(0, '127.0.0.1', accept); });
-const port = (listener.address() as { port: number }).port;
-await new Promise<void>((accept, reject) => listener.close(error => error ? reject(error) : accept()));
+const port = await reservePort();
 const providerUrl = `http://127.0.0.1:${provider.port}`;
 const environment: Record<string, string> = {
     PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: process.env.TMPDIR ?? '/tmp',
-    OR3_LOCAL_PROVIDERS: 'false', OR3_USE_LOCAL_PACKAGES: 'false', SSR_AUTH_ENABLED: 'true',
-    AUTH_PROVIDER: 'basic-auth', OR3_AUTH_PROVIDER: 'basic-auth', OR3_AUTH_REGISTRATION_MODE: 'invite_only',
-    OR3_AUTH_AUTO_PROVISION: 'false', OR3_GUEST_ACCESS_ENABLED: 'false',
-    OR3_BASIC_AUTH_DB_PATH: join(data, 'auth.sqlite'), OR3_BASIC_AUTH_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BASIC_AUTH_REFRESH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: 'ai-router@example.test', OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD: 'DisposableAiRouter!123',
-    OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: 'sqlite', OR3_SQLITE_DRIVER: 'better-sqlite3',
-    OR3_SQLITE_DB_PATH: join(data, 'sync.sqlite'), OR3_STORAGE_ENABLED: 'true', OR3_CLOUD_STORAGE_ENABLED: 'true',
-    NUXT_PUBLIC_STORAGE_PROVIDER: 'fs', OR3_STORAGE_FS_ROOT: join(data, 'storage'), OR3_STORAGE_FS_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_BACKGROUND_STREAMING_ENABLED: 'true', OR3_BACKGROUND_STREAMING_PROVIDER: 'sqlite', OR3_BACKGROUND_ENCRYPTION_KEY: crypto.randomUUID() + crypto.randomUUID(),
-    OR3_EXTENSIONS_ROOT: join(data, 'extensions'), OR3_ADMIN_DATA_DIR: join(data, 'admin'),
-    OR3_ADMIN_USERNAME: 'ai-router-admin', OR3_ADMIN_PASSWORD: 'DisposableAiRouterAdmin!123', OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+    ...installedProviders,
+    ...sqliteProfile(data, 'ai-router@example.test', 'DisposableAiRouter!123'), OR3_SQLITE_DRIVER: 'better-sqlite3',
+    ...filesystemStorage(join(data, 'storage')), OR3_CLOUD_STORAGE_ENABLED: 'true',
+    OR3_BACKGROUND_STREAMING_ENABLED: 'true', OR3_BACKGROUND_STREAMING_PROVIDER: 'sqlite', OR3_BACKGROUND_ENCRYPTION_KEY: fixtureSecret(),
+    OR3_EXTENSIONS_ROOT: join(data, 'extensions'),
+    OR3_ADMIN_USERNAME: 'ai-router-admin', OR3_ADMIN_PASSWORD: 'DisposableAiRouterAdmin!123', OR3_ADMIN_JWT_SECRET: fixtureSecret(),
     OR3_PLUGIN_MODULE_LOADER_V2_ENABLED: 'true', OR3_PLUGIN_RUNTIME_V2_ENABLED: 'true', OR3_PLUGIN_ISOLATION_ENABLED: 'true',
     OR3_PLUGIN_ALLOWED_MODELS: 'fixture/model,fixture/expensive',
     OR3_PLUGIN_MODEL_PRICES: JSON.stringify({ 'fixture/model': { promptPerMillion: 1, completionPerMillion: 1 },
@@ -81,11 +74,7 @@ let server: ReturnType<typeof Bun.spawn> | undefined;
 let log: number | undefined;
 async function stopServer() {
     if (!server) return;
-    server.kill('SIGTERM');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const ended = await Promise.race([server.exited.then(() => true), new Promise<boolean>(accept => { timer = setTimeout(() => accept(false), 30_000); })]);
-    clearTimeout(timer);
-    if (!ended) { server.kill('SIGKILL'); await server.exited; }
+    await stopDevServer(server);
     server = undefined;
     if (log !== undefined) closeSync(log);
     log = undefined;
@@ -94,7 +83,7 @@ async function startServer(instanceKey: string, label: string, root = process.en
     log = openSync(join(output, `${label}-server.log`), 'w');
     server = Bun.spawn(['bun', 'run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port)], { env: { ...environment,
         ...(root === process.env.OR3_AI_WORKFLOW_PRIOR_ROOT ? { NUXT_SECRETS_PROVIDER: '' } : {}),
-        OPENROUTER_API_KEY: instanceKey, OR3_OPENROUTER_API_KEY: instanceKey, NUXT_OPENROUTER_API_KEY: instanceKey },
+        ...openRouterKey(instanceKey) },
         cwd: root, stdout: log, stderr: log });
     const deadline = Date.now() + 120_000;
     while (Date.now() < deadline) {
@@ -105,27 +94,18 @@ async function startServer(instanceKey: string, label: string, root = process.en
     throw new Error(`${label} server startup timed out`);
 }
 async function runBrowser(file: string, label: string, extra: string[] = [], overrides: Record<string, string> = {}) {
-    const child = Bun.spawn(['bunx', 'playwright', 'test', file, '--workers=1', '--reporter=line',
-        '--output', join(output, label), ...extra], { env: { ...environment, ...overrides }, stdout: 'inherit', stderr: 'inherit' });
-    const code = await child.exited;
+    const code = await spawnPlaywright([file, '--workers=1', '--reporter=line',
+        '--output', join(output, label), ...extra], { ...environment, ...overrides }).exited;
     if (code) throw new Error(`${label} browser qualification failed (${code})`);
 }
 let success = false;
-let vaultOwner: Awaited<ReturnType<typeof prepareSourceSecrets>> | undefined;
-async function makeFixtureWritable(path: string): Promise<void> {
-    const info = await lstat(path).catch(() => null);
-    if (!info?.isDirectory()) return;
-    await chmod(path, info.mode | 0o700);
-    for (const entry of await readdir(path)) await makeFixtureWritable(join(path, entry));
-}
+let vaultOwner: FixtureVault | undefined;
 try {
     // The installed-workflow journey uses a personal key. Give it a genuine
     // disposable local vault, rather than weakening Cloud credential policy.
-    await symlink(join(process.cwd(), 'node_modules'), join(data, 'node_modules'));
-    await writeFile(join(data, 'package.json'), '{}');
-    vaultOwner = await prepareSourceSecrets(data, { PATH: process.env.PATH, HOME: process.env.HOME,
-        SSR_AUTH_ENABLED: 'true', NODE_ENV: 'development' }, { mode: 'auto' });
-    Object.assign(environment, Object.fromEntries(Object.entries(vaultOwner.env).filter(([key]) => key.startsWith('NUXT_SECRETS_'))));
+    await linkVaultProject(data);
+    vaultOwner = await openFixtureVault(data);
+    Object.assign(environment, vaultOwner.env);
     const priorRoot = process.env.OR3_AI_WORKFLOW_PRIOR_ROOT;
     if (priorRoot && process.env.OR3_AI_GOVERNANCE_ONLY !== 'true') {
         // Initialize all stores on the historical host first, using its real
@@ -160,7 +140,7 @@ try {
     }
     success = true;
 } finally {
-    await stopServer(); await provider.stop(true); await vaultOwner?.close(); await makeFixtureWritable(data); await rm(data, { recursive: true, force: true });
+    await stopServer(); await provider.stop(true); await vaultOwner?.close(); await removeFixture(data, 'ignore-stat-errors');
     await writeFile(join(output, 'run.json'), JSON.stringify({ success, archiveSha256, governanceOnly: process.env.OR3_AI_GOVERNANCE_ONLY === 'true',
         workflowInstallOnly: process.env.OR3_AI_WORKFLOW_INSTALL_ONLY === 'true', hostRoot: process.env.OR3_AI_TEST_HOST_ROOT ?? process.cwd(),
         workflowPriorRoot: process.env.OR3_AI_WORKFLOW_PRIOR_ROOT ?? null,

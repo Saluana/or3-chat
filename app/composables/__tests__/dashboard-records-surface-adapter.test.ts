@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { watch, type Component } from 'vue';
 import {
@@ -19,38 +17,20 @@ import {
     type DashboardPlugin,
     type DashboardPluginPage,
 } from '../dashboard/useDashboardPlugins';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
 import {
     captureDifferentialSurface,
     compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
     type DifferentialSurfaceAdapter,
     type DifferentialSurfaceFixture,
 } from '../../../tests/plugin-runtime/differential-surface-harness';
-
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(
-            process.cwd(),
-            'planning/complete/plugin-runtime-v2/compatibility-profiles.json'
-        ),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
+import { requireProfile, surfaceSelector } from './surface-adapter.fixture';
 
 interface PageRegistration {
     readonly pluginId: string;
     readonly page: DashboardPluginPage;
 }
 
-function select(enabled: boolean) {
-    (
-        globalThis as { __or3ContributionSurfaceSelection?: unknown }
-    ).__or3ContributionSurfaceSelection = createContributionSurfaceSelection(
-        enabled ? ['dashboard'] : []
-    );
-}
+const select = surfaceSelector('dashboard');
 
 function clear() {
     for (const id of listRegisteredDashboardPluginIds()) {
@@ -190,7 +170,7 @@ describe('dashboard record contribution adapters', () => {
             ],
             disposeRegistrations: [0],
         };
-        requireCompatibilityProfile(profiles, fixture.profileId);
+        requireProfile(fixture.profileId);
         const consoleWarn = vi
             .spyOn(console, 'warn')
             .mockImplementation(() => {});
@@ -283,7 +263,7 @@ describe('dashboard record contribution adapters', () => {
             ],
             unregisterIds: [JSON.stringify(['page-host', 'missing-page'])],
         };
-        requireCompatibilityProfile(profiles, fixture.profileId);
+        requireProfile(fixture.profileId);
 
         const run = (enabled: boolean) => {
             select(enabled);

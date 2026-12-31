@@ -382,7 +382,7 @@ await requireCommand('Cloud CLI bundle build', 'bun', ['run', '--cwd', 'packages
 // than a developer machine should give up, so only CI runs them in parallel by
 // default. OR3_PREPARE_PARALLEL=true or false overrides that.
 const verificationLanes = [
-    () => requireCommand('Cloud CLI package checks', 'bun', ['run', '--cwd', 'packages/or3-cloud', 'test']),
+    () => requireCommand('Cloud CLI package checks', 'bun', ['run', '--cwd', 'packages/or3-cloud', 'test:prepared']),
     async () => {
         await requireCommand('Clean fixed-profile production typecheck', 'bun', ['run', 'type-check'], {
             ...fixedProfile,

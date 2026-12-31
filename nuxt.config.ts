@@ -15,6 +15,7 @@ import { discoverNonCorePlugins } from './shared/plugins/safe-mode';
 import { requiredProviderModules } from './shared/cloud/provider-compatibility';
 import { readProviderMetadata } from './shared/cloud/provider-metadata';
 import { modulePackageName, resolveModuleEntry } from './shared/config/module-resolution';
+import { harnessPages, resolveBuildProfile } from './shared/config/build-profile';
 import { buildApplicationPlan } from './shared/config/application-plan';
 import { applyDeploymentCredentials } from './server/secrets/runtime-environment.mjs';
 import { stripBrokenOpenRouterSourcemapsPlugin } from './plugins/vite-strip-broken-openrouter-sourcemaps';
@@ -64,12 +65,8 @@ function credentialPaths(): string[] {
 
 // SSR auth is gated by environment variable to preserve static builds
 const isSsrAuthEnabled = or3CloudConfig.auth.enabled;
-const isScrollTestHarnessEnabled =
-    process.env.OR3_SCROLL_TEST_HARNESS === 'true';
-const isProductionJourneyTestHarnessEnabled =
-    process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true';
 const isStaticGenerateBuild = process.argv.includes('generate');
-const macServerBuild = process.env.OR3_MAC_SERVER_BUILD === 'true' && !isStaticGenerateBuild;
+const profile = resolveBuildProfile(__dirname, process.env, isStaticGenerateBuild);
 const shouldLoadCloudProviderModules =
     isSsrAuthEnabled && !isStaticGenerateBuild;
 if (process.env.OR3_HOSTED_BILLING_ENABLED === 'true' && !isStaticGenerateBuild && !isSsrAuthEnabled) {
@@ -267,14 +264,27 @@ const appName = or3Config.site.name;
 const or3Version = String((JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version?: string }).version ?? '');
 const appShortName = appName.length > 12 ? appName.slice(0, 12) : appName;
 const docsIndex = documentationIndex(resolve(__dirname, 'public'));
-const pwaNavigateFallback = isStaticGenerateBuild ? '/index.html' : null;
-// Server builds never serve prerendered HTML online; this shell is precached
-// and used only when a navigation fails because the network is unavailable.
+// Keep Workbox fallbacks paired with the HTML Nitro actually emits. Prerendered
+// pages embed build-time public config, so servers render real routes per
+// request and precache only the client shell for offline navigation.
 const pwaOfflineShell = '/200.html';
 let offlineClientManifest: Parameters<typeof renderOfflineShell>[0] | undefined;
-const pwaOpenRouterCallbackFallback = isStaticGenerateBuild
-    ? '/openrouter-callback/index.html'
-    : pwaOfflineShell;
+const navigation = isStaticGenerateBuild
+    ? {
+          routes: ['/', '/openrouter-callback', '/documentation'],
+          worker: {
+              navigateFallback: '/index.html',
+              urlManipulation: staticPayloadAliases,
+              runtimeCaching: pwaRuntimeCaching('/openrouter-callback/index.html'),
+          },
+      }
+    : {
+          routes: [pwaOfflineShell],
+          worker: {
+              navigateFallback: null,
+              runtimeCaching: pwaRuntimeCaching(pwaOfflineShell, pwaOfflineShell),
+          },
+      };
 
 export default defineNuxtConfig({
     // The Clerk instance may be shared with Marketplace. Change only this
@@ -298,18 +308,7 @@ export default defineNuxtConfig({
     ...(process.env.NODE_ENV !== 'production' && process.env.OR3_CONNECTORS_BACKGROUND_ROUTING === 'true'
         ? { plugins: [resolve(__dirname, 'tests/e2e/fixtures/connector-routing-plugin.client.ts')] }
         : {}),
-    ...(process.env.OR3_DOT_TRIAL === 'true' && process.env.NODE_ENV !== 'production'
-        ? { buildDir: resolve(__dirname, '.nuxt-dot-trial') }
-        : process.env.OR3_PLUGIN_WATCH_ROOT && process.env.OR3_PLUGIN_DEV_PROFILE
-        ? { buildDir: resolve(__dirname, '.nuxt-plugin-dev', basename(process.env.OR3_PLUGIN_DEV_PROFILE)) }
-        : process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true'
-            ? { buildDir: resolve(__dirname, '.nuxt-e2e-journeys') }
-            : isScrollTestHarnessEnabled
-                ? { buildDir: resolve(__dirname, '.nuxt-e2e-scroll') }
-                : process.env.OR3_TOOL_CARDS_TEST_HARNESS === 'true'
-                    ? { buildDir: resolve(__dirname, '.nuxt-e2e-tool-cards') }
-                    : {}),
-    ...(macServerBuild ? { buildDir: resolve(__dirname, 'desktop/stage/nuxt') } : {}),
+    ...(profile.buildDir && { buildDir: profile.buildDir }),
     app: {
         head: {
             // Establish Tailwind's cascade before theme utilities or icon CSS
@@ -343,30 +342,12 @@ export default defineNuxtConfig({
     // Disable SSR for test pages to avoid hydration mismatches
     routeRules: {
         '/_tests/**': { ssr: false },
-        ...(process.env.NODE_ENV !== 'production' && process.env.OR3_CHAT_TOOLS_TEST_HARNESS === 'true'
-            ? { '/__or3-chat-tools-test': { ssr: false } }
-            : {}),
-        ...(process.env.NODE_ENV !== 'production' && process.env.OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS === 'true'
-            ? { '/__or3-cloud-tools-test': { ssr: false } }
-            : {}),
-        ...(process.env.NODE_ENV !== 'production' && process.env.OR3_TOOL_CARDS_TEST_HARNESS === 'true'
-            ? {'/__or3-tool-cards-test':{ssr:false}}
-            : {}),
+        ...Object.fromEntries(harnessPages(__dirname, profile, process.env).map(
+            ({ path }) => [path, { ssr: false as const }],
+        )),
         // Renderer harness for the portable Tasks plugin. The page itself
         // refuses to render outside development, so this never ships.
         '/__tasks-preview': { ssr: false },
-        ...(isScrollTestHarnessEnabled
-            ? { '/__or3-scroll-test': { ssr: false } }
-            : {}),
-        ...(isProductionJourneyTestHarnessEnabled
-            ? {
-                  '/__or3-chat-journey-test': { ssr: false },
-                  '/__or3-projects-journey': { ssr: false },
-                  '/__or3-document-journey-test': { ssr: false },
-                  '/__or3-mobile-auth-test': { ssr: false },
-                  '/__or3-restart-continuity': { ssr: false },
-              }
-            : {}),
     },
     compatibilityDate: '2025-07-15',
     runtimeConfig: {
@@ -393,9 +374,7 @@ export default defineNuxtConfig({
             devTools:
                 process.env.NODE_ENV !== 'production' &&
                 process.env.OR3_DEV_TOOLS === 'true',
-            toolCardsTestHarness:
-                process.env.NODE_ENV !== 'production' &&
-                process.env.OR3_TOOL_CARDS_TEST_HARNESS === 'true',
+            toolCardsTestHarness: process.env.NODE_ENV !== 'production' && profile.tools.cards,
         },
     },
     experimental: {
@@ -408,8 +387,7 @@ export default defineNuxtConfig({
     devtools: {
         // The DevTools overlay intercepts pointer input in small E2E viewports.
         enabled: process.env.NODE_ENV !== 'production'
-            && process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true'
-            && process.env.OR3_TOOL_CARDS_TEST_HARNESS !== 'true'
+            && !profile.journeys && !profile.tools.cards
             && process.env.OR3_WORKSPACE_CHAT_HOME_E2E !== 'true'
             && process.env.OR3_WORKSPACE_CLOUD_E2E !== 'true',
         // Vite Inspect retains resolution and transform history across HMR.
@@ -531,7 +509,7 @@ export default defineNuxtConfig({
         hooks: {
             'build:before'(nitro) {
                 // The Mac launcher owns its TLS listener, port reservation and shutdown.
-                if (macServerBuild && nitro.options.preset === 'node-server')
+                if (profile.macServerBuild && nitro.options.preset === 'node-server')
                     nitro.options.entry = resolve(__dirname, 'desktop/local-server-entry.mjs');
                 const worker = nitro.options.exportConditions?.includes('workerd') === true;
                 if (worker) {
@@ -576,9 +554,9 @@ export default defineNuxtConfig({
         plugins: [
             ...(process.env.NODE_ENV !== 'production' && process.env.OR3_ADMIN_AUTH_E2E_HARNESS === 'true' && process.env.OR3_E2E_INVITE_EMAIL === '1'
                 ? [resolve(__dirname, 'tests/e2e/fixtures/invite-email.ts')] : []),
-            ...(process.env.NODE_ENV !== 'production' && process.env.OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS === 'true'
+            ...(process.env.NODE_ENV !== 'production' && profile.tools.cloud
                 ? [resolve(__dirname, 'tests/e2e/fixtures/chat-tools-server.ts')] : []),
-            ...(process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true' && process.env.OR3_RESTART_E2E === 'true'
+            ...(profile.journeys && process.env.OR3_RESTART_E2E === 'true'
                 ? [resolve(__dirname, 'tests/e2e/fixtures/RestartLifecycleServer.ts')] : []),
         ],
         alias: {
@@ -609,14 +587,7 @@ export default defineNuxtConfig({
         },
         prerender: {
             crawlLinks: false,
-            // Prerendered HTML embeds the build-time public runtimeConfig, so
-            // only static generation prerenders real routes. Server builds
-            // render them per request (honouring NUXT_PUBLIC_* overrides) and
-            // prerender just the client-only shell the service worker serves
-            // when the network is down.
-            routes: isStaticGenerateBuild
-                ? ['/', '/openrouter-callback', '/documentation']
-                : [pwaOfflineShell],
+            routes: navigation.routes,
         },
         routeRules: {
             '/openrouter-callback': {
@@ -675,18 +646,14 @@ export default defineNuxtConfig({
             skipWaiting: false, // activate after the last controlled client closes
             clientsClaim: true, // control pages right away
             cleanupOutdatedCaches: true,
-            // Only static payloads and versioned theme stylesheets have query aliases.
-            ...(isStaticGenerateBuild && { urlManipulation: staticPayloadAliases }),
+            ...navigation.worker,
             ignoreURLParametersMatching: [/^v$/],
             // Never serve the generic SPA fallback for these routes.
-            // /openrouter-callback uses a dedicated runtime rule below with
-            // a precache fallback to the prerendered callback HTML.
+            // /openrouter-callback uses its own runtime rule and precache fallback.
             navigateFallbackDenylist: [
                 /\/openrouter-callback(?:[?/].*)?$/,
                 /\/streamsaver(?:\/.*)?$/,
             ],
-            // Explicitly set null for SSR builds to disable the default navigation fallback.
-            navigateFallback: pwaNavigateFallback,
             // Install local features before first use. Lazy imports remain lazy
             // at execution time, including editor, search and extraction workers.
             globPatterns: [
@@ -739,10 +706,6 @@ export default defineNuxtConfig({
                 'logos/app-icon-maskable.svg',
                 'logos/logo-1024.webp',
             ],
-            runtimeCaching: pwaRuntimeCaching(
-                pwaOpenRouterCallbackFallback,
-                isStaticGenerateBuild ? undefined : pwaOfflineShell,
-            ),
         },
         // Web App Manifest
         manifest: {
@@ -809,17 +772,7 @@ export default defineNuxtConfig({
         define: { __OR3_BUILD_POLICY__: JSON.stringify(operator.publicPolicy), 'import.meta.env.OR3_STATIC_BUILD': isStaticGenerateBuild },
         // Browser harnesses can run beside a source dev server. Their different
         // config must not invalidate dependencies already loaded by its tabs.
-        ...(isProductionJourneyTestHarnessEnabled
-            ? { cacheDir: resolve(__dirname, 'node_modules/.cache/vite-e2e-journeys') }
-            : isScrollTestHarnessEnabled
-                ? { cacheDir: resolve(__dirname, 'node_modules/.cache/vite-e2e-scroll') }
-                : process.env.OR3_CHAT_TOOLS_TEST_HARNESS === 'true'
-                    ? { cacheDir: resolve(__dirname, 'node_modules/.cache/vite-e2e-chat-tools') }
-                    : process.env.OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS === 'true'
-                        ? { cacheDir: resolve(__dirname, 'node_modules/.cache/vite-e2e-chat-tools-cloud') }
-                        : process.env.OR3_TOOL_CARDS_TEST_HARNESS === 'true'
-                            ? { cacheDir: resolve(__dirname, 'node_modules/.cache/vite-e2e-tool-cards') }
-                            : {}),
+        ...(profile.cacheDir && { cacheDir: profile.cacheDir }),
         resolve: {
             // The KaTeX override coordinates older Markdown/Mermaid ranges.
             // Share that patched renderer with the root version's stylesheet.
@@ -1298,64 +1251,7 @@ export default defineNuxtConfig({
             const workspacePage = resolve(__dirname, 'app/pages/chat/[[id]].vue');
             pages.push({ name: 'or3-docs', path: '/docs/:id?', file: workspacePage });
             pages.push({ name: 'or3-home', path: '/', file: workspacePage });
-            if (process.env.NODE_ENV !== 'production' && process.env.OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS === 'true')
-                pages.push({ name: 'or3-cloud-tools-test', path: '/__or3-cloud-tools-test',
-                    file: resolve(__dirname, 'tests/e2e/fixtures/CloudToolBridgeJourney.vue') });
-            if (process.env.NODE_ENV !== 'production' && process.env.OR3_CHAT_TOOLS_TEST_HARNESS === 'true')
-                pages.push({ name: 'or3-chat-tools-test', path: '/__or3-chat-tools-test',
-                    file: resolve(__dirname, 'tests/e2e/fixtures/ChatToolsJourney.vue') });
-            if (
-                process.env.NODE_ENV !== 'production' &&
-                process.env.OR3_TOOL_CARDS_TEST_HARNESS === 'true'
-            )
-                pages.push({
-                    name: 'or3-tool-cards-test',
-                    path: '/__or3-tool-cards-test',
-                    file: resolve(
-                        __dirname,
-                        'tests/e2e/fixtures/ToolCardsJourney.vue'
-                    ),
-                });
-            if (isScrollTestHarnessEnabled) {
-                pages.push({
-                    name: 'or3-scroll-test-harness',
-                    path: '/__or3-scroll-test',
-                    file: resolve(
-                        __dirname,
-                        'tests/e2e/fixtures/Or3ScrollCanary.vue'
-                    ),
-                });
-            }
-            if (isProductionJourneyTestHarnessEnabled) {
-                pages.push(
-                    { name: 'or3-restart-continuity', path: '/__or3-restart-continuity', file: resolve(__dirname, 'tests/e2e/fixtures/RestartContinuityJourney.vue') },
-                    { name: 'or3-projects-journey', path: '/__or3-projects-journey', file: resolve(__dirname, 'tests/e2e/fixtures/ProjectsJourney.vue') },
-                    {
-                        name: 'or3-chat-journey-test-harness',
-                        path: '/__or3-chat-journey-test',
-                        file: resolve(
-                            __dirname,
-                            'tests/e2e/fixtures/ProductionChatJourney.vue'
-                        ),
-                    },
-                    {
-                        name: 'or3-document-journey-test-harness',
-                        path: '/__or3-document-journey-test',
-                        file: resolve(
-                            __dirname,
-                            'tests/e2e/fixtures/ProductionDocumentJourney.vue'
-                        ),
-                    },
-                    {
-                        name: 'or3-mobile-auth-test-harness',
-                        path: '/__or3-mobile-auth-test',
-                        file: resolve(
-                            __dirname,
-                            'tests/e2e/fixtures/MobileAuthJourney.vue'
-                        ),
-                    }
-                );
-            }
+            pages.push(...harnessPages(__dirname, profile, process.env));
         },
         async listen(server, listener) {
             await attachDevHttpsListener(server);

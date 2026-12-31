@@ -110,9 +110,8 @@ test.describe('OR3 Cloud Auth Integration', () => {
         );
 
         const sessionProbe = await page.request.get('/api/admin/auth/session');
-        if (sessionProbe.status() === 404) {
-            test.skip(true, 'Admin is disabled in this environment');
-        }
+        // The disposable harness provisions an admin. A missing route is a regression.
+        expect(sessionProbe.status()).toBe(401);
 
         await page.goto('/admin/login');
         const origin = new URL(page.url()).origin;
@@ -133,6 +132,10 @@ test.describe('OR3 Cloud Auth Integration', () => {
             throw new Error(`Admin login failed: ${loginResponse.status()} ${text}`);
         }
 
+        expect(await loginResponse.json()).toMatchObject({
+            success: true,
+            username: adminCredentials.username,
+        });
         expect(loginResponse.headers()['set-cookie']).toBeTruthy();
 
         await page.goto('/admin/workspaces');
@@ -140,9 +143,11 @@ test.describe('OR3 Cloud Auth Integration', () => {
         const sessionResponse = await page.request.get('/api/admin/auth/session');
         expect(sessionResponse.ok()).toBeTruthy();
 
-        const sessionPayload = await sessionResponse.json();
-        expect(sessionPayload.authenticated).toBe(true);
-        expect(['super_admin', 'workspace_admin']).toContain(sessionPayload.kind);
+        expect(await sessionResponse.json()).toMatchObject({
+            authenticated: true,
+            kind: 'super_admin',
+            workspace: null,
+        });
     });
 });
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
+import { removeFixture } from './e2e-cleanup';
 import { createHash } from 'node:crypto';
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 // This disposable profile opts in an unpublished build. It is not a release
@@ -90,12 +91,5 @@ try {
         testOnlyCoordinatorGate: coordinatorGate, installedOrReleasedQualification: false, case: selectedCase, exitCode }, null, 2));
     process.exitCode = exitCode;
 } finally {
-    async function writableDirectories(path: string): Promise<void> {
-        const stat = await lstat(path);
-        if (stat.isSymbolicLink() || !stat.isDirectory()) return;
-        await chmod(path, stat.mode | 0o700);
-        for (const name of await readdir(path)) await writableDirectories(join(path, name));
-    }
-    await writableDirectories(root);
-    await rm(root, { recursive: true, force: true });
+    await removeFixture(root);
 }

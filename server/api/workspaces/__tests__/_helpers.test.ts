@@ -1,81 +1,40 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { H3Event } from 'h3';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+    getAuthWorkspaceStore,
+    requireCan,
+    resetWorkspaceRoute,
+    resolveSessionContext,
+    useRuntimeConfig,
+    workspaceEvent,
+} from './route-fixture';
 
-vi.mock('h3', () => ({
-    getHeader: (event: H3Event, key: string) => event.node?.req?.headers?.[key],
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
-
-const isSsrAuthEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock as any,
-}));
-
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock as any,
-}));
-
-const requireCanMock = vi.fn();
-vi.mock('../../../auth/can', () => ({
-    requireCan: requireCanMock as any,
-}));
-
-const getAuthWorkspaceStoreMock = vi.fn();
-vi.mock('../../../auth/store/registry', () => ({
-    getAuthWorkspaceStore: getAuthWorkspaceStoreMock as any,
-}));
-
-const useRuntimeConfigMock = vi.fn();
-vi.mock('#imports', () => ({
-    useRuntimeConfig: useRuntimeConfigMock as any,
-}));
-
-function makeEvent(): H3Event {
-    return { context: {} } as H3Event;
-}
+const { requireWorkspaceSession, resolveWorkspaceStore } = await import('../_helpers');
 
 describe('workspace helpers', () => {
-    it('rejects a stale account header', async () => {
-        const { requireWorkspaceSession } = await import('../_helpers');
-        const event = { node: { req: { headers: { 'x-or3-account-id': 'other' } } } } as unknown as H3Event;
-        await expect(requireWorkspaceSession(event)).rejects.toMatchObject({ statusCode: 401, message: 'Workspace session changed' });
-    });
+    beforeEach(resetWorkspaceRoute);
 
-    beforeEach(() => {
-        isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
-        resolveSessionContextMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
+    it('rejects a stale account header', async () => {
+        const event = workspaceEvent('GET');
+        event.node.req.headers['x-or3-account-id'] = 'other';
+
+        await expect(requireWorkspaceSession(event)).rejects.toMatchObject({
+            statusCode: 401,
+            message: 'Workspace session changed',
         });
-        requireCanMock.mockReset();
-        getAuthWorkspaceStoreMock.mockReset().mockReturnValue({ id: 'store' });
-        useRuntimeConfigMock.mockReset().mockReturnValue({
-            public: { sync: { provider: 'convex' } },
-            sync: { provider: 'convex' },
-        });
+        expect(requireCan).not.toHaveBeenCalled();
     });
 
     it('requireWorkspaceSession returns 404 when SSR auth is disabled', async () => {
-        const { requireWorkspaceSession } = await import('../_helpers');
-        isSsrAuthEnabledMock.mockReturnValue(false);
+        useRuntimeConfig.mockReturnValue({ auth: { enabled: false } });
 
-        await expect(requireWorkspaceSession(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
+        await expect(requireWorkspaceSession(workspaceEvent('GET'))).rejects.toMatchObject({ statusCode: 404 });
+        expect(resolveSessionContext).not.toHaveBeenCalled();
     });
 
     it('requireWorkspaceSession enforces workspace.read', async () => {
-        const { requireWorkspaceSession } = await import('../_helpers');
+        await requireWorkspaceSession(workspaceEvent('GET'));
 
-        await requireWorkspaceSession(makeEvent());
-
-        expect(requireCanMock).toHaveBeenCalledWith(
+        expect(requireCan).toHaveBeenCalledWith(
             expect.objectContaining({ authenticated: true }),
             'workspace.read',
             { kind: 'workspace', id: 'ws-1' }
@@ -83,43 +42,41 @@ describe('workspace helpers', () => {
     });
 
     it('resolveWorkspaceStore prefers config.public.sync.provider', async () => {
-        const { resolveWorkspaceStore } = await import('../_helpers');
-        useRuntimeConfigMock.mockReturnValue({
+        useRuntimeConfig.mockReturnValue({
             public: { sync: { provider: 'public-provider' } },
             sync: { provider: 'server-provider' },
         });
-        getAuthWorkspaceStoreMock.mockReturnValue({ id: 'public-store' });
+        getAuthWorkspaceStore.mockReturnValue({ id: 'public-store' });
 
-        const store = resolveWorkspaceStore(makeEvent());
+        const store = resolveWorkspaceStore(workspaceEvent('GET'));
 
-        expect(getAuthWorkspaceStoreMock).toHaveBeenCalledWith('public-provider');
+        expect(getAuthWorkspaceStore).toHaveBeenCalledWith('public-provider');
         expect(store).toEqual({ id: 'public-store' });
     });
 
     it('resolveWorkspaceStore falls back to config.sync.provider then default convex', async () => {
-        const { resolveWorkspaceStore } = await import('../_helpers');
+        useRuntimeConfig.mockReturnValue({ public: {}, sync: { provider: 'server-provider' } });
+        resolveWorkspaceStore(workspaceEvent('GET'));
+        expect(getAuthWorkspaceStore).toHaveBeenCalledWith('server-provider');
 
-        useRuntimeConfigMock.mockReturnValue({ public: {}, sync: { provider: 'server-provider' } });
-        resolveWorkspaceStore(makeEvent());
-        expect(getAuthWorkspaceStoreMock).toHaveBeenCalledWith('server-provider');
-
-        getAuthWorkspaceStoreMock.mockReset().mockReturnValue({ id: 'convex-store' });
-        useRuntimeConfigMock.mockReturnValue({ public: {}, sync: {} });
-        resolveWorkspaceStore(makeEvent());
-        expect(getAuthWorkspaceStoreMock).toHaveBeenCalledWith('convex');
+        getAuthWorkspaceStore.mockReset().mockReturnValue({ id: 'convex-store' });
+        useRuntimeConfig.mockReturnValue({ public: {}, sync: {} });
+        resolveWorkspaceStore(workspaceEvent('GET'));
+        expect(getAuthWorkspaceStore).toHaveBeenCalledWith('convex');
     });
 
-    it('throws when provider store is missing and includes provider id in message', async () => {
-        const { resolveWorkspaceStore } = await import('../_helpers');
-        useRuntimeConfigMock.mockReturnValue({
+    it('throws when provider store is missing and includes provider id in message', () => {
+        useRuntimeConfig.mockReturnValue({
             public: { sync: { provider: 'missing-provider' } },
             sync: {},
         });
-        getAuthWorkspaceStoreMock.mockReturnValue(null);
+        getAuthWorkspaceStore.mockReturnValue(null);
 
-        await expect(async () => resolveWorkspaceStore(makeEvent())).rejects.toMatchObject({
-            statusCode: 500,
-            message: expect.stringContaining('missing-provider'),
-        });
+        expect(() => resolveWorkspaceStore(workspaceEvent('GET'))).toThrow(
+            expect.objectContaining({
+                statusCode: 500,
+                message: expect.stringContaining('missing-provider'),
+            })
+        );
     });
 });

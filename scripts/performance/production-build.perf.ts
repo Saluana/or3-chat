@@ -5,7 +5,6 @@ import ts from 'typescript';
 import {
     assertBudgets,
     maxBudget,
-    positiveNumber,
     writePerformanceReport,
 } from './report';
 
@@ -70,33 +69,20 @@ function artifactFiles(root: string, extension: string): string[] {
 }
 
 function summarize(root: string, files: string[]): ArtifactStats {
-    const artifacts = files.map((path) => {
+    let rawBytes = 0;
+    let gzipBytes = 0;
+    let largest: ArtifactStats['largest'] = null;
+    for (const path of files) {
         const contents = readFileSync(path);
-        return {
-            path: relative(root, path),
-            rawBytes: statSync(path).size,
-            gzipBytes: gzipSync(contents, { level: 9 }).byteLength,
-        };
-    });
-    const largest = artifacts.reduce<(typeof artifacts)[number] | null>(
-        (current, artifact) =>
-            !current || artifact.rawBytes > current.rawBytes
-                ? artifact
-                : current,
-        null
-    );
-    return {
-        files: artifacts.length,
-        rawBytes: artifacts.reduce(
-            (total, artifact) => total + artifact.rawBytes,
-            0
-        ),
-        gzipBytes: artifacts.reduce(
-            (total, artifact) => total + artifact.gzipBytes,
-            0
-        ),
-        largest,
-    };
+        const raw = statSync(path).size;
+        const gzip = gzipSync(contents, { level: 9 }).byteLength;
+        rawBytes += raw;
+        gzipBytes += gzip;
+        if (!largest || raw > largest.rawBytes) {
+            largest = { path: relative(root, path), rawBytes: raw, gzipBytes: gzip };
+        }
+    }
+    return { files: files.length, rawBytes, gzipBytes, largest };
 }
 
 function localPublicPath(publicRoot: string, url: string): string | null {
@@ -190,33 +176,11 @@ function precacheEntries(source: string) {
 
 function inspectPrecache(publicRoot: string): PrecacheStats {
     const swPath = resolve(publicRoot, 'sw.js');
-    if (!existsSync(swPath)) {
-        return {
-            present: false,
-            files: 0,
-            rawBytes: 0,
-            gzipBytes: 0,
-            missing: [],
-        };
-    }
-
-    const source = readFileSync(swPath, 'utf8');
-    const manifest = precacheEntries(source);
-    if (!manifest.length) {
-        return {
-            present: false,
-            files: 0,
-            rawBytes: 0,
-            gzipBytes: 0,
-            missing: ['public/sw.js:precache-manifest'],
-        };
-    }
-
-    const urls = manifest.map(entry => entry.url);
-    return {
-        present: true,
-        ...summarizeReferences(publicRoot, urls),
-    };
+    const hasWorker = existsSync(swPath);
+    const manifest = hasWorker ? precacheEntries(readFileSync(swPath, 'utf8')) : [];
+    const stats = summarizeReferences(publicRoot, manifest.map(entry => entry.url));
+    if (hasWorker && !manifest.length) stats.missing.push('public/sw.js:precache-manifest');
+    return { present: manifest.length > 0, ...stats };
 }
 
 // Compare Workbox install keys, including revisions of mutable filenames.
@@ -273,21 +237,8 @@ function inspectRootHtml(publicRoot: string): ResourceHintStats {
             ? 'index.html'
             : '200.html'
     );
-    const empty = (): ReferencedArtifactStats => ({
-        files: 0,
-        rawBytes: 0,
-        gzipBytes: 0,
-        missing: [],
-    });
-    if (!existsSync(htmlPath)) {
-        return {
-            present: false,
-            modulepreload: empty(),
-            prefetch: empty(),
-        };
-    }
-
-    const html = readFileSync(htmlPath, 'utf8');
+    const present = existsSync(htmlPath);
+    const html = present ? readFileSync(htmlPath, 'utf8') : '';
     const urls: Record<'modulepreload' | 'prefetch', string[]> = {
         modulepreload: [],
         prefetch: [],
@@ -304,7 +255,7 @@ function inspectRootHtml(publicRoot: string): ResourceHintStats {
     }
 
     return {
-        present: true,
+        present,
         modulepreload: summarizeReferences(publicRoot, urls.modulepreload),
         prefetch: summarizeReferences(publicRoot, urls.prefetch),
     };
@@ -381,101 +332,28 @@ if (import.meta.main) {
     // on a static build, whose first page is the app itself. Measured with
     // Agents and linked devices, in December 2026.
     const staticBuild = existsSync(resolve('.output/public/index.html'));
-    const limits = {
-        totalJavascriptRawBytes: positiveNumber(
-            process.env.OR3_PERF_MAX_TOTAL_JS_BYTES,
-            16_500_000
-        ),
-        totalJavascriptGzipBytes: positiveNumber(
-            process.env.OR3_PERF_MAX_TOTAL_JS_GZIP_BYTES,
-            5_000_000
-        ),
-        largestJavascriptRawBytes: positiveNumber(
-            process.env.OR3_PERF_MAX_CHUNK_JS_BYTES,
-            2_200_000
-        ),
-        largestJavascriptGzipBytes: positiveNumber(
-            process.env.OR3_PERF_MAX_CHUNK_JS_GZIP_BYTES,
-            1_100_000
-        ),
-        totalCssRawBytes: positiveNumber(
-            process.env.OR3_PERF_MAX_TOTAL_CSS_BYTES,
-            1_200_000
-        ),
-        totalCssGzipBytes: positiveNumber(
-            process.env.OR3_PERF_MAX_TOTAL_CSS_GZIP_BYTES,
-            175_000
-        ),
-        precacheFiles: positiveNumber(
-            process.env.OR3_PERF_MAX_PRECACHE_FILES,
-            600
-        ),
-        precacheRawBytes: positiveNumber(
-            process.env.OR3_PERF_MAX_PRECACHE_BYTES,
-            23_000_000
-        ),
-        rootModulepreloadFiles: positiveNumber(
-            process.env.OR3_PERF_MAX_ROOT_MODULEPRELOAD_FILES,
-            185
-        ),
-        rootModulepreloadGzipBytes: positiveNumber(
-            process.env.OR3_PERF_MAX_ROOT_MODULEPRELOAD_GZIP_BYTES,
-            staticBuild ? 1_050_000 : 600_000
-        ),
-    };
+    const { javascript, css, precache, rootHtml, compression } = stats;
+    const { modulepreload, prefetch } = rootHtml;
     const budgets = {
-        totalJavascriptRawBytes: maxBudget(
-            stats.javascript.rawBytes,
-            limits.totalJavascriptRawBytes
-        ),
-        totalJavascriptGzipBytes: maxBudget(
-            stats.javascript.gzipBytes,
-            limits.totalJavascriptGzipBytes
-        ),
-        largestJavascriptRawBytes: maxBudget(
-            stats.javascript.largest?.rawBytes ?? 0,
-            limits.largestJavascriptRawBytes
-        ),
-        largestJavascriptGzipBytes: maxBudget(
-            stats.javascript.largest?.gzipBytes ?? 0,
-            limits.largestJavascriptGzipBytes
-        ),
-        totalCssRawBytes: maxBudget(
-            stats.css.rawBytes,
-            limits.totalCssRawBytes
-        ),
-        totalCssGzipBytes: maxBudget(
-            stats.css.gzipBytes,
-            limits.totalCssGzipBytes
-        ),
-        precacheFiles: maxBudget(
-            stats.precache.files,
-            limits.precacheFiles
-        ),
-        precacheRawBytes: maxBudget(
-            stats.precache.rawBytes,
-            limits.precacheRawBytes
-        ),
-        rootModulepreloadFiles: maxBudget(
-            stats.rootHtml.modulepreload.files,
-            limits.rootModulepreloadFiles
-        ),
+        totalJavascriptRawBytes: maxBudget(javascript.rawBytes, 16_500_000, process.env.OR3_PERF_MAX_TOTAL_JS_BYTES),
+        totalJavascriptGzipBytes: maxBudget(javascript.gzipBytes, 5_000_000, process.env.OR3_PERF_MAX_TOTAL_JS_GZIP_BYTES),
+        largestJavascriptRawBytes: maxBudget(javascript.largest?.rawBytes ?? 0, 2_200_000, process.env.OR3_PERF_MAX_CHUNK_JS_BYTES),
+        largestJavascriptGzipBytes: maxBudget(javascript.largest?.gzipBytes ?? 0, 1_100_000, process.env.OR3_PERF_MAX_CHUNK_JS_GZIP_BYTES),
+        totalCssRawBytes: maxBudget(css.rawBytes, 1_200_000, process.env.OR3_PERF_MAX_TOTAL_CSS_BYTES),
+        totalCssGzipBytes: maxBudget(css.gzipBytes, 175_000, process.env.OR3_PERF_MAX_TOTAL_CSS_GZIP_BYTES),
+        precacheFiles: maxBudget(precache.files, 600, process.env.OR3_PERF_MAX_PRECACHE_FILES),
+        precacheRawBytes: maxBudget(precache.rawBytes, 23_000_000, process.env.OR3_PERF_MAX_PRECACHE_BYTES),
+        rootModulepreloadFiles: maxBudget(modulepreload.files, 185, process.env.OR3_PERF_MAX_ROOT_MODULEPRELOAD_FILES),
         rootModulepreloadGzipBytes: maxBudget(
-            stats.rootHtml.modulepreload.gzipBytes,
-            limits.rootModulepreloadGzipBytes
+            modulepreload.gzipBytes,
+            staticBuild ? 1_050_000 : 600_000,
+            process.env.OR3_PERF_MAX_ROOT_MODULEPRELOAD_GZIP_BYTES
         ),
-        rootPrefetchFiles: maxBudget(stats.rootHtml.prefetch.files, 0),
-        missingPrecacheFiles: maxBudget(stats.precache.missing.length, 0),
-        missingRootHintFiles: maxBudget(
-            stats.rootHtml.modulepreload.missing.length +
-                stats.rootHtml.prefetch.missing.length,
-            0
-        ),
-        missingGzipFiles: maxBudget(stats.compression.missingGzip.length, 0),
-        missingBrotliFiles: maxBudget(
-            stats.compression.missingBrotli.length,
-            0
-        ),
+        rootPrefetchFiles: maxBudget(prefetch.files, 0),
+        missingPrecacheFiles: maxBudget(precache.missing.length, 0),
+        missingRootHintFiles: maxBudget(modulepreload.missing.length + prefetch.missing.length, 0),
+        missingGzipFiles: maxBudget(compression.missingGzip.length, 0),
+        missingBrotliFiles: maxBudget(compression.missingBrotli.length, 0),
     };
 
     const previousOutput = process.env.OR3_PERF_PREVIOUS_OUTPUT?.trim();

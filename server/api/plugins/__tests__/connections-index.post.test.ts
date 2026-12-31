@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    bindCandidateOperationMock,
+    DIGEST_A,
+    DIGEST_B,
+    resetPackageSelection,
+    resolvePackageMock,
+    runPluginOperationMock,
+    selection,
+} from './package-selection.fixture';
 import { PackageOperationLockError } from '../../../admin/plugins/package-operation-lock';
 
-const resolvePackageMock = vi.fn();
-const bindCandidateOperationMock = vi.fn();
 const createConnectionMock = vi.fn();
 const resolveConnectionMock = vi.fn();
 const runSetupTestMock = vi.fn();
 const resolveSetupTestTargetMock = vi.fn();
-const runPluginOperationMock = vi.fn();
 let body: Record<string, unknown> = {};
-
-const DIGEST_A = `sha256-${'a'.repeat(64)}`;
-const DIGEST_B = `sha256-${'b'.repeat(64)}`;
 
 const provider = {
     id: 'openrouter',
@@ -25,22 +28,6 @@ vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     createError: (options: { statusCode: number; statusMessage?: string; data?: unknown }) =>
         Object.assign(new Error(options.statusMessage ?? 'error'), options),
-}));
-
-vi.mock('../../../admin/plugins/package-store', () => ({
-    ImmutablePluginPackageStore: class {
-        runPluginOperation(pluginId: string, task: () => Promise<unknown>) {
-            return runPluginOperationMock(pluginId, task);
-        }
-    },
-    PluginPackageStoreError: class extends Error {
-        constructor(
-            readonly code: string,
-            message: string
-        ) {
-            super(message);
-        }
-    },
 }));
 
 vi.mock('../../../utils/security/limited-json-body', () => ({
@@ -74,19 +61,6 @@ vi.mock('../../../utils/plugins/setup/test-target', () => ({
     resolveSetupTestTarget: (...args: unknown[]) => resolveSetupTestTargetMock(...args),
 }));
 
-vi.mock('../../../admin/extensions/paths', () => ({
-    EXTENSIONS_BASE_DIR: '/tmp/extensions',
-}));
-
-vi.mock('../../../admin/stores/registry', () => ({
-    getWorkspaceSettingsStore: () => ({}),
-}));
-
-vi.mock('../../../utils/plugins/setup/discovery', () => ({
-    resolvePluginPackage: (...args: unknown[]) => resolvePackageMock(...args),
-    bindCandidateOperation: (...args: unknown[]) => bindCandidateOperationMock(...args),
-}));
-
 vi.mock('../../../utils/plugins/setup/load-descriptors', () => ({
     toConnectionDispatchPolicy: () => ({ policy: true }),
     loadPackageDescriptors: async () => ({
@@ -109,22 +83,6 @@ vi.mock('../../../utils/plugins/setup/load-descriptors', () => ({
     }),
 }));
 
-function selection(overrides: Record<string, unknown> = {}) {
-    return {
-        pluginId: 'sample.plugin',
-        path: '/tmp/extensions/.store/sample.plugin/' + DIGEST_A,
-        source: 'package',
-        status: 'ready',
-        selectedSlot: 'current',
-        digest: DIGEST_A,
-        manifestDigest: `sha256-${'c'.repeat(64)}`,
-        pointerRevision: 1,
-        stateCompatibility: null,
-        issues: [],
-        ...overrides,
-    };
-}
-
 async function callRoute(): Promise<Record<string, unknown>> {
     const handler = (await import('../connections/index.post')).default;
     return (await handler({} as never)) as Record<string, unknown>;
@@ -135,6 +93,8 @@ async function callTestRoute(): Promise<Record<string, unknown>> {
     return (await handler({} as never)) as Record<string, unknown>;
 }
 
+beforeEach(() => resetPackageSelection('acq_1', selection()));
+
 describe('connection creation from the verified package selection', () => {
     beforeEach(() => {
         body = {
@@ -143,20 +103,10 @@ describe('connection creation from the verified package selection', () => {
             credential: 'sk-or-secret',
             expectedPackageDigest: DIGEST_A,
         };
-        resolvePackageMock.mockReset().mockResolvedValue(selection());
-        bindCandidateOperationMock.mockReset().mockResolvedValue({
-            ok: true,
-            operationId: 'acq_1',
-        });
         createConnectionMock.mockReset().mockResolvedValue({
             status: 'created',
             view: { id: 'conn-1', slotId: 'openrouter' },
         });
-        runPluginOperationMock
-            .mockReset()
-            .mockImplementation(async (_pluginId: string, task: () => Promise<unknown>) =>
-                await task()
-            );
     });
 
     it('stores a declared slot for an immutable-only marketplace package', async () => {
@@ -284,11 +234,6 @@ describe('connection testing from the verified package selection', () => {
             pluginId: 'sample.plugin',
             expectedPackageDigest: DIGEST_A,
         };
-        resolvePackageMock.mockReset().mockResolvedValue(selection());
-        bindCandidateOperationMock.mockReset().mockResolvedValue({
-            ok: true,
-            operationId: 'acq_1',
-        });
         resolveConnectionMock.mockReset().mockResolvedValue({
             status: 'ok',
             connection: {
@@ -306,11 +251,6 @@ describe('connection testing from the verified package selection', () => {
             },
         });
         runSetupTestMock.mockReset().mockResolvedValue({ status: 'passed' });
-        runPluginOperationMock
-            .mockReset()
-            .mockImplementation(async (_pluginId: string, task: () => Promise<unknown>) =>
-                await task()
-            );
     });
 
     it('binds and dispatches the credential-backed test inside the lifecycle lease', async () => {

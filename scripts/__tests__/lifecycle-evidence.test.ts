@@ -65,7 +65,16 @@ fs.writeFileSync(path,JSON.stringify(s));process.exit(probe.status===0?0:1);
       await chmod(docker, 0o755);
       const script = resolve(import.meta.dirname, '../release/lifecycle-evidence.mjs');
       const args = ['--deployment', deploy, '--image', image, '--operator', operator, '--source-sha', source, '--run-id', '123', '--previous-version', '0.1.116', '--candidate-digest', digest, '--operator-digest', operatorDigest, '--tarball', tarball, '--inputs', inputs, '--baseline', baseline, '--browser', browser, '--qualification-out', join(root, 'lifecycle.json')];
-      const run = (action: string, phase: string, extra: Record<string, string> = {}) => spawnSync('node', [script, action, ...args], { env: { ...process.env, GITHUB_ACTIONS: 'true', RUNNER_TEMP: root, PATH: `${root}:${process.env.PATH}`, PHASE: phase, ...extra }, encoding: 'utf8', timeout: 10_000 });
+      const run = (action: string, phase: string, extra: Record<string, string> = {}, flags = args) =>
+        spawnSync('node', [script, action, ...flags], {
+          env: { ...process.env, GITHUB_ACTIONS: 'true', RUNNER_TEMP: root, PATH: `${root}:${process.env.PATH}`, PHASE: phase, ...extra },
+          encoding: 'utf8', timeout: 10_000,
+        });
+      expect(run('begin', 'baseline', { GITHUB_ACTIONS: 'false' }).stderr).toContain('disposable Actions candidate');
+      const clerk = args.map((arg) => arg === image ? image.replace('candidate-', 'candidate-clerk-s3-') : arg);
+      expect(run('begin', 'baseline', {}, clerk).stderr).toContain('Invalid lifecycle candidate');
+      expect(run('begin', 'baseline', {}, [...args, '--profile', 'basic-sqlite-fs']).stderr).toContain('Invalid lifecycle evidence arguments');
+      expect(existsSync(inputs)).toBe(false);
       expect(run('begin', 'baseline').status).toBe(0);
       await mkdir(join(deploy, '.or3-cloud'));
       await writeFile(join(deploy, '.env'), 'FIXTURE=1\n');

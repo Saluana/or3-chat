@@ -80,6 +80,16 @@ describe('digest-bound image scan qualification', () => {
     expect(result.output).toBeNull();
   });
 
+  it('rejects repeated flags and non-numeric run IDs with the usage exit code', async () => {
+    const common = [image, '--platform', 'linux/amd64', '--profile', 'basic-sqlite-fs',
+      '--source-sha', source, '--candidate-digest', digest];
+    for (const flags of [['--run-id', '123', '--run-id', '123'], ['--run-id', 'latest']]) {
+      const result = await run({ args: [...common, ...flags] });
+      expect(result.status).toBe(2);
+      expect(result.output).toBeNull();
+    }
+  });
+
   it('refuses to overwrite a stale qualification artifact', async () => {
     const result = await run({ stale: true });
     expect(result.status).not.toBe(0);

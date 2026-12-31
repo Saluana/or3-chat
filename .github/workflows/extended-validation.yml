@@ -138,19 +138,7 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-dependencies
       # When Core checks already ran core-node, core-app and app-integration on
       # this exact commit, a scheduled run only needs the other projects.
       - name: Run full Vitest suite shard ${{ matrix.shard }}/4
@@ -180,38 +168,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
-      - name: Resolve Playwright version
-        id: playwright_version
-        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium
-        id: chromium_cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-      - name: Install Chromium
-        if: steps.chromium_cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --only-shell chromium
-      - name: Install missing Chromium system libraries
-        run: |
-          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
-          test -n "$browser"
-          if ldd "$browser" | grep '=> not found'; then
-            bunx playwright install-deps chromium
-          fi
+      - uses: ./.github/actions/install-dependencies
+      - uses: ./.github/actions/setup-chromium
       - name: Verify workspace backup imports
         run: bun run test:e2e:projects --grep 'pending backup import' --retries=0 --output=test-results/workspace-backup
       - name: Verify offline sync and failed-change recovery
@@ -240,38 +198,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
-      - name: Resolve Playwright version
-        id: playwright_version
-        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium
-        id: chromium_cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-      - name: Install Chromium
-        if: steps.chromium_cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --only-shell chromium
-      - name: Install missing Chromium system libraries
-        run: |
-          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
-          test -n "$browser"
-          if ldd "$browser" | grep '=> not found'; then
-            bunx playwright install-deps chromium
-          fi
+      - uses: ./.github/actions/install-dependencies
+      - uses: ./.github/actions/setup-chromium
       - run: bun run test:e2e:storage
       - run: bun run test:e2e:admin-auth
 
@@ -289,40 +217,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-dependencies
       - name: Install optional billing test dependency
         run: bun install --cwd packages/hosted-billing --frozen-lockfile
-      - name: Resolve Playwright version
-        id: playwright_version
-        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium
-        id: chromium_cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-      - name: Install Chromium
-        if: steps.chromium_cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --only-shell chromium
-      - name: Install missing Chromium system libraries
-        run: |
-          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
-          test -n "$browser"
-          if ldd "$browser" | grep '=> not found'; then
-            bunx playwright install-deps chromium
-          fi
+      - uses: ./.github/actions/setup-chromium
       - name: Type-check and unit-test hosted billing in parallel
         run: |
           set -euo pipefail
@@ -386,38 +284,8 @@ jobs:
             artifact_path: output/workspace-assistant-files/review-fixes/cloud-sqlite-s3-installed/**
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
-      - name: Resolve Playwright version
-        id: playwright_version
-        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium
-        id: chromium_cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-      - name: Install Chromium
-        if: steps.chromium_cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --only-shell chromium
-      - name: Install missing Chromium system libraries
-        run: |
-          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
-          test -n "$browser"
-          if ldd "$browser" | grep '=> not found'; then
-            bunx playwright install-deps chromium
-          fi
+      - uses: ./.github/actions/install-dependencies
+      - uses: ./.github/actions/setup-chromium
       - name: Verify S3 browser parity (${{ matrix.label }})
         env:
           SSR_AUTH_ENABLED: 'false'
@@ -476,19 +344,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-dependencies
       - name: Install optional billing dependency for source lint
         run: bun install --cwd packages/hosted-billing --frozen-lockfile
       - run: bun run lint
@@ -506,7 +362,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Match the managed release image instead of inheriting source defaults.
-    env:
+    env: &performance-profile
       SSR_AUTH_ENABLED: 'true'
       AUTH_PROVIDER: basic-auth
       OR3_AUTH_PROVIDER: basic-auth
@@ -529,18 +385,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - uses: actions/setup-node@v7
+      - &setup-node
+        uses: actions/setup-node@v7
         with:
           node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - uses: ./.github/actions/setup-bun-cache
       - run: mkdir -p /tmp/or3-performance/storage
       - run: bun install --frozen-lockfile
       - run: bun run command-palette:benchmarks:check
@@ -548,25 +397,7 @@ jobs:
       # Match the existing deep-release gate: absolute budgets first, then
       # reject >10% regression if the base also fails on this same runner.
       - run: bun run scripts/performance/compare-populated-workspace.ts
-      - name: Resolve Playwright version
-        id: playwright_version
-        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium
-        id: chromium_cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-      - name: Install Chromium
-        if: steps.chromium_cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --only-shell chromium
-      - name: Install missing Chromium system libraries
-        run: |
-          browser="$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)"
-          test -n "$browser"
-          if ldd "$browser" | grep '=> not found'; then
-            bunx playwright install-deps chromium
-          fi
+      - uses: ./.github/actions/setup-chromium
       - run: bun run performance:browser:check
       - name: Upload browser performance trends
         if: always()
@@ -588,39 +419,11 @@ jobs:
       (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'performance')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      SSR_AUTH_ENABLED: 'true'
-      AUTH_PROVIDER: basic-auth
-      OR3_AUTH_PROVIDER: basic-auth
-      OR3_GUEST_ACCESS_ENABLED: 'false'
-      OR3_AUTH_REGISTRATION_MODE: invite_only
-      OR3_AUTH_AUTO_PROVISION: 'false'
-      OR3_SYNC_ENABLED: 'true'
-      OR3_CLOUD_SYNC_ENABLED: 'true'
-      OR3_SYNC_PROVIDER: sqlite
-      OR3_STORAGE_ENABLED: 'true'
-      OR3_CLOUD_STORAGE_ENABLED: 'true'
-      NUXT_PUBLIC_STORAGE_PROVIDER: fs
-      OR3_BASIC_AUTH_DB_PATH: /tmp/or3-performance/auth.sqlite
-      OR3_BASIC_AUTH_JWT_SECRET: or3-build-only-jwt-secret-not-for-runtime
-      OR3_BASIC_AUTH_REFRESH_SECRET: or3-build-only-refresh-secret-not-for-runtime
-      OR3_SQLITE_DB_PATH: /tmp/or3-performance/sync.sqlite
-      OR3_STORAGE_FS_ROOT: /tmp/or3-performance/storage
-      OR3_STORAGE_FS_TOKEN_SECRET: or3-build-only-storage-token-not-for-runtime
+    env: *performance-profile
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - *setup-node
+      - uses: ./.github/actions/setup-bun-cache
       - run: mkdir -p /tmp/or3-performance/storage
       - run: bun install --frozen-lockfile
       - run: bun run build
@@ -644,19 +447,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-dependencies
       - run: bunx nuxt prepare
       - run: bun run plugin-runtime:compatibility:check
       # test:full already owns these Vitest projects when all scheduled suites
@@ -713,19 +504,7 @@ jobs:
             command: bun run generate:static
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-dependencies
       - run: ${{ matrix.command }}
 
   fixed-cloud-image:
@@ -746,15 +525,7 @@ jobs:
         with:
           node-version: "24.24.0"
           package-manager-cache: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - uses: ./.github/actions/setup-bun-cache
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:

@@ -1,4 +1,5 @@
 /** Real published CLI, Unix socket, token and persistence checks; no provider mocks. */
+import { reservePort } from './e2e-launch';
 import { vaultRuntime } from '../../shared/dev/vault-runtime';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -261,10 +262,7 @@ try {
     await writeFile(join(root, 'nuxt.config.ts'), `export default { workspaceDir: ${JSON.stringify(root)}, srcDir: 'app', devtools: { enabled: false }, ignore: ['**/.or3/**', '**/shared/**', '**/manual/**', '**/worker.ts'], watchers: { chokidar: { usePolling: true } } };`);
     await mkdir(join(root, 'app'));
     await writeFile(join(root, 'app/app.vue'), '<template><main>Lifecycle fixture</main></template>');
-    const reservation = createServer();
-    await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve));
-    const port = (reservation.address() as { port: number }).port;
-    await new Promise<void>(resolve => reservation.close(() => resolve()));
+    const port = await reservePort();
     // A signal while the real setup prompt is waiting must cancel the question,
     // without persisting a choice or replacing existing custody.
     const promptEnv = join(root, '.env-interrupt');

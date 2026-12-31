@@ -1,9 +1,8 @@
 /** Paid-network qualification. No argument forwarding or shared bucket fallback. */
+import { installedProviders, sqliteProfile } from './e2e-profile';
+import { reservePort } from './e2e-launch';
 import { execFile } from 'node:child_process';
-import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { newBrowserFixture, readGenerationTestConnection, versionedBrowserBucket } from './versioned-browser-bucket';
@@ -17,17 +16,6 @@ const cancelled = new AbortController();
 const stop = () => cancelled.abort();
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
-
-async function freePort() {
-    const socket = createServer();
-    socket.listen(0, '127.0.0.1');
-    await once(socket, 'listening');
-    const address = socket.address();
-    socket.close();
-    await once(socket, 'close');
-    if (!address || typeof address === 'string') throw new Error();
-    return address.port;
-}
 
 async function run(mode: string, dir: string) {
     const live = mode === '--live';
@@ -61,7 +49,7 @@ async function run(mode: string, dir: string) {
         console.log('Dry run passed. Only test discovery and local journal initialization ran.');
         return;
     }
-    const port = await freePort();
+    const port = await reservePort();
     const output = resolve('output/versioned-browser');
     await mkdir(output, { recursive: true, mode: 0o700 });
     const path = join(output, bucket + '.json');
@@ -80,13 +68,9 @@ async function run(mode: string, dir: string) {
         await save();
         const { accessKeyId, secretAccessKey, sessionToken } = connection.credentials;
         const childEnv = {
-            ...options, PW_PORT: String(port), SSR_AUTH_ENABLED: 'true', AUTH_PROVIDER: 'basic-auth', OR3_AUTH_PROVIDER: 'basic-auth',
-            OR3_AUTH_REGISTRATION_MODE: 'invite_only', OR3_AUTH_AUTO_PROVISION: 'false', OR3_GUEST_ACCESS_ENABLED: 'false',
-            OR3_LOCAL_PROVIDERS: 'false', OR3_USE_LOCAL_PACKAGES: 'false', OR3_BASIC_AUTH_DB_PATH: join(dir, 'main', 'auth.sqlite'),
-            OR3_BASIC_AUTH_JWT_SECRET: randomUUID() + randomUUID(), OR3_BASIC_AUTH_REFRESH_SECRET: randomUUID() + randomUUID(),
-            OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: 'file-backup@example.test', OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD: 'DisposableBackupSuite!123',
-            OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: 'sqlite',
-            OR3_SQLITE_DB_PATH: db, OR3_SQLITE_DRIVER: 'better-sqlite3', OR3_SQLITE_PRAGMA_SYNCHRONOUS: 'FULL', OR3_SQLITE_PRAGMA_JOURNAL_MODE: 'WAL',
+            ...options, PW_PORT: String(port), ...installedProviders,
+            ...sqliteProfile(join(dir, 'main'), 'file-backup@example.test', 'DisposableBackupSuite!123'),
+            OR3_SQLITE_DRIVER: 'better-sqlite3', OR3_SQLITE_PRAGMA_SYNCHRONOUS: 'FULL', OR3_SQLITE_PRAGMA_JOURNAL_MODE: 'WAL',
             OR3_STORAGE_ENABLED: 'true', OR3_CLOUD_STORAGE_ENABLED: 'true', NUXT_PUBLIC_STORAGE_PROVIDER: 's3',
             OR3_STORAGE_S3_ENDPOINT: endpoint, OR3_STORAGE_S3_REGION: connection.region, OR3_STORAGE_S3_BUCKET: bucket,
             OR3_STORAGE_S3_KEY_PREFIX: prefix, OR3_STORAGE_S3_FORCE_PATH_STYLE: 'true',
