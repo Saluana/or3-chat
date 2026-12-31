@@ -30,6 +30,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     const challenge = shallowRef<Unlock>();
     const pin = ref('');
     const usePin = ref(false);
+    const canCreatePasskey = ref(false);
     const email = ref('');
     const password = ref('');
     const newPassword = ref('');
@@ -178,12 +179,20 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     async function prompt(request: Unlock, signal: AbortSignal) {
         const passkey = !!request.options && (await canUsePasskey().catch(() => false));
         signal.throwIfAborted();
+        canCreatePasskey.value = request.lock.state === 'setup' && passkey;
         usePin.value = request.lock.state === 'locked' ? request.lock.method === 'pin' : !passkey;
         problem.value = request.error ?? '';
         challenge.value = request;
         page.value = 'unlock';
         busy.value = false;
         return new Promise<ChallengeAnswer>((resolve) => { answer = resolve; });
+    }
+
+    function createPasskey() {
+        if (busy.value || !canCreatePasskey.value || challenge.value?.lock.state !== 'setup') return;
+        pin.value = problem.value = '';
+        usePin.value = false;
+        void unlock();
     }
 
     async function unlock() {
@@ -415,6 +424,6 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
 
     return {
         page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
-        connect, owner, unlock, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
+        connect, owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
     };
 }

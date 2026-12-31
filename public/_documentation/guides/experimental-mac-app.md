@@ -77,7 +77,7 @@ Remote access is an opt-in preview. It appears in builds connected to an OR3 rem
 
 1. Open **Settings → Remote access**. Choose **Enable remote access**, confirm with macOS and approve the connection in your OR3 account.
 2. Wait for **Private**. Scan the QR code on your phone and sign in with the same OR3 account. If the code expires, choose **Pair a device**.
-3. Check that the digits match on both screens before choosing **Allow** on the Mac. Create a passkey or choose a six-digit PIN on your device.
+3. Check that the digits match on both screens before choosing **Allow** on the Mac. Create a passkey or choose a six-digit PIN on your device. Before saving a PIN, you can still choose **Create passkey** on a supported device.
 
 **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
 

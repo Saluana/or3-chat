@@ -6,10 +6,12 @@ import Authorize from '../remote-access/authorize.vue';
 import { forgetOwner, openOwner } from '~/features/remote-access/owner';
 import { useRemoteGate } from '~/features/remote-access/useRemoteGate';
 import { remoteRequest, setRemoteTransport } from '~/utils/remote-access';
+import { askPasskey, canUsePasskey } from '~~/packages/agent-link/src/secure/passkey';
 import { MemoryNetwork } from '~~/packages/agent-link/test-kit/memory';
 import { workspaceChannel } from '~~/shared/remote-access/workspace';
 import { openGuest } from '~/features/remote-access/guest';
 
+vi.mock('~~/packages/agent-link/src/secure/passkey', () => ({ canUsePasskey: vi.fn(), askPasskey: vi.fn() }));
 vi.mock('~/utils/remote-access', () => ({ remoteRequest: vi.fn(), setRemoteTransport: vi.fn() }));
 vi.mock('~/features/remote-access/owner', () => ({ openOwner: vi.fn(), forgetOwner: vi.fn() }));
 vi.mock('~/features/remote-access/guest', () => ({ openGuest: vi.fn(), clearGuest: vi.fn() }));
@@ -306,15 +308,23 @@ it.each([false, true])('stops retrying a denied Mac session and offers the right
     }
 });
 
-it.each([false, true])('can sign in after losing an invitation confirmation (returning %s)', async returning => {
+async function gateComponent() {
     // jsdom has the dialog element but no modal methods.
     const dialog = HTMLDialogElement.prototype;
     for (const method of ['showModal', 'close'] as const) {
         if (Object.hasOwn(dialog, method)) continue;
-        Object.defineProperty(dialog, method, { value: vi.fn(), configurable: true });
+        Object.defineProperty(dialog, method, {
+            value(this: HTMLDialogElement) { this.open = method === 'showModal'; },
+            configurable: true,
+        });
         onTestFinished(() => { Reflect.deleteProperty(dialog, method); });
     }
     const { default: RemoteGate } = await import('~/features/remote-access/RemoteGate.vue');
+    return RemoteGate;
+}
+
+it.each([false, true])('can sign in after losing an invitation confirmation (returning %s)', async returning => {
+    const RemoteGate = await gateComponent();
     const reply = Promise.withResolvers<Response>();
     const email = 'invited@example.com';
     const ready = vi.fn();
@@ -456,4 +466,40 @@ it('never submits a later password edit under an earlier sign-in click', async (
         email: 'member@example.com', code: 'ABCD2345', password: 'previous password', newPassword: 'completed edit',
     }, expect.anything());
     expect(ready).toHaveBeenCalledOnce();
+});
+
+it.each(['setup', 'unsupported', 'locked'])('keeps remote PIN setup reversible only with an available passkey (%s)', async mode => {
+    const RemoteGate = await gateComponent();
+    const ready = vi.fn(), answer = vi.fn();
+    const options = { challenge: 'example' };
+    vi.mocked(canUsePasskey).mockResolvedValueOnce(mode !== 'unsupported');
+    vi.mocked(askPasskey).mockReset().mockResolvedValueOnce({ id: 'approved' });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openOwner).mockImplementationOnce(async (_info, ui) => {
+        answer(await ui.unlock({ options, lock: mode === 'locked' ? { state: 'locked', method: 'pin' } : { state: 'setup' } }));
+        return pipe();
+    });
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const gate = mount(RemoteGate, { attachTo: document.body, props: {
+        fragment: { invite: null, device: null }, ready, cleanup: vi.fn(),
+    } });
+    await flushPromises();
+    const button = (label: string) => gate.findAll('button').find(item => item.text() === label);
+    if (mode === 'setup') await button('Use a PIN instead')!.trigger('click');
+    expect(document.activeElement).toBe(gate.get('#pin').element);
+    await gate.get('#pin').setValue('27');
+    expect(answer).not.toHaveBeenCalled();
+    if (mode === 'setup') {
+        expect(button('Create passkey')).toBeDefined();
+        await button('Create passkey')!.trigger('click');
+        await flushPromises();
+        expect(askPasskey).toHaveBeenCalledWith('setup', options);
+        expect(answer).toHaveBeenCalledWith({ kind: 'passkey', response: { id: 'approved' } });
+        expect(openOwner).toHaveBeenCalledOnce();
+        expect(ready).toHaveBeenCalledOnce();
+    } else {
+        expect(button('Create passkey')).toBeUndefined();
+        expect(askPasskey).not.toHaveBeenCalled();
+    }
+    expect(forgetOwner).not.toHaveBeenCalled();
 });
