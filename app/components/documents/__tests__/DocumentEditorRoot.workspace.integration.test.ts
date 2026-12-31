@@ -38,6 +38,11 @@ const Title = defineComponent({
     name: 'TitleFixture', props: ['modelValue'], emits: ['update:model-value'],
     template: '<textarea :value="modelValue" @input="$emit(\'update:model-value\', $event.target.value)" />',
 });
+const FindInput = defineComponent({
+    props: ['modelValue'], emits: ['update:modelValue'],
+    template: `<input ref="inputRef" :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`,
+    setup: () => ({ inputRef: ref<HTMLInputElement>() }),
+});
 const documentId = 'copied-document';
 const content = (text: string) => ({ type: 'doc' as const, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 let wrapper: VueWrapper | undefined;
@@ -60,7 +65,7 @@ afterEach(async () => {
     vi.unstubAllGlobals();
 });
 
-async function mountedWorkspaces(initialAvailability?: 'trashed' | 'missing', mountEditorContent = false) {
+async function mountedWorkspaces(initialAvailability?: 'trashed' | 'missing', mountEditorContent = false, host?: HTMLElement) {
     const hooks = createTypedHookEngine(createHookEngine());
     setHookEngine(hooks);
     let editor!: Editor;
@@ -88,8 +93,10 @@ async function mountedWorkspaces(initialAvailability?: 'trashed' | 'missing', mo
     if (initialAvailability === 'trashed') await dbA.posts.update(documentId, { meta: JSON.stringify({ 'or3.workspace-item': { version: 1, trashed_at: 1 } }) });
     if (initialAvailability === 'missing') await dbA.posts.delete(documentId);
     wrapper = shallowMount(DocumentEditorRoot, {
+        attachTo: host,
         props: { documentId, paneId: 'fixture-pane', tabId: 'fixture-tab' },
         global: { directives: { theme: () => {} }, stubs: {
+            ...(host ? { UInput: FindInput, UButton: { template: '<button />' } } : {}),
             EditorContent: !mountEditorContent, NodeViewWrapper: false, USlider: true,
             UTextarea: Title, USelect: true, UDropdownMenu: true, UFormField: true, USwitch: true,
         } },
@@ -228,6 +235,140 @@ describe('mounted document editor workspace lifecycle', () => {
             expect(revisions.map(revision => revision.snapshot.content)).toContainEqual(content('Offline local draft to recover'));
         });
         expect((await dbA.posts.get(documentId))!.content).toContain('Remote winning draft');
+    });
+
+    it.each(['open', 'closed', 'failed write on close', 'failed flush on close', 'persistent failure', 'early reopen'] as const)('retains a second displaced edit while the first History write is in flight (%s)', async state => {
+        vi.stubGlobal('Blob', NodeBlob);
+        const { dbA, editor } = await mountedWorkspaces();
+        const history = await import('~/db/document-revisions');
+        const write = history.createDocumentRevision;
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const repeatFailure = state === 'persistent failure' || state === 'early reopen';
+        const checkpoint = vi.spyOn(history, 'createDocumentRevision').mockImplementationOnce(async (...args) => {
+            await gate;
+            if (state === 'failed write on close' || repeatFailure) throw new Error('Temporary History write failure');
+            return write(...args);
+        });
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        const session = getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!;
+        const displace = async (version: number) => {
+            editor.commands.setContent(content('Offline edit ' + version), { emitUpdate: true });
+            await session.ensureLocalDurability();
+            expect((await dbA.posts.get(documentId))!.content).toContain('Offline edit ' + version);
+            await dbA.posts.update(documentId, { content: JSON.stringify(content('Remote ' + version)), clock: 1000 * version });
+            await loadDocument(documentId, dbA);
+            await vi.waitFor(() => expect(editor.getText()).toBe('Remote ' + version));
+        };
+        async function reopen() {
+            wrapper = shallowMount(DocumentEditorRoot, {
+                props: { documentId, paneId: 'fixture-pane', tabId: 'fixture-tab' },
+                global: { directives: { theme: () => {} }, stubs: {
+                    EditorContent: true, UTextarea: Title, USelect: true, UDropdownMenu: true, UFormField: true, USwitch: true,
+                } },
+            });
+            await vi.waitFor(() => expect(wrapper!.emitted('ready')).toEqual([[documentId]]));
+            await vi.waitFor(() => expect((wrapper!.getComponent(Title).get('textarea').element as HTMLTextAreaElement).disabled).toBe(false));
+        }
+        try {
+            await displace(1);
+            await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledTimes(1));
+            await displace(2);
+            if (repeatFailure) checkpoint.mockRejectedValueOnce(new Error('Still unavailable'));
+            if (state === 'failed flush on close') {
+                const store = await import('~/composables/documents/useDocumentsStore');
+                vi.spyOn(store, 'flush').mockRejectedValueOnce(new Error('Temporary document flush failure'));
+            }
+            if (state !== 'open') {
+                wrapper!.unmount();
+                wrapper = undefined;
+            }
+            if (state === 'early reopen') await reopen();
+        } finally { release(); }
+        if (state === 'persistent failure') {
+            await vi.waitFor(async () => {
+                const versions = await history.listCompleteDocumentRevisions(documentId, dbA);
+                expect(versions.map(row => row.snapshot.content)).toEqual([content('Offline edit 2')]);
+            });
+            await reopen();
+        }
+        await vi.waitFor(async () => {
+            const versions = await history.listCompleteDocumentRevisions(documentId, dbA);
+            expect(versions.map(row => row.snapshot.content)).toEqual(repeatFailure
+                ? [content('Offline edit 1'), content('Offline edit 2')]
+                : [content('Offline edit 2'), content('Offline edit 1')]);
+        });
+        expect((await dbA.posts.get(documentId))!.content).toContain('Remote 2');
+    });
+
+    it('keeps the oldest of twenty complete versions available after a refused restore', async () => {
+        vi.stubGlobal('Blob', NodeBlob);
+        const { dbA, editor } = await mountedWorkspaces();
+        const history = await import('~/db/document-revisions');
+        const store = await import('~/composables/documents/useDocumentsStore');
+        for (let index = 0; index < 20; index++) {
+            await history.createDocumentRevision({
+                documentId, source: 'manual', title: 'Past', content: content('Version ' + index),
+            }, dbA);
+        }
+        const versions = await history.listCompleteDocumentRevisions(documentId, dbA);
+        expect(versions).toHaveLength(20);
+        const oldest = versions.at(-1)!;
+        const write = history.createDocumentRevision;
+        vi.spyOn(history, 'createDocumentRevision').mockImplementationOnce(async (...args) => {
+            store.setDocumentContent(documentId, content('Concurrent draft'), dbA);
+            return write(...args);
+        });
+        editor.commands.setContent(content('Unsaved edit'));
+        const vm = wrapper!.vm as unknown as { onInspectorRestore(revision: unknown): Promise<void> };
+        await expect(vm.onInspectorRestore(oldest)).rejects.toThrow();
+        expect(editor.getText()).toBe('Unsaved edit');
+        const after = await history.listCompleteDocumentRevisions(documentId, dbA);
+        expect(after.some(item => item.snapshot.title === 'A private title')).toBe(true);
+        expect(after.find(item => item.manifest.revisionId === oldest.manifest.revisionId)?.snapshot).toEqual(oldest.snapshot);
+        expect((await dbA.posts.get(documentId))?.title).toBe('A private title');
+        // Reconcile the test pane before cleanup. Normal future pruning still applies.
+        editor.commands.setContent(content('Concurrent draft'));
+        await history.pruneDocumentRevisions(documentId, dbA);
+        expect(await history.listCompleteDocumentRevisions(documentId, dbA)).toHaveLength(20);
+    }, 20_000);
+
+    it('isolates pending restores, editing locks and late errors between same-ID workspaces', async () => {
+        const { dbB, idB, currentEditor } = await mountedWorkspaces();
+        const history = await import('~/db/document-revisions');
+        let releaseA!: () => void;
+        let releaseB!: () => void;
+        const a = new Promise<void>(resolve => { releaseA = resolve; });
+        const b = new Promise<void>(resolve => { releaseB = resolve; });
+        const checkpoint = vi.spyOn(history, 'createDocumentRevision')
+            .mockImplementationOnce(async () => { await a; return null; })
+            .mockImplementationOnce(async () => { await b; return null; });
+        const vm = wrapper!.vm as unknown as { onInspectorRestore(revision: unknown): Promise<void> };
+        const restore = (title: string) => vm.onInspectorRestore({
+            manifest: { documentId }, snapshot: { title, content: content(title) },
+        }).then(() => true, () => false);
+        const first = restore('A historical content');
+        try {
+            await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledTimes(1));
+            expect(currentEditor().isEditable).toBe(false);
+            setActiveWorkspaceDb(idB);
+            await vi.waitFor(() => expect(currentEditor().getText()).toBe('B original body'));
+            await vi.waitFor(() => expect(currentEditor().isEditable).toBe(true));
+            const second = restore('B historical content');
+            await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledTimes(2));
+            releaseA();
+            expect(await first).toBe(false);
+            expect(currentEditor().isEditable).toBe(false);
+            expect(wrapper!.text()).not.toContain('could not be restored');
+            releaseB();
+            expect(await second).toBe(true);
+            expect(currentEditor().isEditable).toBe(true);
+            expect((await dbB.posts.get(documentId))?.title).toBe('B historical content');
+        } finally {
+            releaseA();
+            releaseB();
+            await first;
+        }
     });
 
     it('releases a closed document only after its last split pane saves', async () => {
@@ -382,6 +523,58 @@ describe('mounted document editor workspace lifecycle', () => {
         await releaseDocument(created.id, { flush: false });
     });
 
+    async function openFind() {
+        const host = document.body.appendChild(document.createElement('div'));
+        const { editor } = await mountedWorkspaces(undefined, true, host);
+        // jsdom has no layout for the range used when ProseMirror scrolls.
+        vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({ left: 0, right: 0, top: 0, bottom: 0 });
+        editor.commands.setContent(content('foo and foo and foo'));
+        const toggle = wrapper!.get('.find-toggle-button');
+        await toggle.trigger('click');
+        await flushPromises();
+        const field = wrapper!.get('input[aria-label="Find text"]');
+        await field.setValue('foo');
+        expect(document.activeElement).toBe(field.element);
+        function key(key: string, init: KeyboardEventInit = {}) {
+            const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+            field.element.dispatchEvent(event);
+            return event;
+        }
+        return { editor, toggle, field, key, host };
+    }
+
+    it('keeps repeated Enter and Shift+Enter in Find and returns focus on Escape', async () => {
+        const { editor, toggle, field, key, host } = await openFind();
+        try {
+            for (const [shiftKey, from] of [[false, 1], [false, 9], [true, 1], [true, 17]] as const) {
+                expect(key('Enter', { shiftKey }).defaultPrevented).toBe(true);
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                expect(document.activeElement).toBe(field.element);
+                expect(editor.state.selection.from).toBe(from);
+                expect(editor.view.dom.querySelector('.document-find-match')?.textContent).toBe('foo');
+            }
+            expect(key('Escape').defaultPrevented).toBe(true);
+            await flushPromises();
+            expect(document.activeElement).toBe(toggle.element);
+            expect(wrapper!.find('.find-bar').exists()).toBe(false);
+            expect(editor.view.dom.querySelector('.document-find-match')).toBeNull();
+            expect(editor.getText()).toBe('foo and foo and foo');
+        } finally { host.remove(); }
+    });
+
+    it('leaves composing Enter and Escape to the Find input method', async () => {
+        const { editor, field, key, host } = await openFind();
+        try {
+            const previous = editor.state.selection;
+            expect(key('Enter', { isComposing: true }).defaultPrevented).toBe(false);
+            expect(key('Enter', { keyCode: 229 }).defaultPrevented).toBe(false);
+            expect(key('Escape', { isComposing: true }).defaultPrevented).toBe(false);
+            await flushPromises();
+            expect(editor.state.selection.eq(previous)).toBe(true);
+            expect(document.activeElement).toBe(field.element);
+        } finally { host.remove(); }
+    });
+
     it('moves past a replacement that contains the search text', async () => {
         const { editor } = await mountedWorkspaces();
         editor.commands.setContent(content('foo and foo'), { emitUpdate: true });
@@ -417,6 +610,41 @@ describe('mounted document editor workspace lifecycle', () => {
         }
     });
 
+    it('ignores a native image picker returning after a same-ID workspace switch', async () => {
+        vi.stubGlobal('Blob', NodeBlob);
+        vi.stubGlobal('Image', undefined);
+        vi.stubGlobal('requestAnimationFrame', vi.fn(() => 0));
+        const { dbB, idB, currentEditor } = await mountedWorkspaces(undefined, true);
+        const files = await import('~/db/files');
+        const intake = vi.spyOn(files, 'createOrRefFile');
+        const choose = () => (wrapper!.vm as unknown as { insertTools: { image: { run(): void } } }).insertTools.image.run();
+        const input = wrapper!.get('input[type="file"]');
+        const finish = async (name: string) => {
+            const image = new NodeBlob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82])], { type: 'image/png' });
+            Object.defineProperty(image, 'name', { value: name });
+            Object.defineProperty(input.element, 'files', { value: [image], configurable: true });
+            await input.trigger('change');
+            await Promise.all(intake.mock.results.map(result => result.value));
+            await flushPromises();
+        };
+        choose();
+        setActiveWorkspaceDb(idB);
+        await vi.waitFor(() => expect(currentEditor().getText()).toBe('B original body'));
+        await vi.waitFor(() => expect(currentEditor().isEditable).toBe(true));
+        await finish('workspace-A.png');
+        expect(await dbB.file_meta.count()).toBe(0);
+        expect(await dbB.file_blobs.count()).toBe(0);
+        expect(intake).not.toHaveBeenCalled();
+        choose();
+        await finish('workspace-B.png');
+        expect(intake).toHaveBeenCalledOnce();
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        const saved = await dbB.posts.get(documentId);
+        expect(saved?.content).toContain('workspace-B');
+        expect(saved?.content).not.toContain('workspace-A');
+    });
+
     it('does not commit an image intake after its originating editor unmounts', async () => {
         vi.stubGlobal('Blob', NodeBlob);
         vi.stubGlobal('Image', undefined);
@@ -444,6 +672,46 @@ describe('mounted document editor workspace lifecycle', () => {
             expect(await dbA.file_blobs.count()).toBe(0);
             expect((await dbA.posts.get(documentId))?.content).not.toContain('or3Image');
         } finally { release(); await Promise.all(pending); await flushPromises(); }
+    });
+
+    it.each(['typing', 'replacement'] as const)('protects a newer selection during delayed image insertion after %s', async edit => {
+        vi.stubGlobal('Blob', NodeBlob);
+        vi.stubGlobal('Image', undefined);
+        vi.stubGlobal('requestAnimationFrame', vi.fn(() => 0));
+        const { dbA, editor, hooks } = await mountedWorkspaces(undefined, true);
+        let release!: () => void;
+        let entered = false;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        hooks.addFilter('db.files.create:filter:input', async value => { entered = true; await gate; return value; });
+        const image = new NodeBlob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82])], { type: 'image/png' });
+        Object.defineProperty(image, 'name', { value: 'delayed.png' });
+        const input = wrapper!.get('input[type="file"]');
+        Object.defineProperty(input.element, 'files', { value: [image], configurable: true });
+        editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+        try {
+            await input.trigger('change');
+            await vi.waitFor(() => expect(entered).toBe(true));
+            if (edit === 'replacement') editor.commands.setContent(content('Keep replacement'));
+            else {
+                editor.commands.setTextSelection(1);
+                editor.commands.insertContent('Keep ');
+            }
+            editor.commands.setTextSelection({ from: 1, to: 5 });
+        } finally { release(); }
+        if (edit === 'replacement') {
+            await vi.waitFor(() => expect(wrapper!.text()).toContain('Image could not be added'));
+            expect(editor.getText()).toBe('Keep replacement');
+            expect((await dbA.file_meta.toArray()).map(file => file.ref_count)).toEqual([0]);
+            return;
+        }
+        await vi.waitFor(() => expect(JSON.stringify(editor.getJSON())).toContain('or3Image'));
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.posts.get(documentId))?.content).toContain('Keep A original body');
+        expect(editor.state.doc.child(1).type.name).toBe('or3Image');
+        const { from, to } = editor.state.selection;
+        expect(editor.state.doc.textBetween(from, to)).toBe('Keep');
+        expect((await dbA.file_meta.toArray()).map(file => file.ref_count)).toEqual([1]);
     });
 
     it('reports an image intake storage failure and preserves the document through a successful retry', async () => {

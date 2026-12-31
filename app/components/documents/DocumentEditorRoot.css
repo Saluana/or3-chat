@@ -177,6 +177,7 @@
 .find-input { flex: 1 1 0; min-width: 0; }
 .find-input :deep(input) { width: 100%; min-width: 0; }
 .find-status { flex: none; min-width: 5em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--md-on-surface-variant); font-size: 0.7rem; text-align: center; }
+.document-content :deep(.document-find-match) { background: var(--md-primary-container); color: var(--md-on-primary-container); }
 .find-bar button { flex: none; width: max-content; min-width: 2.25rem; min-height: 2.25rem; padding: 0.35rem; border-radius: var(--md-border-radius-small, var(--md-border-radius)); font-size: 0.72rem; }
 .find-bar button:hover { background: var(--md-surface-container); }
 @container (max-width: 44rem) {

@@ -346,3 +346,46 @@ it('retries a failed drop into its original subfolder while browsing Files root'
     expect(move).toHaveBeenCalledOnce();
     expect(pane.text()).not.toContain('Retry upload');
 });
+
+it.each(['success', 'failure'])('releases upload controls on workspace switch and ignores late %s', async outcome => {
+    writable.value = true;
+    let finishOld!: () => void;
+    let finishNew!: () => void;
+    let lateProgress!: () => void;
+    upload.mockReset()
+        .mockImplementationOnce((_origin, _file, _name, options: { onDirectUpload: () => void }) => {
+            lateProgress = options.onDirectUpload;
+            return new Promise((resolve, reject) => {
+                finishOld = () => outcome === 'success' ? resolve({ post: row('old') }) : reject(new Error('Old failure'));
+            });
+        })
+        .mockReturnValueOnce(new Promise(resolve => { finishNew = () => resolve({ post: row('new') }); }));
+    await mountPane(null);
+    const pick = async (name: string) => {
+        await pane.get('[aria-label="Upload"]').trigger('click');
+        const input = pane.get('input[type="file"]');
+        Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['test'], name)] });
+        await input.trigger('change');
+        await flushPromises();
+    };
+    await pick('previous.txt');
+    expect(pane.text()).toContain('previous.txt');
+    onWorkspaceChange();
+    await flushPromises();
+    expect(pane.text()).not.toContain('previous.txt');
+    expect(pane.get('[aria-label="Upload"]').attributes('disabled')).toBeUndefined();
+    await pick('current.txt');
+    lateProgress();
+    await nextTick();
+    expect(pane.text()).toContain('current.txt');
+    finishOld();
+    await flushPromises();
+    expect(pane.text()).toContain('current.txt');
+    expect(pane.text()).not.toContain('previous.txt');
+    expect(pane.find('[role="alert"]').exists()).toBe(false);
+    expect(pane.get('[aria-label="Upload"]').attributes('disabled')).toBeDefined();
+    finishNew();
+    await flushPromises();
+    expect(pane.text()).toContain('Saved locally');
+    expect(pane.get('[aria-label="Upload"]').attributes('disabled')).toBeUndefined();
+});

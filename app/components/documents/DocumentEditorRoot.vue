@@ -187,9 +187,9 @@
 
         <Transition name="or3-disclosure" @before-leave="makeLeavingInert">
         <div v-if="findOpen" class="or3-disclosure document-find-disclosure">
-            <div v-theme="'document.find-bar'" class="find-bar" role="search">
+            <div v-theme="'document.find-bar'" class="find-bar" role="search" @keydown.esc="closeFindOnEscape">
                 <div class="find-row">
-                    <UInput ref="findInput" v-model="findQuery" class="find-input" size="sm" placeholder="Find" aria-label="Find text" @keydown.enter.prevent="findNext" />
+                    <UInput ref="findInput" v-model="findQuery" class="find-input" size="sm" placeholder="Find" aria-label="Find text" @keydown.enter="onFindEnter" />
                     <span class="find-status" role="status">{{ findStatus }}</span>
                     <UButton :icon="icons.previous" color="neutral" variant="ghost" size="sm" square aria-label="Previous match" @click="findPrevious" />
                     <UButton :icon="icons.next" color="neutral" variant="ghost" size="sm" square aria-label="Next match" @click="findNext" />
@@ -304,7 +304,7 @@
             </Transition>
         </div>
 
-        <input ref="imageInput" hidden tabindex="-1" aria-hidden="true" type="file" accept="image/*" multiple @change="onImageInput" />
+        <input ref="imageInput" hidden tabindex="-1" aria-hidden="true" type="file" accept="image/*" multiple @change="onImageInput" @cancel="cancelImagePicker" />
 
         <AppModal v-model:open="linkDialogOpen" title="Edit link" description="Add a safe web address to the selected text.">
             <template #default>
@@ -356,13 +356,14 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useVisibleDialogFrame } from '~/composables/ui/useDialogViewport';
 import { onClickOutside, useDebounceFn, useMediaQuery } from '@vueuse/core';
-import { getSchema, isTextSelection, type ChainedCommands } from '@tiptap/core';
+import { getSchema, isTextSelection, type ChainedCommands, type EditorEvents } from '@tiptap/core';
 import type { BubbleMenuPluginProps } from '@tiptap/extension-bubble-menu';
 import { downloadBlob } from '~/utils/download-blob';
 import { MAX_SYNC_PAYLOAD_BYTES, sanitizePayloadForSync } from '~~/shared/sync/sanitize';
 import { isSyncPayloadTooLarge } from '~/core/sync/sync-payload-size';
 import { Editor, EditorContent } from '@tiptap/vue-3';
-import { EditorState, NodeSelection, Selection } from '@tiptap/pm/state';
+import { EditorState, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { BubbleMenu } from '@tiptap/vue-3/menus';
 import { VIEW_ONLY_NOTICE, useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
 import ToolbarButton from './ToolbarButton.vue';
@@ -403,6 +404,7 @@ import { useHooks } from '~/core/hooks/useHooks';
 import { loadDocumentEditorExtensions } from '~/utils/documents/document-editor-schema';
 import { DEFAULT_DOCUMENT_TITLE, DocumentConflictError, normalizeDocumentTitle } from '~/db/documents';
 import { changeRefCount, createOrRefFile } from '~/db/files';
+import { flushClosingRevisions } from '~/utils/documents/closing-revisions';
 import { createDocumentRevision, type CompleteDocumentRevision } from '~/db/document-revisions';
 import { emptyDocument, normalizedContent, withoutDisallowedLinks } from '~/utils/documents/document-content';
 import { parseNativeDocumentContent, validateDocumentContent } from '~/utils/documents/validate-document-content';
@@ -520,6 +522,7 @@ const findOpen = ref(false);
 const findQuery = ref('');
 const replaceQuery = ref('');
 const findIndex = ref(-1);
+let keyboardFindSelection: Selection | undefined;
 const slashOpen = ref(false);
 const slashQuery = ref('');
 const slashDismissed = ref(false);
@@ -530,8 +533,20 @@ const tableDialogOpen = ref(false);
 const tableRows = ref(3);
 const tableColumns = ref(3);
 const tableHeaderRow = ref(true);
-const restoring = ref(false);
+const restoreOwner = ref<symbol>();
+const restoring = computed(() => restoreOwner.value !== undefined);
 const restoreError = ref('');
+watch([documentId, editorDb], () => {
+    restoreOwner.value = undefined;
+    restoreError.value = '';
+}, { flush: 'sync' });
+function beginRestore() {
+    const owner = Symbol();
+    restoreOwner.value = owner;
+    return () => {
+        if (restoreOwner.value === owner) restoreOwner.value = undefined;
+    };
+}
 const recoveryMessage = ref('');
 const recoveredId = ref<string>();
 const loadError = ref('');
@@ -542,13 +557,15 @@ const checkpointBusy = ref(false);
 let revisionGeneration = 0;
 let automaticRetryCount = 0;
 let localEditVersion = 0;
-let pendingAutomaticRevision: {
+interface AutomaticRevision {
     origin: ReturnType<typeof revisionOrigin>;
     document: Editor['state']['doc'];
     title: string;
     version: number;
     write?: ReturnType<typeof createDocumentRevision>;
-} | undefined;
+    displaced?: boolean;
+}
+const pendingAutomaticRevisions: AutomaticRevision[] = [];
 let didUnmount = false;
 const captureSave = useDebounceFn((origin: ReturnType<typeof revisionOrigin>) => {
     if (!origin.isCurrent()) return;
@@ -689,13 +706,13 @@ async function recoverLocalCopy() {
     const title = titleDraft.value;
     const owner = paneConflict.value ? conflictKey() : undefined;
     const isCurrent = () => origin.isCurrent() && current.state.doc === document && titleDraft.value === title;
-    restoring.value = true;
+    const finishRestore = beginRestore();
     // A retry can invalidate a previously committed copy. An uncommitted
     // write failure leaves this undefined.
     let committed: { id: string; title: string } | 'unverified' | null | undefined;
     try {
         const copy = await saveDocumentRecoveryCopy(origin.id, { title, content: document.toJSON() }, {
-            conflictOwner: owner, isCurrent,
+            conflictOwner: owner, schema: current.schema, isCurrent,
             onRecoveryCopy(saved) { committed = saved; },
         }, origin.db);
         if (!origin.isCurrent()) return;
@@ -729,7 +746,7 @@ async function recoverLocalCopy() {
                 : presentError(caught, { fallbackMessage: 'The copy could not be saved. Your draft is still retained.' }).message;
         }
     } finally {
-        restoring.value = false;
+        finishRestore();
     }
 }
 
@@ -739,7 +756,7 @@ function discardLocalEdits() {
     if (revisionTimer) clearTimeout(revisionTimer);
     revisionTimer = undefined;
     revisionGeneration++;
-    pendingAutomaticRevision = undefined;
+    pendingAutomaticRevisions.length = 0;
     discardDocumentDraft(props.documentId, paneConflict.value ? conflictKey() : undefined, editorDb.value);
     void loadActiveDocument(props.documentId);
 }
@@ -822,29 +839,32 @@ function revisionOrigin() {
 }
 
 async function saveAutomaticRevision(token: number) {
-    const retained = pendingAutomaticRevision;
+    const retained = pendingAutomaticRevisions[0];
     const origin = retained?.origin ?? revisionOrigin();
     const { current, db, id } = origin;
     if (!current || !origin.isCurrent() || token !== revisionGeneration || itemReadOnly.value || externalWrite.value) return;
-    const candidate = pendingAutomaticRevision = retained ?? {
+    const candidate: AutomaticRevision = retained ?? {
         origin, document: current.state.doc, title: titleDraft.value, version: localEditVersion, write: undefined,
     };
+    if (!retained) pendingAutomaticRevisions.push(candidate);
     checkpointBusy.value = true;
     try {
         await ensureLocalDurability(id, db);
         if (!origin.isCurrent() || token !== revisionGeneration) return;
-        if (!retained && (current.state.doc !== candidate.document || titleDraft.value !== candidate.title)) {
-            pendingAutomaticRevision = undefined;
+        if (!retained && !candidate.displaced && (current.state.doc !== candidate.document || titleDraft.value !== candidate.title)) {
+            pendingAutomaticRevisions.shift();
+            if (pendingAutomaticRevisions.length) return await saveAutomaticRevision(token);
             scheduleAutomaticRevision();
             return;
         }
         candidate.write = createDocumentRevision({ documentId: id, title: candidate.title, content: candidate.document.toJSON(), source: 'auto' }, db);
         await candidate.write;
         if (!origin.isCurrent() || token !== revisionGeneration) return;
-        pendingAutomaticRevision = undefined;
+        pendingAutomaticRevisions.shift();
         checkpointError.value = false;
         automaticRetryCount = 0;
         lastAutomaticRevisionAt = Date.now();
+        if (pendingAutomaticRevisions.length) return await saveAutomaticRevision(token);
         if (localEditVersion !== candidate.version) scheduleAutomaticRevision();
     } catch {
         if (!origin.isCurrent() || token !== revisionGeneration) return;
@@ -866,8 +886,8 @@ function retryAutomaticRevision() {
 function scheduleAutomaticRevision() {
     localEditVersion++;
     // Keep the failed immutable snapshot and its existing retry deadline while
-    // typing continues. Only one owned recovery snapshot is retained.
-    if (pendingAutomaticRevision && (checkpointBusy.value || revisionTimer !== undefined)) return;
+    // typing continues. Only a sync displacement queues another snapshot.
+    if (pendingAutomaticRevisions.length && (checkpointBusy.value || revisionTimer !== undefined)) return;
     if (revisionTimer) clearTimeout(revisionTimer);
     const token = ++revisionGeneration;
     automaticRetryCount = 0;
@@ -984,18 +1004,45 @@ async function insertFiles(files: File[]) {
     const owner = { assertCurrent() {
         if (!isCurrent()) throw new Error('Document editor changed while attaching image');
     } };
+    // A later selection is never a replacement target for an earlier paste.
+    // Map the insertion point through typing while storage is pending.
+    let anchor = current.state.selection.to;
+    let preserveSelection = false;
+    let anchorDeleted = false;
+    const trackAnchor = ({ transaction, appendedTransactions }: EditorEvents['transaction']) => {
+        for (const tr of [transaction, ...appendedTransactions]) {
+            if (tr.selectionSet || tr.docChanged) preserveSelection = true;
+            if (!tr.docChanged) continue;
+            const mapped = tr.mapping.mapResult(anchor, -1);
+            anchorDeleted ||= mapped.deletedAcross;
+            anchor = mapped.pos;
+        }
+    };
     for (const file of files.filter((item) => item.type.startsWith('image/'))) {
         try {
             owner.assertCurrent();
-            const stored = await createOrRefFile(file, file.name || 'Document image', owner);
+            let stored;
+            current.on('transaction', trackAnchor);
+            try {
+                stored = await createOrRefFile(file, file.name || 'Document image', owner);
+            } finally {
+                current.off('transaction', trackAnchor);
+            }
             let transferred = false;
             try {
                 owner.assertCurrent();
-                const inserted = chainAfterSelectedBlock(current).insertContent({
-                    type: 'or3Image',
-                    attrs: { hash: stored.hash, alt: file.name.replace(/\.[^.]+$/u, ''), width: 100 },
-                }).run();
-                if (!inserted) throw new Error('Document image insertion failed.');
+                if (anchorDeleted) throw new Error('Document image insertion point was removed.');
+                const attrs = { hash: stored.hash, alt: file.name.replace(/\.[^.]+$/u, ''), width: 100 };
+                if (preserveSelection) {
+                    const tr = current.state.tr.insert(anchor, current.schema.node('or3Image', attrs));
+                    if (!tr.docChanged) throw new Error('Document image insertion failed.');
+                    anchor = tr.mapping.map(anchor);
+                    current.view.dispatch(tr);
+                } else {
+                    const inserted = chainAfterSelectedBlock(current).insertContent({ type: 'or3Image', attrs }).run();
+                    if (!inserted) throw new Error('Document image insertion failed.');
+                    anchor = current.state.selection.to;
+                }
                 captureContent(id, db);
                 if (!paneConflict.value) transferred = registerDocumentIntake(id, stored.hash, db);
             } finally {
@@ -1026,6 +1073,10 @@ async function makeEditor(
                 'aria-label': 'Document body',
                 'aria-multiline': 'true',
             },
+            // A native selection is invisible while typing in the Find field.
+            decorations: ({ doc, selection }) => selection === keyboardFindSelection
+                ? DecorationSet.create(doc, [Decoration.inline(selection.from, selection.to, { class: 'document-find-match' })])
+                : null,
             handlePaste: (_view, event) => {
                 const files = [...(event.clipboardData?.files ?? [])];
                 if (!files.some((file) => file.type.startsWith('image/'))) return false;
@@ -1385,19 +1436,24 @@ function onTitleEnter(event: KeyboardEvent) {
 // checks the latest complete revision's title/content hash before inserting.
 async function flushClosingEditor(id: string, db = editorDb.value) {
     const current = editor.value;
-    const retained = pendingAutomaticRevision;
-    const latest = current && loadedDocumentId === id && !switchingDocument.value
-        && (retained ? retained.version !== localEditVersion : revisionTimer !== undefined)
-        ? { title: titleDraft.value, document: current.state.doc } : undefined;
-    await ensureLocalDurability(id, db);
-    for (const snapshot of [retained, latest]) {
-        if (!snapshot) continue;
-        if (snapshot === retained && retained.write) await retained.write;
-        else await createDocumentRevision({
-            documentId: id, title: snapshot.title, content: snapshot.document.toJSON(), source: 'auto',
-        }, db);
+    const snapshots = pendingAutomaticRevisions.splice(0);
+    const last = snapshots.at(-1);
+    if (current && loadedDocumentId === id && !switchingDocument.value
+        && (last ? last.version !== localEditVersion : revisionTimer !== undefined)) {
+        snapshots.push({ origin: revisionOrigin(), title: titleDraft.value, document: current.state.doc, version: localEditVersion });
     }
+    await flushClosingRevisions(db, id, snapshots.map(snapshot => ({
+        title: snapshot.title, content: snapshot.document.toJSON(),
+        write: snapshot.write, displaced: snapshot.displaced,
+    })), ensureLocalDurability(id, db));
 }
+
+watch([documentLoaded, documentReadOnly], ([loaded, locked]) => {
+    if (!loaded || locked || loadedDocumentId !== props.documentId) return;
+    void flushClosingRevisions(editorDb.value, props.documentId).catch((caught) => {
+        console.error('[DocumentEditor] Failed to retry History on reopen', caught);
+    });
+});
 
 watch(documentId, async (id, previous) => {
     if (previous && editor.value) {
@@ -1409,7 +1465,7 @@ watch(documentId, async (id, previous) => {
     revisionTimer = undefined;
     lastAutomaticRevisionAt = 0;
     revisionGeneration++;
-    pendingAutomaticRevision = undefined;
+    pendingAutomaticRevisions.length = 0;
     checkpointError.value = false;
     checkpointBusy.value = false;
     findOpen.value = false;
@@ -1443,7 +1499,7 @@ const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
     const generation = ++loadGeneration;
     lastAutomaticRevisionAt = 0;
     revisionGeneration++;
-    pendingAutomaticRevision = undefined;
+    pendingAutomaticRevisions.length = 0;
     checkpointError.value = false;
     checkpointBusy.value = false;
     editorDb.value = getDb();
@@ -1502,10 +1558,19 @@ watch(isCompactToolbar, (compact) => {
 });
 
 function retainDisplacedRevision(current: Editor) {
-    if (revisionTimer === undefined || pendingAutomaticRevision) return false;
+    const last = pendingAutomaticRevisions.at(-1);
+    if (!last && revisionTimer === undefined) return false;
+    // The title and body can both refresh for one row. Retain each local
+    // edit once, even if an earlier checkpoint is still writing or retrying.
+    if (last?.version === localEditVersion) {
+        last.displaced = true;
+        return false;
+    }
+    pendingAutomaticRevisions.push({ origin: revisionOrigin(), document: current.state.doc,
+        title: titleDraft.value, version: localEditVersion, displaced: true });
+    if (last) return false;
     clearTimeout(revisionTimer);
     revisionTimer = undefined;
-    pendingAutomaticRevision = { origin: revisionOrigin(), document: current.state.doc, title: titleDraft.value, version: localEditVersion };
     return true;
 }
 
@@ -1569,6 +1634,7 @@ watch(() => [state.value.record?.title, state.value.pendingTitle], syncCleanTitl
 watch(() => [state.value.record?.content, state.value.pendingContent], syncCleanBuffers);
 
 watch(findOpen, async (open) => {
+    if (!open) clearFindHighlight();
     if (open && !suppressFindAutofocus) {
         await nextTick();
         findInput.value?.inputRef?.focus();
@@ -1576,6 +1642,7 @@ watch(findOpen, async (open) => {
 });
 
 watch(findQuery, () => {
+    clearFindHighlight();
     findIndex.value = -1;
 });
 
@@ -1671,7 +1738,7 @@ onBeforeUnmount(() => {
     });
     didUnmount = true;
     revisionGeneration++;
-    pendingAutomaticRevision = undefined;
+    pendingAutomaticRevisions.length = 0;
     stopWorkspaceSubscription();
     itemSubscription?.unsubscribe();
     keepCaretInShrinkingPane.cancel();
@@ -1780,7 +1847,7 @@ const insertTools = computed(() => ({
     ordered: toggleTool('ordered', 'Numbered list', icons.orderedList, 'orderedList', chain => chain.toggleOrderedList()),
     tasks: toggleTool('tasks', 'Task list', icons.taskList, 'taskList', chain => chain.toggleTaskList()),
     quote: toggleTool('quote', 'Quote', icons.quote, 'blockquote', chain => chain.toggleBlockquote()),
-    image: { id: 'image', label: 'Image', icon: icons.image, run: () => imageInput.value?.click() },
+    image: { id: 'image', label: 'Image', icon: icons.image, run: openImagePicker },
     codeBlock: { id: 'codeblock', label: 'Code block', icon: icons.codeBlock, run: editorCommand(chain => chain.toggleCodeBlock()) },
     divider: { id: 'divider', label: 'Divider', icon: icons.divider, run: editorCommand(chain => chain.setHorizontalRule()) },
     table: { id: 'table', label: 'Table', icon: icons.table, run: openTableDialog },
@@ -1955,9 +2022,21 @@ function insertTable() {
     editorStateVersion.value += 1;
 }
 
+// The native chooser can outlive a document or workspace switch. Capture
+// its owner before the picker opens, not when file storage starts.
+let imagePickerCurrent: (() => boolean) | undefined;
+function openImagePicker() {
+    imagePickerCurrent = revisionOrigin().isCurrent;
+    imageInput.value?.click();
+}
+function cancelImagePicker() {
+    imagePickerCurrent = undefined;
+}
 function onImageInput(event: Event) {
     const input = event.target as HTMLInputElement;
-    void insertFiles([...(input.files ?? [])]);
+    const current = imagePickerCurrent;
+    cancelImagePicker();
+    if (!current || current()) void insertFiles([...(input.files ?? [])]);
     input.value = '';
 }
 
@@ -2028,11 +2107,44 @@ const findStatus = computed(() => {
     const count = searchMatches.value.length;
     return count ? `${Math.min(count, Math.max(1, findIndex.value + 1))} / ${count}` : 'No results';
 });
-function selectMatch(index: number) {
+function clearFindHighlight() {
+    if (!keyboardFindSelection) return;
+    keyboardFindSelection = undefined;
+    const current = editor.value;
+    if (current && !current.isDestroyed) current.view.updateState(current.state);
+}
+function closeFindOnEscape(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    findOpen.value = false;
+    const root = rootElement.value;
+    const trigger = root?.querySelector<HTMLElement>('.find-toggle-button') ?? root?.querySelector<HTMLElement>('.more-button');
+    trigger?.focus({ preventScroll: true });
+}
+function onFindEnter(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const index = findIndex.value;
+    selectMatch(event.shiftKey ? (index < 0 ? -1 : index - 1) : index + 1, true);
+}
+function selectMatch(index: number, keepFindFocus = false) {
     const results = searchMatches.value;
     if (!results.length) return;
     findIndex.value = (index + results.length) % results.length;
-    editor.value?.chain().focus().setTextSelection(results[findIndex.value]!).scrollIntoView().run();
+    const current = editor.value;
+    if (!current) return;
+    const match = results[findIndex.value]!;
+    if (!keepFindFocus) {
+        keyboardFindSelection = undefined;
+        current.chain().focus().setTextSelection(match).scrollIntoView().run();
+        return;
+    }
+    keyboardFindSelection = TextSelection.create(current.state.doc, match.from, match.to);
+    current.view.dispatch(current.state.tr.setSelection(keyboardFindSelection));
+    // ProseMirror skips scrolling when the DOM selection is outside the editor.
+    current.view.dom.querySelector('.document-find-match')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
 function findNext() {
     selectMatch(findIndex.value + 1);
@@ -2089,11 +2201,13 @@ async function onInspectorClosed() {
 }
 
 async function onInspectorRestore(revision: CompleteDocumentRevision) {
+    const origin = revisionOrigin();
     restoreError.value = '';
     try {
         await restoreRevision(revision);
-        if (isCompactToolbar.value) inspectorOpen.value = false;
+        if (origin.isCurrent() && isCompactToolbar.value) inspectorOpen.value = false;
     } catch (caught) {
+        if (!origin.isCurrent()) throw caught;
         restoreError.value = 'This version could not be restored. Your current document is retained. Review it and try again.';
         console.error('[DocumentEditor] Restore failed', caught);
         throw new Error(restoreError.value);
@@ -2207,32 +2321,52 @@ async function restoreRevision(revision: CompleteDocumentRevision) {
             throw new Error('The document changed while preparing the restore.');
         }
     };
-    restoring.value = true;
+    const finishRestore = beginRestore();
     try {
         const replacement = await validateDocumentContent(current.schema, withoutDisallowedLinks(revision.snapshot.content), db);
         assertCurrent();
-        await createDocumentRevision({ documentId: id, title, content: before.toJSON(), source: 'restore' }, db);
+        await createDocumentRevision({
+            documentId: id, title, content: before.toJSON(), source: 'restore',
+            preserveRevisionId: revision.manifest.revisionId,
+        }, db);
         const row = await db.posts.get(id);
         assertCurrent();
         if (!row || row.postType !== 'doc' || !isVisibleWorkspaceItem(row)) throw new Error('This document is unavailable.');
+        // A dirty pane does not adopt a peer's pending body. Comparing only
+        // the visible editor to "before" would miss that conflict and stage
+        // a historical title alongside the peer's body before the flush fails.
+        captureContent(id, db);
+        if (paneConflict.value) throw new DocumentConflictError('Resolve the local draft before restoring this version.');
+        assertCurrent();
         current.commands.setContent(replacement, { emitUpdate: true, errorOnInvalidContent: true });
         titleDraft.value = revision.snapshot.title;
         setDocumentTitle(id, titleDraft.value, db);
         await ensureLocalDurability(id, db);
     } finally {
-        restoring.value = false;
+        finishRestore();
     }
 }
 
-async function createManualCheckpoint() {
+// A manual retry is for the version the user selected, even if they have
+// continued editing. Keep only the immutable node and title for this panel.
+let manualCheckpoint: { title: string; document: Editor['state']['doc'] } | undefined;
+watch([documentId, editorDb, inspectorOpen, inspectorTab], () => {
+    manualCheckpoint = undefined;
+}, { flush: 'sync' });
+
+async function createManualCheckpoint(retry = false) {
     const current = editor.value;
-    if (!current || switchingDocument.value) return;
+    if (!current || editorLocked.value) throw new Error('The document is unavailable.');
+    const snapshot = retry ? manualCheckpoint : { title: titleDraft.value, document: current.state.doc };
+    if (!snapshot) throw new Error('This version is no longer available.');
+    manualCheckpoint = snapshot;
     await createDocumentRevision({
         documentId: props.documentId,
-        title: titleDraft.value,
-        content: current.getJSON(),
+        title: snapshot.title,
+        content: snapshot.document.toJSON(),
         source: 'manual',
     }, editorDb.value);
+    if (manualCheckpoint === snapshot) manualCheckpoint = undefined;
 }
 </script>
 

@@ -42,6 +42,10 @@ discard that download and retry.
 
 An export stays bound to the workspace selected when you chose **Export**, including while hooks, the save picker, or the streaming fallback are loading. Switching workspaces during that wait does not retarget the export.
 
+Local export splits groups of large documents and messages into smaller records
+so they can be read back. If a single record exceeds 128 Mi characters, export
+stops. Keep your workspace until you have verified a complete backup.
+
 Local backups support original files up to 50 MiB each. Export stops if it
 finds a larger original and identifies the affected file. Use a Cloud backup
 if available. To retry a local export, keep the original separately before
@@ -59,6 +63,8 @@ Keep the downloaded file in a safe place. Local JSONL exports exclude raw sync t
 
 Choose a backup file; the page validates it and shows its size, table count, and row count. Import mode choices appear only after a file validates. The importer recognizes stream backups and supported older Dexie backup files. Use the same or a newer compatible application schema; backups from a newer database version can be rejected.
 
+Choosing a new backup or clearing the selected file resets the import mode to **Append & merge** with **Overwrite conflicts** off. Choose **Replace workspace** or enable overwriting only for the file you intend to import. Retrying the same selection keeps your choices.
+
 Choose the destination workspace before importing and keep it selected for the operation. Import captures the selected destination, mode, and overwrite setting when it starts. Later control changes cannot turn Append into Replace. If you change account or workspace before a local import commits, its changes roll back. The backup workflow uses the captured browser database. A backup's filename does not authorize or select a Cloud workspace.
 
 | Mode | Effect |
@@ -70,6 +76,8 @@ Choose the destination workspace before importing and keep it selected for the o
 When a local JSONL or supported older Dexie backup contains a prompt with a blank title, restore names it **Untitled Prompt** and keeps its content and Trash status. Other posts still require a nonblank title.
 
 Streaming replace validates that every current portable table is declared before clearing data, validates every row against its schema, preserves local-only device credentials, and suppresses sync outbox capture during local restore. Duplicate source primary keys, including file hashes across separate batches, are rejected inside the import transaction; all changes roll back. The overwrite option only permits a source record to replace a destination record, not duplicate source identities. Its import transaction rolls back when the stream is truncated, has unknown record types, lacks a terminal marker, or contains trailing records. Supported older Dexie archives validate all decoded rows and blob hashes before clearing existing data in Replace mode. Do not generalize those guarantees to every historical format or invent a recovery policy from a partial backup; inspect the actual error and format.
+
+If an original fails its file hash check during local export, OR3 stops before completing the backup. Keep the workspace and recover the affected original from a known good copy before trying again.
 
 If a recognized file hash fails verification during JSONL restore, the import rolls back and keeps the previous original. After completion, reopen representative chats and documents and check attachments. Local restore accepts files up to 50 MiB each. A failed streaming restore rolls back the transaction, including Replace clears. Existing oversized local originals are preserved until the user explicitly replaces data. Local archives are not complete Cloud recovery copies.
 

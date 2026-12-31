@@ -73,11 +73,24 @@ refresh after automatic, AI, manual and external saves. An existing preview stay
 open while its revision remains available. Subscriptions are disposed on scope
 change and unmount.
 
+A failed manual checkpoint offers **Retry save** while History stays open.
+It saves the original title and text even if you have continued editing.
+**Save version** then captures your latest changes. If a restore fails, the
+preview stays open with **Retry restore** for that version. A history refresh
+does not erase either error. **Retry history** reloads a list that failed to load.
+
 Automatic history failures are shown separately from local body-save failures.
 The editor retries after 5, 30 and 60 seconds, then waits for an explicit **Retry
 saved version** or a later edit. Retries keep document, workspace and account
 ownership and never overwrite the body. Restoring a version locks editing while
 preparing the pre-restore checkpoint and refuses intervening changes.
+The pre-restore checkpoint protects the selected version from its own pruning
+pass, even if that version is the oldest of the twenty recent entries. You can
+retry a refused restore. Later checkpoints follow normal retention rules.
+If another pane edits the same text while your draft is still open, restore
+stops before changing the title or body. Resolve the draft conflict first.
+Switching documents or workspaces leaves the new editor available. A late
+restore result cannot unlock another restore or show an error there.
 
 Pruning verifies complete, checksummed checkpoints before selecting retention.
 It validates canonical chunk IDs, row types and parent ownership; a manifest

@@ -148,6 +148,34 @@ describe('useWorkspaceBackup stream export', () => {
         expect(backup.state.importMode.value).toBe('append');
         expect(backup.state.overwriteValues.value).toBe(false);
     });
+    it.each(['replace', 'overwrite'] as const)('does not carry %s consent over to a different archive', async mode => {
+        const { db, file } = await importFixture('stream', mode === 'overwrite');
+        const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+        const backup = useWorkspaceBackup();
+        const earlier = new NodeBlob([(await file.text()).replace('Backup message', 'First archive')]);
+        await backup.peekBackup(earlier as unknown as Blob);
+        expect(backup.state.currentStep.value).toBe('confirm');
+        if (mode === 'replace') backup.state.importMode.value = 'replace';
+        else backup.state.overwriteValues.value = true;
+
+        await backup.peekBackup(file);
+        expect(backup.state.currentStep.value).toBe('confirm');
+        await backup.importWorkspace(file);
+        expect(await db.table('messages').get('existing')).toEqual({ id: 'existing', text: 'Keep this message' });
+        expect(backup.state.currentStep.value).toBe(mode === 'overwrite' ? 'error' : 'done');
+        expect(backup.state.importMode.value).toBe('append');
+        expect(backup.state.overwriteValues.value).toBe(false);
+        if (mode === 'replace') expect(await db.table('messages').get('imported')).toMatchObject({ text: 'Backup message' });
+    });
+    it('resets destructive options when the backup is cleared', async () => {
+        const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
+        const backup = useWorkspaceBackup();
+        backup.state.importMode.value = 'replace';
+        backup.state.overwriteValues.value = true;
+        backup.reset();
+        expect(backup.state.importMode.value).toBe('append');
+        expect(backup.state.overwriteValues.value).toBe(false);
+    });
     it('discards validated metadata when a replacement file is invalid', async () => {
         const { useWorkspaceBackup } = await import('../core/useWorkspaceBackup');
         const backup = useWorkspaceBackup();

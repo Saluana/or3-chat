@@ -269,8 +269,14 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
 
     let peekGeneration = 0;
 
+    function resetImportPolicy() {
+        state.importMode.value = 'append';
+        state.overwriteValues.value = false;
+    }
+
     function reset() {
         peekGeneration++;
+        resetImportPolicy();
         state.isExporting.value = false;
         state.isImporting.value = false;
         state.progress.value = 0;
@@ -507,6 +513,9 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
 
     async function peekBackup(file: Blob): Promise<void> {
         const generation = ++peekGeneration;
+        // Replace and overwrite are choices for the inspected archive only.
+        // A retry of that import keeps them until the selection changes.
+        resetImportPolicy();
         state.backupMeta.value = null;
         state.backupFormat.value = null;
         if (typeof window === 'undefined') {
