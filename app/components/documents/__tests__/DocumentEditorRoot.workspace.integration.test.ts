@@ -237,16 +237,17 @@ describe('mounted document editor workspace lifecycle', () => {
         expect((await dbA.posts.get(documentId))!.content).toContain('Remote winning draft');
     });
 
-    it.each(['open', 'closed', 'failed write on close', 'failed flush on close', 'persistent failure'] as const)('retains a second displaced edit while the first History write is in flight (%s)', async state => {
+    it.each(['open', 'closed', 'failed write on close', 'failed flush on close', 'persistent failure', 'early reopen'] as const)('retains a second displaced edit while the first History write is in flight (%s)', async state => {
         vi.stubGlobal('Blob', NodeBlob);
         const { dbA, editor } = await mountedWorkspaces();
         const history = await import('~/db/document-revisions');
         const write = history.createDocumentRevision;
         let release!: () => void;
         const gate = new Promise<void>(resolve => { release = resolve; });
+        const repeatFailure = state === 'persistent failure' || state === 'early reopen';
         const checkpoint = vi.spyOn(history, 'createDocumentRevision').mockImplementationOnce(async (...args) => {
             await gate;
-            if (state === 'failed write on close' || state === 'persistent failure') throw new Error('Temporary History write failure');
+            if (state === 'failed write on close' || repeatFailure) throw new Error('Temporary History write failure');
             return write(...args);
         });
         const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
@@ -259,11 +260,21 @@ describe('mounted document editor workspace lifecycle', () => {
             await loadDocument(documentId, dbA);
             await vi.waitFor(() => expect(editor.getText()).toBe('Remote ' + version));
         };
+        async function reopen() {
+            wrapper = shallowMount(DocumentEditorRoot, {
+                props: { documentId, paneId: 'fixture-pane', tabId: 'fixture-tab' },
+                global: { directives: { theme: () => {} }, stubs: {
+                    EditorContent: true, UTextarea: Title, USelect: true, UDropdownMenu: true, UFormField: true, USwitch: true,
+                } },
+            });
+            await vi.waitFor(() => expect(wrapper!.emitted('ready')).toEqual([[documentId]]));
+            await vi.waitFor(() => expect((wrapper!.getComponent(Title).get('textarea').element as HTMLTextAreaElement).disabled).toBe(false));
+        }
         try {
             await displace(1);
             await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledTimes(1));
             await displace(2);
-            if (state === 'persistent failure') checkpoint.mockRejectedValueOnce(new Error('Still unavailable'));
+            if (repeatFailure) checkpoint.mockRejectedValueOnce(new Error('Still unavailable'));
             if (state === 'failed flush on close') {
                 const store = await import('~/composables/documents/useDocumentsStore');
                 vi.spyOn(store, 'flush').mockRejectedValueOnce(new Error('Temporary document flush failure'));
@@ -272,22 +283,18 @@ describe('mounted document editor workspace lifecycle', () => {
                 wrapper!.unmount();
                 wrapper = undefined;
             }
+            if (state === 'early reopen') await reopen();
         } finally { release(); }
         if (state === 'persistent failure') {
             await vi.waitFor(async () => {
                 const versions = await history.listCompleteDocumentRevisions(documentId, dbA);
                 expect(versions.map(row => row.snapshot.content)).toEqual([content('Offline edit 2')]);
             });
-            wrapper = shallowMount(DocumentEditorRoot, {
-                props: { documentId, paneId: 'fixture-pane', tabId: 'fixture-tab' },
-                global: { directives: { theme: () => {} }, stubs: {
-                    EditorContent: true, UTextarea: Title, USelect: true, UDropdownMenu: true, UFormField: true, USwitch: true,
-                } },
-            });
+            await reopen();
         }
         await vi.waitFor(async () => {
             const versions = await history.listCompleteDocumentRevisions(documentId, dbA);
-            expect(versions.map(row => row.snapshot.content)).toEqual(state === 'persistent failure'
+            expect(versions.map(row => row.snapshot.content)).toEqual(repeatFailure
                 ? [content('Offline edit 1'), content('Offline edit 2')]
                 : [content('Offline edit 2'), content('Offline edit 1')]);
         });

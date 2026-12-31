@@ -1442,13 +1442,10 @@ async function flushClosingEditor(id: string, db = editorDb.value) {
         && (last ? last.version !== localEditVersion : revisionTimer !== undefined)) {
         snapshots.push({ origin: revisionOrigin(), title: titleDraft.value, document: current.state.doc, version: localEditVersion });
     }
-    const [save] = await Promise.allSettled([ensureLocalDurability(id, db)]);
-    // A failed live draft belongs to the store's recovery flow. Displaced
-    // versions were already durable before sync replaced them and need History.
-    await flushClosingRevisions(db, id, snapshots
-        .filter(snapshot => save.status === 'fulfilled' || snapshot.displaced || snapshot.write)
-        .map(snapshot => ({ title: snapshot.title, content: snapshot.document.toJSON(), write: snapshot.write })));
-    if (save.status === 'rejected') throw save.reason;
+    await flushClosingRevisions(db, id, snapshots.map(snapshot => ({
+        title: snapshot.title, content: snapshot.document.toJSON(),
+        write: snapshot.write, displaced: snapshot.displaced,
+    })), ensureLocalDurability(id, db));
 }
 
 watch([documentLoaded, documentReadOnly], ([loaded, locked]) => {

@@ -209,6 +209,8 @@ edits are queued in order, even if you close the tab during the first save.
 Closing retries a failed checkpoint once and continues with the other versions.
 If storage still fails, the editor keeps that version in memory for another
 attempt when you reopen the document with the same workspace database open.
+If you reopen it immediately, recovery waits for the previous save to finish
+and checks for failed versions without requiring another reopen.
 History lists versions by successful save time. Reloading the app can lose
 versions that have never reached storage.
 The current document still follows normal sync ordering; the saved version can
