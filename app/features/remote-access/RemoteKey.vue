@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue';
+import { useRemoteKeyDialog } from '~/utils/remote-access';
 import { isValidOpenRouterKeyFormat, persistUserApiKey } from '~/core/auth/useUserApiKey';
 
-const visible = ref(false);
+const visible = useRemoteKeyDialog();
 const key = ref('');
 const busy = ref(false);
 const problem = ref('');
@@ -17,7 +18,10 @@ watch(visible, shown => {
 }, { flush: 'sync' });
 const open = () => { visible.value = true; };
 onMounted(() => window.addEventListener('or3:remote-add-key', open));
-onUnmounted(() => window.removeEventListener('or3:remote-add-key', open));
+onUnmounted(() => {
+    visible.value = false;
+    window.removeEventListener('or3:remote-add-key', open);
+});
 async function save() {
     if (busy.value) return;
     if (!isValidOpenRouterKeyFormat(key.value)) {

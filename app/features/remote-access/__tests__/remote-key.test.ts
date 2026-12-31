@@ -1,18 +1,25 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { persistUserApiKey } from '~/core/auth/useUserApiKey';
+import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import RemoteKey from '../RemoteKey.vue';
 
+// Use the shared reactive useState stub instead of setup-app's per-call snapshot.
+vi.mock('#imports', async importOriginal => importOriginal<typeof import('#imports')>());
+vi.mock('~/utils/remote-access', async importOriginal => ({
+    ...await importOriginal<typeof import('~/utils/remote-access')>(),
+    isRemoteAccess: () => true,
+}));
+vi.mock('~/composables/agents/agentTransport', () => ({ agentClientKind: () => 'browser' }));
+vi.mock('~/composables/auth/useSessionContext', () => ({ useSessionContext: () => ({}) }));
 vi.mock('~/core/auth/useUserApiKey', () => ({
     isValidOpenRouterKeyFormat: (input: string) => input.startsWith('sk-or-'),
     persistUserApiKey: vi.fn(),
 }));
 
 enableAutoUnmount(afterEach);
-async function startSave() {
-    const pending = Promise.withResolvers<void>();
-    vi.mocked(persistUserApiKey).mockReset().mockReturnValueOnce(pending.promise);
-    const view = mount(RemoteKey, {
+function mountDialog() {
+    return mount(RemoteKey, {
         global: { stubs: {
             UModal: {
                 props: ['open'],
@@ -27,6 +34,29 @@ async function startSave() {
             UButton: { template: '<button><slot /></button>' },
         } },
     });
+}
+
+it('opens after a slow remote key dialog mount without requiring a second Connect tap', async () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: true, authProvider: 'mac-remote' } }));
+    try {
+        const auth = useOpenRouterAuth();
+        await auth.startLogin();
+        const view = mountDialog();
+        await flushPromises();
+        expect(view.find('form').exists()).toBe(true);
+        await view.get('.close').trigger('click');
+        expect(view.find('form').exists()).toBe(false);
+        await auth.startLogin();
+        await flushPromises();
+        expect(view.get('input').element.value).toBe('');
+        await view.get('.close').trigger('click');
+    } finally { vi.unstubAllGlobals(); }
+});
+
+async function startSave() {
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(persistUserApiKey).mockReset().mockReturnValueOnce(pending.promise);
+    const view = mountDialog();
     const open = async () => {
         window.dispatchEvent(new Event('or3:remote-add-key'));
         await flushPromises();
