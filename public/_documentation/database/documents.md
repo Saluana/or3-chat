@@ -251,6 +251,10 @@ request again to retry. Saved/plugin quick actions use this same submission path
 
 In **Document AI settings → Quick actions**, **Duplicate** and **Remove**
 apply to the action you chose even if another tab has rearranged the list.
+You can edit several actions before choosing **Done**. Each action keeps its
+draft, and saving a prompt preserves a label changed in another tab.
+Blank fields keep their saved values. To delete an action, use **Remove**.
+If saving fails, your edits stay in the open panel. Choose **Done** to retry.
 
 Existing suggestions can still be accepted or rejected offline, including their
 local revision checkpoints and saves. Offline revision reads/writes use the

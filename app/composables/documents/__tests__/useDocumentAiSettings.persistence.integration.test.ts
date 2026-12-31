@@ -102,3 +102,90 @@ it.each(['Remove', 'Duplicate'])('%s targets the clicked quick action after a pe
         });
     } finally { panel.unmount(); }
 });
+
+it('keeps both edited quick actions and a peer rename when switching rows before Done', async () => {
+    const { api, panel, prompt, button } = await openQuickActions();
+    try {
+        await prompt().setValue('Keep my first prompt');
+        await panel.get('[aria-label="Edit Make concise"]').trigger('click');
+        await prompt().setValue('Keep my second prompt');
+        const actions = api.settings.value.quickActions.map(action =>
+            action.id === 'shorten' ? { ...action, label: 'Peer rename' } : action);
+        await setKvByName(key, JSON.stringify({ quickActions: actions }));
+        await button('Done').trigger('click');
+        await vi.waitFor(() => expect(panel.find('.quick-action-edit').exists()).toBe(false));
+        const { row } = await getKvRecordByName(key);
+        const saved = JSON.parse(row!.value!) as { quickActions: { id: string; label: string; prompt: string }[] };
+        expect(saved.quickActions.slice(0, 2)).toMatchObject([
+            { id: 'improve', prompt: 'Keep my first prompt' },
+            { id: 'shorten', label: 'Peer rename', prompt: 'Keep my second prompt' },
+        ]);
+    } finally { panel.unmount(); }
+});
+
+it('does not delete a saved action when its prompt is blank while editing a second action', async () => {
+    const { api, panel, prompt, button } = await openQuickActions();
+    try {
+        const original = api.settings.value.quickActions[0]!;
+        await api.update({ quickActions: [{ ...original, prompt: 'Saved custom instructions' }, ...api.settings.value.quickActions.slice(1)] });
+        await prompt().setValue('   ');
+        await panel.get('[aria-label="Edit Make concise"]').trigger('click');
+        await prompt().setValue('Shorten the introduction');
+        await button('Done').trigger('click');
+        await vi.waitFor(() => expect(panel.find('.quick-action-edit').exists()).toBe(false));
+        const { row } = await getKvRecordByName(key);
+        const saved = JSON.parse(row!.value!) as { quickActions: { id: string; prompt: string }[] };
+        expect(saved.quickActions.slice(0, 2)).toMatchObject([
+            { id: 'improve', prompt: 'Saved custom instructions' },
+            { id: 'shorten', prompt: 'Shorten the introduction' },
+        ]);
+    } finally { panel.unmount(); }
+});
+
+it('retains both quick action drafts for retry if Done cannot persist them', async () => {
+    const { panel, prompt, button } = await openQuickActions();
+    const storage = await import('~/db/kv');
+    const write = vi.spyOn(storage, 'setKvByName').mockRejectedValueOnce(new Error('Storage unavailable'));
+    try {
+        await prompt().setValue('First unsaved prompt');
+        await panel.get('[aria-label="Edit Make concise"]').trigger('click');
+        await prompt().setValue('Second unsaved prompt');
+        await button('Done').trigger('click');
+        await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+        await flushPromises();
+        expect((prompt().element as HTMLTextAreaElement).value).toBe('Second unsaved prompt');
+        expect(panel.text()).toContain('First unsaved prompt');
+        await button('Done').trigger('click');
+        await vi.waitFor(() => expect(panel.find('.quick-action-edit').exists()).toBe(false));
+        const { row } = await getKvRecordByName(key);
+        expect(row!.value).toContain('First unsaved prompt');
+        expect(row!.value).toContain('Second unsaved prompt');
+    } finally {
+        write.mockRestore();
+        panel.unmount();
+    }
+});
+
+it('leaves the next quick action open when an earlier Done finishes', async () => {
+    const { panel, prompt, button, api } = await openQuickActions();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let entered = false;
+    useHooks().addFilter('db.kv.upsertByName:filter:input', async row => {
+        if (row.name === key) { entered = true; await gate; }
+        return row;
+    });
+    try {
+        await prompt().setValue('Saved first');
+        await button('Done').trigger('click');
+        await vi.waitFor(() => expect(entered).toBe(true));
+        await panel.get('[aria-label="Edit Make concise"]').trigger('click');
+        release();
+        await vi.waitFor(() => expect(api.settings.value.quickActions[0]!.prompt).toBe('Saved first'));
+        await flushPromises();
+        expect((prompt().element as HTMLTextAreaElement).value).toBe(api.settings.value.quickActions[1]!.prompt);
+    } finally {
+        release();
+        panel.unmount();
+    }
+});
