@@ -345,6 +345,32 @@ describe('or3 cloud wizard validation', () => {
         }
     );
 
+    it('leaves operator registration and extension policies intact on source updates', async () => {
+        const instanceDir = await mkdtemp(resolve(tmpdir(), 'or3-wizard-policy-'));
+        const policies = [
+            'OR3_AUTH_REGISTRATION_MODE=invite_only',
+            'OR3_AUTH_AUTO_PROVISION=false',
+            'OR3_PLUGIN_ZIP_INSTALL_ENABLED=false',
+            'OR3_ADMIN_ALLOW_REBUILD=false',
+        ];
+        try {
+            const file = resolve(instanceDir, '.env');
+            await writeFile(file, [...policies, 'OR3_SITE_NAME=Old', ''].join('\n'));
+            const result = await applyAnswers({
+                ...validRecommendedAnswers(), instanceDir, wizardMode: 'custom',
+                authProvider: 'supabase', supabaseUrl: 'http://localhost:54321',
+                supabaseAnonKey: 'fixture-anon', or3SiteName: 'Updated',
+            });
+            const updated = (await readFile(file, 'utf8')).split('\n');
+            expect(updated).toContain('OR3_SITE_NAME=Updated');
+            expect(updated).toEqual(expect.arrayContaining(policies));
+            expect(result.envUpdates.OR3_AUTH_REGISTRATION_MODE).toBeUndefined();
+            expect(result.envUpdates.OR3_STORAGE_S3_ENDPOINT).toBeNull();
+        } finally {
+            await rm(instanceDir, { recursive: true, force: true });
+        }
+    });
+
     it('does not include convex backend-only admin jwt env in wizard-owned updates', () => {
         const answers = {
             ...validRecommendedAnswers(),

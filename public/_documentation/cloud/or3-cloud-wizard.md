@@ -30,6 +30,8 @@ based upgrades. It remains available through the application repository's
 
 When the terminal wizard detects existing settings, choose **Update this existing setup** to keep the current provider selection. An explicit `--preset` or a switch to a different template overrides that selection.
 
+Source updates leave your registration mode, automatic account provisioning, plugin ZIP installation and admin rebuild policies in the settings file. The managed Docker profile still sets its own closed defaults.
+
 ## What the Wizard Does
 
 1. Creates a wizard session with defaults (recommended stack: `basic-auth + sqlite + fs`).
