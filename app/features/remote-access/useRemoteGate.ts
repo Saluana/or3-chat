@@ -35,6 +35,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     let guestHost: RemoteBootstrap | undefined;
     let started = false;
     let connected = false;
+    let confirmTransport: (() => void) | undefined;
     let submitted = false;
     let checking = false;
     let attempts = 0;
@@ -48,6 +49,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         clearTimeout(timer);
         controller?.abort();
         controller = undefined;
+        confirmTransport = undefined;
         setRemoteTransport(null);
         answer = undefined;
         submitted = connected = checking = busy.value = false;
@@ -114,6 +116,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         if (liveAccount && liveAccount !== id) return void end();
         const recovering = page.value !== 'workspace';
         liveAccount = id;
+        confirmTransport?.();
         page.value = document.hidden ? 'connecting' : 'workspace';
         busy.value = false;
         attempts = 0;
@@ -263,7 +266,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     }
 
     function attach(pipe: MessagePipe, signal: AbortSignal) {
-        setRemoteTransport(pipe);
+        confirmTransport = setRemoteTransport(pipe);
         void pipe.closed.then(() => failed(undefined, signal));
     }
 

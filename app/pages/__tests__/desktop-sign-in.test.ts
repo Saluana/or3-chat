@@ -5,7 +5,9 @@ import DesktopSignIn from '../desktop/sign-in.vue';
 import Authorize from '../remote-access/authorize.vue';
 import { forgetOwner, openOwner } from '~/features/remote-access/owner';
 import { useRemoteGate } from '~/features/remote-access/useRemoteGate';
-import { remoteRequest } from '~/utils/remote-access';
+import { remoteRequest, setRemoteTransport } from '~/utils/remote-access';
+import { MemoryNetwork } from '~~/packages/agent-link/test-kit/memory';
+import { workspaceChannel } from '~~/shared/remote-access/workspace';
 import { openGuest } from '~/features/remote-access/guest';
 
 vi.mock('~/utils/remote-access', () => ({ remoteRequest: vi.fn(), setRemoteTransport: vi.fn() }));
@@ -225,4 +227,58 @@ it('keeps a refused invitation out of the retry loop', async () => {
     expect(gate.page.value).toBe('member');
     expect(gate.invited.value).toBe(false);
     expect(gate.problem.value).toContain('no longer valid');
+});
+
+it('holds workspace traffic off a replacement pipe until the Mac session is verified', async () => {
+    vi.stubGlobal('Blob', (await import('node:buffer')).Blob);
+    const transport = await vi.importActual<typeof import('~/utils/remote-access')>('~/utils/remote-access');
+    vi.mocked(setRemoteTransport).mockImplementation(transport.setRemoteTransport);
+    vi.mocked(remoteRequest).mockImplementation(transport.remoteRequest);
+    vi.stubGlobal('location', { origin: 'https://example.com', hash: '' });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    const network = new MemoryNetwork();
+    const mac = await network.host().start();
+    const checking = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    let reads = 0;
+    vi.mocked(openOwner).mockImplementation(async () => {
+        const device = await network.device.connect(mac.route, new AbortController().signal);
+        const server = (await mac.pipes[Symbol.asyncIterator]().next()).value;
+        let verified = false;
+        workspaceChannel(server, async (op, body) => {
+            await new Response(body).text();
+            calls.push(op);
+            if (op === 'session.read') {
+                if (++reads === 2) {
+                    checking.resolve();
+                    await resume.promise;
+                }
+                verified = true;
+                return Response.json(session);
+            }
+            return verified ? Response.json({}) : Response.json({ statusMessage: 'Not signed in' }, { status: 401 });
+        });
+        return device;
+    });
+    try {
+        const { gate, ready, wrapper } = await startGate();
+        await vi.waitFor(() => expect(gate.page.value).toBe('workspace'));
+        const reconnect = gate.connect();
+        await checking.promise;
+        const pull = () => transport.workspaceFetch('/api/sync/pull', { body: JSON.stringify({ scope: { workspaceId: 'w' } }) });
+        await expect(pull()).rejects.toThrow(TypeError);
+        expect(calls).toEqual(['session.read', 'session.read']);
+        resume.resolve();
+        await reconnect;
+        expect((await pull()).status).toBe(200);
+        expect(calls.at(-1)).toBe('sync.pull');
+        expect(ready).toHaveBeenCalledOnce();
+        wrapper.unmount();
+    } finally {
+        resume.resolve();
+        transport.setRemoteTransport(null);
+        vi.mocked(setRemoteTransport).mockReset();
+        await mac.stop();
+    }
 });
