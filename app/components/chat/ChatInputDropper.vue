@@ -2863,15 +2863,17 @@ const performSend = async (
         const clearedThread = props.threadId;
         try {
             const result = await sendResult;
-            if (result.status === 'failed' && result.recoverPrompt && (submittedText || files.length) &&
+            if (result.status === 'failed' && result.recoverPrompt &&
+                (submittedText || submittedQuotes.length || submittedLargeTexts.length) &&
                 !componentDisposed && submittedWorkspaceGeneration === getWorkspaceGeneration() &&
                 submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
                 props.threadId === clearedThread && composerRevision === clearedRevision &&
-                !promptText.value && !attachments.value.length && !largeTextBlocks.value.length) {
+                !hasSendableDraft.value && !promptText.value) {
                 // Keep a recoverable draft, never a second persisted turn.
                 if (editor.value) editor.value.commands.setContent(contentForEditor(draftDoc, editor.value as Editor), { emitUpdate: true });
                 else setText(submittedText);
-                largeTextBlocks.value = files;
+                quotes.value = submittedQuotes;
+                largeTextBlocks.value = submittedLargeTexts;
             }
             return result;
         } catch (error) {

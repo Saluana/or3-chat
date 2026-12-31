@@ -1704,6 +1704,35 @@ describe('ChatInputDropper', () => {
         wrapper.unmount();
     });
 
+    it.each(['', 'My prompt'])('recovers quotes and pasted blocks with a missing turn (%s)', async text => {
+        const previous = process.client; process.client = true;
+        const tabId = crypto.randomUUID();
+        const drafts = useWorkspaceTabDrafts();
+        const quotes = [{ id: 'q', text: 'A passage', comment: 'My annotation' }];
+        const largeTextBlocks = [{ id: 'p', text: 'Pasted notes', preview: 'Pasted', previewFull: 'Pasted notes', wordCount: 2 }];
+        drafts.write(tabId, { version: 1, text, quotes, largeTextBlocks, attachments: [], updatedAt: Date.now() });
+        const terminal = deferred<SendResult>();
+        const wrapper = mountComposer({
+            props: { loading: false, threadId: 'lost-turn', tabId },
+            attrs: { onSend: (payload: { registerResult(t: Promise<SendResult>, a: Promise<SendResult>): void }) => {
+                payload.registerResult(terminal.promise, Promise.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' }));
+            } },
+        });
+        try {
+            await waitForSendEnabled(wrapper);
+            const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; captureDraft(): void };
+            const pending = vm.triggerSend();
+            await vi.waitFor(() => expect(drafts.peek(tabId)).toBeUndefined());
+            terminal.resolve({ status: 'failed', requestId: 'r', reason: 'stream_error', error: 'missing', recoverPrompt: true });
+            await pending;
+            expect(wrapper.emitted('send')).toHaveLength(1);
+            vm.captureDraft();
+            expect(drafts.read(tabId)).toMatchObject({ text, quotes, largeTextBlocks });
+        } finally {
+            wrapper.unmount(); drafts.discard(tabId); process.client = previous;
+        }
+    });
+
     it('recovers a lost prompt with its mentions and line spacing', async () => {
         const previous = process.client; process.client = true;
         editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
