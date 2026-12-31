@@ -9,13 +9,14 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createApp, defineEventHandler, getCookie, readBody, setCookie, toNodeListener } from 'h3';
+import { createApp, createError, defineEventHandler, getCookie, readBody, setCookie, toNodeListener } from 'h3';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryNetwork } from '../../../packages/agent-link/test-kit/memory';
 import { workspaceChannel } from '../../../shared/remote-access/workspace';
 import { configureRemoteAdmin } from '../../admin/remote-registration';
 import middleware from '../../middleware/00.remote-workspace';
 import { serveWorkspace } from '../host';
+import * as identity from '../identity';
 import { jsonOperation } from '../operations';
 
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({}) }));
@@ -167,6 +168,14 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         const member = await connect('member');
         expect(await owner.read()).toMatchObject({ session: { user: { id: 'owner' }, deploymentAdmin: false } });
         expect(await member.read()).toMatchObject({ session: null });
+        const lookup = vi.spyOn(identity, 'invitation');
+        try {
+            lookup.mockRejectedValueOnce(createError({ statusCode: 503 }))
+                .mockRejectedValueOnce(createError({ statusCode: 403 }));
+            const invite = () => member.client.request('auth.invite', { code: 'ABCD2345' });
+            expect((await invite()).status).toBe(502);
+            expect((await invite()).status).toBe(403);
+        } finally { lookup.mockRestore(); }
         vi.stubEnv('OR3_STORAGE_FS_ROOT', join(storageDirectory, 'unavailable'));
         expect((await member.client.request('auth.signup', {})).status).toBe(507);
         expect(await owner.read()).toMatchObject({ session: { user: { id: 'owner' } } });

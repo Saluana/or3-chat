@@ -88,6 +88,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             return { ok: true };
         }, signal);
         await response.body?.cancel();
+        if (!response.ok && response.status !== 403) throw new Error('Invitation unavailable');
         return response.ok ? offer : undefined;
     };
     return async (op, body, hints, caller) => {

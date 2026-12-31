@@ -188,7 +188,11 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         allowRegistration.value = session.registrationMode === 'open';
         invited.value = signup.value = false;
         if (fragment.invite) {
-            const response = await remoteRequest('auth.invite', { code: fragment.invite }, signal);
+            const response = await remoteRequest('auth.invite', { code: fragment.invite },
+                AbortSignal.any([signal, AbortSignal.timeout(checkMs)]));
+            signal.throwIfAborted();
+            // A failed lookup leaves the one-time link in memory for the next connection.
+            if (!response.ok && response.status !== 403) throw new Error('Invitation unavailable');
             if (response.ok) {
                 const invitation = await response.json() as { email?: unknown; returning?: boolean };
                 signal.throwIfAborted();

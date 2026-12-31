@@ -196,3 +196,33 @@ it('keeps member logout on sign-in even with a paired owner and preserves the li
     expect(history.replaceState).toHaveBeenLastCalledWith(null, '', '/#owner');
     expect(forgetOwner).not.toHaveBeenCalled();
 });
+
+it('recovers a one-time invitation after a temporary Mac error without replaying credentials', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(new Response(null, { status: 502 }))
+        .mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ email: 'invited@example.com' }));
+    const { gate } = await startGate('ABCD2345');
+    expect(gate.page.value).toBe('unavailable');
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(gate.page.value).toBe('member');
+    expect(gate.invited.value).toBe(true);
+    expect(gate.email.value).toBe('invited@example.com');
+    expect(vi.mocked(remoteRequest).mock.calls.map(([op]) => op)).toEqual([
+        'session.read', 'auth.invite', 'session.read', 'auth.invite',
+    ]);
+});
+
+it('keeps a refused invitation out of the retry loop', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const { gate } = await startGate('ABCD2345');
+    expect(gate.page.value).toBe('member');
+    expect(gate.invited.value).toBe(false);
+    expect(gate.problem.value).toContain('no longer valid');
+});
