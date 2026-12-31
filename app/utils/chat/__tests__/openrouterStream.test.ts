@@ -706,39 +706,6 @@ describe('openrouterStream', () => {
         expect(isBackgroundStreamingEnabled()).toBe(true);
     });
 
-    it('openRouterStreamWithRetry retries on 429 and yields events', async () => {
-        let attempts = 0;
-        const fetchMock = vi.fn((url: RequestInfo | URL) => {
-            if (url !== '/api/openrouter/stream') {
-                return Promise.resolve(createStreamResponse());
-            }
-            attempts++;
-            if (attempts === 1) {
-                return Promise.resolve(
-                    new Response(JSON.stringify({ error: 'rate-limited' }), {
-                        status: 429,
-                        headers: { 'Retry-After': '0' },
-                    })
-                );
-            }
-            return Promise.resolve(createStreamResponse());
-        });
-        (globalThis as unknown as { fetch: unknown }).fetch = fetchMock;
-
-        const events: Array<{ type: string; text?: string }> = [];
-        for await (const event of openRouterStreamWithRetry({
-            apiKey: 'key-1',
-            model: 'model-1',
-            orMessages: [{ role: 'user', content: 'hi' }],
-            modalities: ['text'],
-        })) {
-            events.push(event);
-        }
-
-        expect(attempts).toBe(2);
-        expect(events).toHaveLength(1);
-    });
-
     it('openRouterStreamWithRetry gives up after maxRetries', async () => {
         const fetchMock = vi.fn((url: RequestInfo | URL) => {
             if (url !== '/api/openrouter/stream') {

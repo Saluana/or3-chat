@@ -183,45 +183,12 @@ describe('ToolCallIndicator', () => {
         expect(wrapper.find('[role="status"]').text()).toContain('Partial source coverage');
     });
 
-    it('renders summary-only activity without an empty disclosure', () => {
-        const wrapper = mount(ToolCallIndicator, {
-            props: {
-                toolCalls: [
-                    {
-                        id: 'read',
-                        name: 'Reading files',
-                        status: 'complete',
-                    },
-                ],
-            },
-            global,
-        });
-
+    it('shows a disclosure only when the activity has details', async () => {
+        const call = { id: 'tests', name: 'Running tests', status: 'complete' as const };
+        const wrapper = mount(ToolCallIndicator, { props: { toolCalls: [call] }, global });
         expect(wrapper.find('details').exists()).toBe(false);
-        expect(wrapper.find('[data-expandable="false"]').exists()).toBe(true);
-        expect(wrapper.find('.tool-call-expanded-content').exists()).toBe(
-            false
-        );
-    });
-
-    it('keeps a disclosure when meaningful details are available', () => {
-        const wrapper = mount(ToolCallIndicator, {
-            props: {
-                toolCalls: [
-                    {
-                        id: 'tests',
-                        name: 'Running tests',
-                        status: 'complete',
-                        result: '41 tests passed',
-                    },
-                ],
-            },
-            global,
-        });
-
-        expect(wrapper.find('details').exists()).toBe(true);
-        expect(wrapper.find('[data-expandable="true"]').exists()).toBe(true);
-        expect(wrapper.text()).toContain('41 tests passed');
+        await wrapper.setProps({ toolCalls: [{ ...call, result: '41 tests passed' }] });
+        expect(wrapper.get('details').text()).toContain('41 tests passed');
     });
 
     it('requests a virtual-list remeasurement when details toggle', async () => {

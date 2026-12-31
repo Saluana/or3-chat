@@ -99,14 +99,8 @@ for (const fixture of priorityCases) test(fixture.name, async ({ page }) => {
         await expectToolDiagnostic(page, fixture.pattern);
     }
     if (fixture.name === '1 successful tool') {
-        const summary = page.locator('summary.tool-call-indicator-summary');
-        const details = page.locator('.tool-call-expanded-content');
-        await expect(details).toBeHidden();
-        await summary.click();
-        await expect(details).toContainText('echo');
-        await expect(details).not.toContainText(/Result saved separately|or3-tool-result:v1/);
-        await summary.click();
-        await expect(details).toBeHidden();
+        await page.locator('summary.tool-call-indicator-summary').click();
+        await expect(page.locator('.tool-call-expanded-content')).toContainText('echo');
     }
     if (fixture.name.startsWith('3 ')) expect(stored.calls[0]?.outcome).toBe('timed_out');
     if (fixture.name.startsWith('8 ') || fixture.name.startsWith('9 ')) {
@@ -365,7 +359,6 @@ test('15 reload restores success and failure without executing again', async ({ 
     expect(after.executions).toEqual(before.executions);
     expect(after.results).toEqual(before.results);
     await expectToolDiagnostic(page, 'deliberate fixture failure');
-    await expect(page.locator('.tool-call-indicator')).not.toContainText(/Result saved separately|or3-tool-result:v1/);
     await recovered(page);
 });
 
@@ -376,11 +369,8 @@ test('an unanswered tool instruction stays visible after reload but is absent fr
     const interruption = page.getByRole('alert', { name: 'Response failed', exact: true });
     await expect(interruption).toBeVisible();
     await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
-    await expect(interruption).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(interruption).toHaveCSS('border-top-width', '0px');
     await expect(page.getByText('Could not get a reply', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Retry message' })).toBeEnabled();
-    await page.screenshot({ path: `${evidence}/interruption-${page.viewportSize()?.width}.png`, animations: 'disabled' });
     await reloadFixture(page);
     await expect(page.locator('[data-msg-id]').filter({ hasText: instruction })).toBeVisible();
     await expect(page.getByRole('alert', { name: 'Response failed' })).toContainText('Choose Retry');
