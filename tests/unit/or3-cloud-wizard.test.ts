@@ -1046,6 +1046,36 @@ describe('or3 cloud wizard apply', () => {
         expect((await stat(envPath)).mode & 0o777).toBe(0o600);
     });
 
+    it.each([true, false])('keeps dedicated Supabase erasure credentials with S3 (intake=%s)', async (intake) => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'or3-wizard-dedicated-'));
+        const envPath = resolve(dir, '.env');
+        const answers: WizardAnswers = {
+            ...validRecommendedAnswers(), instanceDir: dir, wizardMode: 'custom',
+            authProvider: 'supabase', supabaseUrl: 'http://127.0.0.1:58371', supabaseAnonKey: 'fixture-anon',
+            storageProvider: 's3', s3Region: 'us-west-2', s3Bucket: 'fixture-files',
+            s3AccessKeyId: 'fixture-access', s3SecretAccessKey: 'fixture-secret',
+        };
+        try {
+            await writeFile(envPath, [
+                'OR3_SUPABASE_URL=http://127.0.0.1:58371/',
+                'OR3_ACCOUNT_DELETION_DEDICATED_SUPABASE=true',
+                'OR3_ACCOUNT_DELETION_ENABLED=' + intake,
+                'OR3_SUPABASE_SERVICE_ROLE_KEY=dedicated-fixture', '',
+            ].join('\n'));
+            const options = { dryRun: false, createBackup: false };
+            const result = await applyAnswers(answers, options);
+            const updated = await readFile(envPath, 'utf8');
+            expect(updated).toContain('OR3_SUPABASE_SERVICE_ROLE_KEY=dedicated-fixture');
+            expect(result.envUpdates).not.toHaveProperty('OR3_SUPABASE_SERVICE_ROLE_KEY');
+            await expect(applyAnswers({ ...answers, supabaseUrl: 'http://127.0.0.1:58372' }, options))
+                .rejects.toThrow(/dedicated Supabase/);
+            expect(await readFile(envPath, 'utf8')).toBe(updated);
+            await writeFile(envPath, updated.replace('DEDICATED_SUPABASE=true', 'DEDICATED_SUPABASE=false'));
+            await applyAnswers(answers, options);
+            expect(await readFile(envPath, 'utf8')).not.toContain('OR3_SUPABASE_SERVICE_ROLE_KEY=');
+        } finally { await rm(dir, { recursive: true, force: true }); }
+    });
+
     // Applying unrelated wizard settings must neither erase an operator's
     // cleanup opt-in nor enable cleanup on an installation without one.
     it.each([true, false])('preserves operator cleanup configuration when reapplying setup (configured=%s)', async (configured) => {
