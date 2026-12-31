@@ -146,6 +146,15 @@ function clearSharedSessionCacheEntry(
     }
 }
 
+/** Neither trust cached access nor report an outage as a sign-out or a lost permission. */
+function permissionsUnavailable(stage: string, error: unknown) {
+    console.error('[auth:session] Permission check failed:', {
+        error: error instanceof Error ? error.message : String(error),
+        stage,
+    });
+    return createError({ statusCode: 503, statusMessage: 'Workspace permissions unavailable' });
+}
+
 /** Invalidation reaches only this process, so the store decides whether a cached role still holds. */
 async function isMembershipCurrent(session: SessionContext, storeId: string): Promise<boolean> {
     const userId = session.user?.id;
@@ -154,12 +163,7 @@ async function isMembershipCurrent(session: SessionContext, storeId: string): Pr
     const store = getAuthWorkspaceStore(storeId);
     if (!store || !userId || !workspaceId) return false;
     const memberships = await store.listUserWorkspaces(userId, workspaceId).catch((error: unknown) => {
-        console.error('[auth:session] Membership check failed:', {
-            error: error instanceof Error ? error.message : String(error),
-            stage: 'workspace.revalidate',
-        });
-        // Neither trust the cached role nor report an outage as a sign-out.
-        throw createError({ statusCode: 503, statusMessage: 'Workspace permissions unavailable' });
+        throw permissionsUnavailable('workspace.revalidate', error);
     });
     return memberships.find(workspace => workspace.id === workspaceId)?.role === session.role;
 }
@@ -362,10 +366,17 @@ async function resolveSessionContextAttempt(
         if (sharedCached.expiresAtMs > Date.now()) {
             const checker = getDeploymentAdminChecker(event, sharedCached.session.user?.id);
             const revision = getAuthorizationRevision(providerSession.provider, providerSession.user.id, storeId);
+            const readAdminGrant = async () => {
+                try {
+                    return await checker.checkDeploymentAdmin(providerSession.user.id, providerSession.provider);
+                } catch (error) {
+                    throw permissionsUnavailable('admin.revalidate', error);
+                }
+            };
             const [currentAdmin, membershipCurrent] = await Promise.all([
                 // A cached grant may have been revoked on another worker.
                 sharedCached.session.deploymentAdmin || checker.revalidateCachedSession
-                    ? checker.checkDeploymentAdmin(providerSession.user.id, providerSession.provider)
+                    ? readAdminGrant()
                     : sharedCached.session.deploymentAdmin,
                 isMembershipCurrent(sharedCached.session, storeId),
             ]);

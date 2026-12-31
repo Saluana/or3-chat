@@ -12,6 +12,7 @@ const WORKSPACE = 'team';
 const shared = vi.hoisted(() => ({
     role: 'owner' as string | null,
     storeError: false,
+    adminError: false,
     admin: false,
     adminChecks: 0,
     provision: vi.fn(),
@@ -40,7 +41,11 @@ vi.mock('../registry', () => ({ getAuthProvider: () => ({ getSession: async () =
 }) }) }));
 // A dedicated checker, like Convex's, which does not ask to be rechecked on cached sessions.
 vi.mock('../deployment-admin', () => ({ getDeploymentAdminChecker: () => ({
-    checkDeploymentAdmin: async () => { shared.adminChecks += 1; return shared.admin; },
+    checkDeploymentAdmin: async () => {
+        shared.adminChecks += 1;
+        if (shared.adminError) throw new Error('private provider detail');
+        return shared.admin;
+    },
 }) }));
 vi.mock('../store/registry', () => ({ getAuthWorkspaceStore: () => ({
     getUser: async () => ({ userId: 'member' }),
@@ -177,6 +182,7 @@ describe('membership changes made by another worker', () => {
     beforeEach(() => {
         shared.role = 'owner';
         shared.storeError = false;
+        shared.adminError = false;
         shared.admin = false;
         shared.adminChecks = 0;
         shared.hold = null;
@@ -252,6 +258,19 @@ describe('membership changes made by another worker', () => {
 
         await workerB.revokeAdmin();
         expect((await workerA.openAdmin()).status).toBe(403);
+    });
+
+    it('fails closed with a retryable error while an admin grant cannot be read, then recovers', async () => {
+        shared.admin = true;
+        const worker = await startWorker();
+        expect((await worker.openAdmin()).status).toBe(200);
+        shared.adminError = true;
+        const response = await worker.openAdmin();
+        expect(response.status).toBe(503);
+        expect(await response.text()).not.toContain('private provider detail');
+        shared.adminError = false;
+        expect((await worker.openAdmin()).status).toBe(200);
+        expect(shared.provision).toHaveBeenCalledOnce();
     });
 
     it('adds no admin grant lookup to a cached session without one', async () => {
