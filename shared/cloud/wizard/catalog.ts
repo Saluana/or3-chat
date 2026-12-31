@@ -960,10 +960,12 @@ export function createDefaultAnswers(
     };
 
     // Skipped sections are reset on the first session normalization, before
-    // anyone can open them. Keep non-default provider settings editable.
-    for (const section of ['auth', 'sync', 'storage'] as const) {
+    // anyone can open them. Keep provider and cloud overrides editable.
+    for (const section of ['auth', 'sync', 'storage', 'cloud'] as const) {
         merged[`${section}AdvancedEnabled`] = ADVANCED_SECTION_KEYS[section].some(
-            key => envOverrides[key] !== undefined && envOverrides[key] !== withModeDefaults[key]
+            key => key === 'allowedOrigins'
+                ? Boolean(envOverrides.allowedOrigins?.length)
+                : envOverrides[key] !== undefined && envOverrides[key] !== withModeDefaults[key]
         );
     }
 

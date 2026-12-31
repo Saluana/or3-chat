@@ -37,6 +37,44 @@ describe('or3 cloud wizard dry-run flows', () => {
         expect(persisted).not.toContain(hydrated.answers.basicAuthBootstrapPassword);
     });
 
+    it('preserves cloud policies on a site rename until explicitly reset', async () => {
+        const envPath = resolve(wizardHome, '.env');
+        const policy = [
+            'OR3_LIMITS_STORAGE_PROVIDER=postgresql',
+            'OR3_MAX_MESSAGES_PER_DAY=100',
+            'OR3_OPENROUTER_REQUIRE_USER_KEY=true',
+            'OR3_ALLOWED_ORIGINS=https://app.example.test',
+        ];
+        await writeFile(envPath, [
+            'SSR_AUTH_ENABLED=true',
+            'OR3_AUTH_PROVIDER=supabase',
+            'OR3_SUPABASE_URL=http://localhost:54321',
+            'OR3_SUPABASE_ANON_KEY=fixture-anon',
+            'OR3_SYNC_PROVIDER=postgresql',
+            'OR3_POSTGRES_DATABASE_URL=postgresql://localhost/workspaces',
+            'OR3_STORAGE_FS_TOKEN_SECRET=' + 'fixture-files-'.repeat(3),
+            'OR3_ADMIN_PASSWORD=FixturePassword123!',
+            ...policy, '',
+        ].join('\n'));
+        const api = new Or3CloudWizardApi();
+        const session = await api.createSession({ instanceDir: wizardHome });
+        await api.submitAnswers(session.id, { or3SiteName: 'Renamed' });
+        await api.apply(session.id, { dryRun: false, createBackup: false });
+        const saved = await readFile(envPath, 'utf8');
+        expect(saved).toContain('OR3_SITE_NAME=Renamed');
+        for (const entry of policy) expect(saved).toContain(entry);
+        expect(session.answers.cloudAdvancedEnabled).toBe(true);
+
+        await api.submitAnswers(session.id, { cloudAdvancedEnabled: false });
+        const reset = await api.apply(session.id, { dryRun: true });
+        expect(reset.envUpdates).toMatchObject({
+            OR3_LIMITS_STORAGE_PROVIDER: null,
+            OR3_MAX_MESSAGES_PER_DAY: '0',
+            OR3_OPENROUTER_REQUIRE_USER_KEY: 'false',
+            OR3_ALLOWED_ORIGINS: null,
+        });
+    });
+
     it('blocks carrying a prefilled Supabase service key or changing Auth across origins when transitioning from S3', async () => {
         const dir = await mkdtemp(resolve(tmpdir(), 'or3-wizard-supabase-origin-'));
         const envPath = resolve(dir, '.env');
