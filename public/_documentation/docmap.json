@@ -656,7 +656,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 7,
-                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.43 and Convex 0.0.34 require matched runtime qualification, deployed templates and initialized history."
+                    "summary": "Includes optional PostgreSQL and Supabase source roles. Choose provider combinations and wire auth tokens; pinned SQLite 0.0.43 and Convex 0.0.34 require matched runtime qualification, deployed templates and initialized history."
                 },
                 {
                     "name": "provider-basic-auth.md",
@@ -729,6 +729,15 @@
                     "summary": "S3 and Hippius setup, SHA-256 attachment reads, exact-origin CORS and production release checks, server timeouts, retries and response limits, backup compatibility, verified transfers, opt-in versioned uploads, restore, independent recovery journal and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
                 },
                 {
+                    "name": "provider-supabase.md",
+                    "path": "/cloud/provider-supabase",
+                    "title": "PostgreSQL and Supabase",
+                    "category": "Providers",
+                    "categoryOrder": 2,
+                    "order": 14,
+                    "summary": "Install the optional npm package or use a built sibling. Choose PostgreSQL, Supabase Auth and private Storage independently. Configure OAuth, TLS, transfers, shared services and local recovery."
+                },
+                {
                     "name": "deployment-operations.md",
                     "path": "/cloud/deployment-operations",
                     "title": "Operate and recover Cloud",
@@ -771,7 +780,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Agent tool access and SQLite or Convex inbox requirements. Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, webhook retry and retention settings, signing setup, and deployment overrides. Includes Muse automatic replies, independent backup polling, five-minute scheduling, stalled delivery retries, inbox versioning and setup cancellation, the ChatGPT Dot trial, OAuth client metadata discovery (CIMD), event delivery, one-time download routing and local SQLite inbox tests."
+                    "summary": "Includes PostgreSQL and Supabase connection modes, OAuth and private transfers. Agent tool access and SQLite, PostgreSQL or Convex inbox requirements. Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, webhook retry and retention settings, signing setup, and deployment overrides. Includes Muse automatic replies, independent backup polling, five-minute scheduling, stalled delivery retries, inbox versioning and setup cancellation, the ChatGPT Dot trial, OAuth client metadata discovery (CIMD), event delivery, one-time download routing and local SQLite inbox tests."
                 },
                 {
                     "name": "capability-matrix.md",
@@ -816,7 +825,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 22,
-                    "summary": "Use the source setup wizard to select providers and configure a deployment."
+                    "summary": "Covers custom local roles and credential redaction. Use the source setup wizard to select providers and configure a deployment."
                 },
                 {
                     "name": "or3-connect.md",

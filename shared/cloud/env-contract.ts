@@ -21,6 +21,10 @@ const wizardOwnedEnvKeys = [
     'CONVEX_SELF_HOSTED_ADMIN_KEY', 'VITE_CONVEX_SITE_URL',
     'OR3_STORAGE_ENABLED', 'OR3_CLOUD_STORAGE_ENABLED',
     'NUXT_PUBLIC_STORAGE_PROVIDER', 'OR3_STORAGE_ALLOW_ANY_FILE_TYPE',
+    'OR3_POSTGRES_DATABASE_URL', 'OR3_SUPABASE_URL', 'OR3_SUPABASE_ANON_KEY',
+    'OR3_SUPABASE_CONNECTION', 'OR3_POSTGRES_CONNECTION',
+    'OR3_SUPABASE_OAUTH_PROVIDERS', 'OR3_SUPABASE_STORAGE_TRANSFERS',
+    'OR3_SUPABASE_SERVICE_ROLE_KEY', 'OR3_SUPABASE_BUCKET',
     'OR3_BASIC_AUTH_JWT_SECRET',
     'OR3_BASIC_AUTH_REFRESH_SECRET', 'OR3_AUTH_INVITE_TOKEN_SECRET',
     'OR3_BASIC_AUTH_ACCESS_TTL_SECONDS',
@@ -127,7 +131,8 @@ export const ENV_KEY_CONTRACT: Readonly<Record<string, EnvKeyContract>> =
                     {
                         adminWritable: adminWritableSet.has(key),
                         wizardOwned: wizardOwnedSet.has(key),
-                        secret: key !== 'OR3_OPENROUTER_REQUIRE_USER_KEY' && /(SECRET|KEY|TOKEN|PASSWORD|ATTESTATION)/i.test(key),
+                        secret: key === 'OR3_POSTGRES_DATABASE_URL' ||
+                            (key !== 'OR3_OPENROUTER_REQUIRE_USER_KEY' && /(SECRET|KEY|TOKEN|PASSWORD|ATTESTATION)/i.test(key)),
                     },
                 ],
             ),

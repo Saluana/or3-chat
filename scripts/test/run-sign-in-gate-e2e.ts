@@ -30,6 +30,21 @@ const dataDir = await mkdtemp(join(tmpdir(), 'or3-sign-in-gate-e2e-'));
 const siteSettings = process.argv.includes('--site-settings');
 const waitlist = process.argv.includes('--waitlist');
 const withoutExtension = process.argv.includes('--without-extension');
+// Signing in loads the model catalog. Keep discovery local and fail the
+// journey if a signed-out action makes it as far as an inference endpoint.
+let unexpectedRequests = 0;
+const catalog = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+        if (request.method === 'GET' && new URL(request.url).pathname === '/api/v1/models') {
+            return Response.json({ data: [], links: { next: null }, total_count: 0 });
+        }
+        unexpectedRequests++;
+        return new Response(null, { status: 404 });
+    },
+});
+const catalogUrl = `http://127.0.0.1:${catalog.port}/api/v1`;
 try {
     const port = await reservePort();
     const httpsPort = await reservePort();
@@ -86,6 +101,8 @@ try {
             OPENROUTER_API_KEY: '',
             OR3_OPENROUTER_API_KEY: '',
             NUXT_OPENROUTER_API_KEY: '',
+            OR3_OPENROUTER_BASE_URL: catalogUrl,
+            NUXT_OPENROUTER_BASE_URL: catalogUrl,
             // A personal .env vault is not part of this disposable profile.
             NUXT_SECRETS_PROVIDER: '',
             OR3_SIGN_IN_GATE_E2E_HARNESS: 'true',
@@ -132,5 +149,7 @@ try {
         }).exited;
     }
 } finally {
+    await catalog.stop(true);
     await rm(dataDir, { recursive: true, force: true });
+    if (unexpectedRequests) throw new Error('Sign-in journey made unexpected requests to the local model service.');
 }

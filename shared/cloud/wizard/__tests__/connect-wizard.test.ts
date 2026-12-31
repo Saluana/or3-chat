@@ -59,6 +59,19 @@ describe('wizard: OR3 Connect', () => {
         expect(providerModules).toContain('or3-provider-sqlite/nuxt');
     });
 
+    it('keeps PostgreSQL Connect records with their canonical users and workspaces', () => {
+        const answers = {
+            ...connectAnswers(), wizardMode: 'custom' as const, syncProvider: 'postgresql' as const,
+            postgresDatabaseUrl: 'postgresql://localhost/fixture', connectAdvancedEnabled: false,
+        };
+        const { env, providerModules } = deriveEnvFromAnswers(answers);
+        expect(env.OR3_CONNECT_PROVIDER).toBe('postgresql');
+        expect(providerModules.filter(module => module === 'or3-provider-supabase/nuxt')).toHaveLength(1);
+        const stale = { ...answers, syncProvider: 'sqlite' as const, connectAdvancedEnabled: true,
+            connectProvider: 'postgresql' as const };
+        expect(validateAnswers(stale).errors.join()).toContain('OR3_CONNECT_PROVIDER=postgresql');
+    });
+
     it('supports an advanced persistence-provider override', () => {
         const answers = {
             ...connectAnswers(),

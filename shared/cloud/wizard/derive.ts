@@ -31,7 +31,7 @@
 import { WIZARD_OWNED_ENV_KEYS } from './catalog';
 import { writeWizardEnvGroup } from './env-fields';
 import {
-    providerIdToModuleId,
+    modulesForSelections, wizardProviderSelections,
 } from '../provider-compatibility';
 import { resolveEffectiveConnectProvider } from './connect-provider';
 import {
@@ -71,7 +71,7 @@ function usesInsecureHttp(urlValue: string | undefined): boolean {
  * - Includes the auth workspace store even when sync transfer is disabled.
  * - Collects other provider IDs based on enable flags.
  * - Filters out local/non-package IDs (see `LOCAL_PROVIDER_IDS`).
- * - Maps each remaining ID to `or3-provider-${id}/nuxt`.
+ * - Resolves each ID to its package before deduplicating module paths.
  * - Returns a sorted, deduplicated array.
  *
  * @example
@@ -81,27 +81,8 @@ function usesInsecureHttp(urlValue: string | undefined): boolean {
  * ```
  */
 export function deriveProviderModules(answers: WizardAnswers): string[] {
-    const providerIds = new Set<string>();
-    if (answers.ssrAuthEnabled) providerIds.add(answers.authProvider);
-    if (answers.ssrAuthEnabled) {
-        // Account provisioning requires this workspace store independently of sync transfer.
-        providerIds.add(answers.syncProvider);
-    }
-    if (answers.ssrAuthEnabled && answers.storageEnabled) {
-        providerIds.add(answers.storageProvider);
-    }
-    if (answers.ssrAuthEnabled && answers.connectEnabled) {
-        providerIds.add(resolveEffectiveConnectProvider(answers));
-    }
-    if (answers.ssrAuthEnabled && answers.limitsEnabled && answers.limitsStorageProvider) {
-        providerIds.add(answers.limitsStorageProvider);
-    }
-
-    return Array.from(providerIds)
-        .map((providerId) => providerId.trim())
-        .filter((providerId) => providerId.length > 0)
-        .map(providerIdToModuleId)
-        .filter((moduleId): moduleId is string => moduleId !== null)
+    return modulesForSelections(wizardProviderSelections(answers))
+        .map(({ moduleId }) => moduleId)
         .sort();
 }
 
@@ -173,6 +154,13 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
     setEnv(env, 'OR3_FORWARDED_FOR_HEADER', answers.forwardedForHeader);
 
     if (answers.ssrAuthEnabled) writeWizardEnvGroup(env, 'admin', answers);
+    if (answers.ssrAuthEnabled) {
+        if (answers.syncProvider === 'postgresql') writeWizardEnvGroup(env, 'postgresql', answers);
+        if (answers.authProvider === 'supabase') writeWizardEnvGroup(env, 'supabaseAuth', answers);
+        if (answers.storageEnabled && answers.storageProvider === 'supabase') {
+            writeWizardEnvGroup(env, 'supabaseStorage', answers);
+        }
+    }
     if (answers.authProvider === 'basic-auth') {
         writeWizardEnvGroup(env, 'basicAuth', answers, {
             basicAuthRefreshSecret: answers.basicAuthRefreshSecret || answers.basicAuthJwtSecret,

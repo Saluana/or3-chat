@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { resolveQualificationProvider } from '../test/workspace-cloud-providers';
+import { generateProviderHostContract } from '../generate-provider-host-contracts';
 
 // Qualification must not substitute a sibling for installed bytes, accept a
 // linked checkout or a mismatched pin, or label development overlays installed.
@@ -21,6 +22,20 @@ async function fixture() {
     return { app, installed, sibling };
 }
 describe('installed cloud qualification', () => {
+    it('retains namespace calls in generated standalone provider contracts', async () => {
+        const { installed } = await fixture();
+        await mkdir(join(installed, 'src'));
+        await writeFile(join(installed, 'src/register.ts'), `
+            import * as inbox from '~~/server/mcp/store';
+            import * as local from './local';
+            if (Reflect.get(inbox, 'supportsAsyncInboxStore')) {
+                inbox.registerInboxStore(local.createStore());
+            }
+        `);
+        const contract = generateProviderHostContract(installed);
+        expect(contract).toContain('registerInboxStore: (item: unknown) => void');
+        expect(contract).not.toContain('createStore');
+    });
     it('uses the pinned installed bytes even when a development source environment is set', async () => {
         const { app, installed, sibling } = await fixture();
         const result = await resolveQualificationProvider(app, 'or3-provider-sqlite', false, { OR3_PROJECT_SQLITE_SOURCE: sibling });

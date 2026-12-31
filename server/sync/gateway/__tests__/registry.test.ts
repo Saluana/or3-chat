@@ -22,6 +22,22 @@ describe('sync gateway registry', () => {
         runtimeConfig.public.sync.provider = 'convex';
     });
 
+    it('keeps authentication and workspace factories lazy and scoped to each lookup', async () => {
+        const auth = await import('../../../auth/registry');
+        const stores = await import('../../../auth/store/registry');
+        const create = vi.fn(() => ({ name: 'local', getSession: async () => null }));
+        auth.registerAuthProvider({ id: 'local', create });
+        expect(create).not.toHaveBeenCalled();
+        expect(auth.getAuthProvider('local')).not.toBe(auth.getAuthProvider('local'));
+        expect(auth.listProviderIds()).toEqual(['local']);
+        const store = vi.fn(() => ({} as import('../../../auth/store/types').AuthWorkspaceStore));
+        stores.registerAuthWorkspaceStore({ id: 'local', create: store });
+        expect(store).not.toHaveBeenCalled();
+        expect(stores.getAuthWorkspaceStore('local')).not.toBe(stores.getAuthWorkspaceStore('local'));
+        expect(stores.getAuthWorkspaceStore('other')).toBeNull();
+        expect(stores.listAuthWorkspaceStoreIds()).toEqual(['local']);
+    });
+
     it('register/get/list behavior', async () => {
         const reg = await loadRegistry();
 

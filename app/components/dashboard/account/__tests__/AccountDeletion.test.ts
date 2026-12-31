@@ -118,8 +118,8 @@ describe('deletion from Account settings', () => {
         expect(fetcher).toHaveBeenCalledTimes(1);
     });
 
-    it('previews impact, requires an exact phrase and current password, submits only once and preserves a sanitized receipt after signout', async () => {
-        const wrapper = await showReview();
+    it.each(['basic-auth', 'supabase'])('previews %s impact, requires an exact phrase and current password, submits only once and preserves a sanitized receipt after signout', async providerId => {
+        const wrapper = await showReview(providerId);
         expect(wrapper.text()).toMatch(/2 personal workspaces.*Trash.*4 shared workspaces.*3 shared workspaces/);
         expect(wrapper.text()).toContain('existing co-owner');
         expect(wrapper.text()).toContain('your plan won’t renew');

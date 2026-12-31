@@ -44,18 +44,31 @@ To move a supported setting out of `.env`, look up its JSON field in the editor 
 | `OR3_CONFIG_FILE` | `or3.config.json` in the working directory | Select the operator settings file in a source checkout. An explicitly selected file must exist. |
 | `NODE_ENV` | host-defined | Selects production validation and secure cookies. |
 | `SSR_AUTH_ENABLED` | `false` | Enables SSR auth and the dependent server cloud surfaces. |
-| `OR3_AUTH_PROVIDER` / `AUTH_PROVIDER` | `clerk` | Auth provider ID (`basic-auth`, `clerk`, or a registered custom provider). |
+| `OR3_AUTH_PROVIDER` / `AUTH_PROVIDER` | `clerk` | Auth provider ID (`basic-auth`, `clerk`, `supabase`, or a registered custom provider). |
 | `OR3_CLOUD_SYNC_ENABLED` / `OR3_SYNC_ENABLED` | enabled when auth is enabled | Enables server sync. Set either key to `false` to disable it. |
 | `NUXT_PUBLIC_SYNC_FAIR_LIMITS` | `false` | Set to `true` to limit authenticated gateway pulls and cursor receipts per installation under a shared per-account ceiling. Limits apply per gateway process. Explicit operation limits take precedence. Same-origin clients coalesce durable cursor receipts every eight seconds. |
-| `OR3_SYNC_PROVIDER` | `convex` | Sync backend (`sqlite`, `convex`, `firebase`, or a registered provider). |
+| `OR3_SYNC_PROVIDER` | `convex` | Sync backend (`sqlite`, `convex`, `postgresql`, `firebase`, or a registered provider). |
 | `OR3_CLOUD_STORAGE_ENABLED` / `OR3_STORAGE_ENABLED` | enabled when auth is enabled | Enables server storage. Set either key to `false` to disable it. |
-| `NUXT_PUBLIC_STORAGE_PROVIDER` | `convex` | Storage backend (`fs`, `convex`, `s3`, or a registered provider). |
+| `NUXT_PUBLIC_STORAGE_PROVIDER` | `convex` | Storage backend (`fs`, `convex`, `s3`, `supabase`, or a registered provider). |
 | `OR3_BILLING_TRIALS_ENABLED` | `true` | Set to `false` to stop new automatic hosted billing trials. Existing trials, paid access and support grants are unchanged. |
 | `OR3_STRICT_CONFIG` | production-only | Enables strict configuration validation in non-production environments. |
 
 Static builds (`bun run generate:static`) do not provide SSR auth, server
 routes, or server provider storage. See [Cloud providers](/documentation/cloud/providers) for
 the static/SSR boundary.
+
+### Local source experiment
+
+See [PostgreSQL and Supabase](/documentation/cloud/provider-supabase) for the local CLI mapping. PostgreSQL requires `OR3_POSTGRES_DATABASE_URL`. Auth and Storage share `OR3_SUPABASE_URL`. Auth adds `OR3_SUPABASE_ANON_KEY`. Storage adds `OR3_SUPABASE_SERVICE_ROLE_KEY` and `OR3_SUPABASE_BUCKET`. Keep all five settings server-side.
+
+| Optional server setting | Default | Effect |
+| --- | --- | --- |
+| `OR3_POSTGRES_CONNECTION` | `local` | Select `tls` for certificate-verified PostgreSQL using a DNS name. |
+| `OR3_SUPABASE_CONNECTION` | `local` | Select `tls` for an HTTPS API origin. |
+| `OR3_SUPABASE_OAUTH_PROVIDERS` | unset | Comma-separated `google` and/or `github` after configuring Supabase and the callback allowlist. |
+| `OR3_SUPABASE_STORAGE_TRANSFERS` | `standard` | Select `direct` for signed staging and attachment transfers where eligible. |
+| `OR3_POSTGRESQL_LISTEN` | enabled except port 6543 | Set to `false` to use polling for transaction poolers. |
+| `OR3_ACCOUNT_DELETION_DEDICATED_SUPABASE` | disabled | Attest to a dedicated Supabase Auth authority for the qualified SQLite and versioned S3 erasure service only. |
 
 ### Nuxt and prebuilt-container compatibility names
 
@@ -317,11 +330,11 @@ is selected.
 | `OR3_REQUESTS_PER_MINUTE` | `20` | Per-user LLM request limit. |
 | `OR3_MAX_CONVERSATIONS` | `0` | Conversation cap; `0` means unlimited. |
 | `OR3_MAX_MESSAGES_PER_DAY` | `0` | Rolling 24-hour server request cap, including separate foreground tool requests. `0` means unlimited. |
-| `OR3_LIMITS_STORAGE_PROVIDER` | `convex` when Convex sync is selected; otherwise `memory` | Backend for rate-limit counters. Supported values are `memory` (per-process, resets on restart) and `convex` (shared/persistent). Redis and Postgres are rejected until providers exist. |
+| `OR3_LIMITS_STORAGE_PROVIDER` | `convex` when Convex sync is selected; otherwise `memory` | Backend for rate-limit counters. Choose `memory` for per-process counters, `convex` for Convex or `postgresql` with PostgreSQL workspaces. The older `postgres` and `redis` IDs still fail validation. |
 | `OR3_RATE_LIMIT_OVERRIDES_JSON` | `{}` | JSON map of per-operation `{windowMs,maxRequests}` overrides. |
 | `DISABLE_RATE_LIMIT` | unset | Development switch. Set to `1` to disable rate limiting. Admin login limits honor it always; sync push limits honor it only outside production. |
 | `OR3_BACKGROUND_STREAMING_ENABLED` | `false` | Enable SSR background AI jobs. |
-| `OR3_BACKGROUND_STREAMING_PROVIDER` | sync provider or `memory` | Background job state backend. |
+| `OR3_BACKGROUND_STREAMING_PROVIDER` | sync provider or `memory` | Background job state backend. `postgresql` requires enabled PostgreSQL sync. |
 | `OR3_BACKGROUND_MAX_JOBS` | `20` | Global concurrent jobs. |
 | `OR3_BACKGROUND_MAX_JOBS_PER_USER` | `5` | Per-user concurrent jobs. |
 | `OR3_BACKGROUND_JOB_TIMEOUT` | `300` | Job timeout in seconds. |
@@ -415,7 +428,7 @@ are for explicitly configured source/self-hosted deployments.
 | Variable | Default | Purpose |
 |---|---:|---|
 | `OR3_CONNECT_ENABLED` | `false` | Enable remote-computer persistence and relay integration. |
-| `OR3_CONNECT_PROVIDER` | sync provider | Persistence provider (`sqlite` or `convex`). |
+| `OR3_CONNECT_PROVIDER` | sync provider | Persistence provider (`sqlite`, `convex`, or `postgresql` with PostgreSQL workspaces). |
 | `OR3_CONNECT_RELAY_PROVIDER` | `cloudflare` | Relay provider. |
 | `OR3_CONNECT_PUBLIC_URL` | unset | HTTPS URL the connecting computer can open. |
 | `OR3_CONNECT_ENCRYPTION_KEY` | unset | At least 32 random characters; encrypts Connect credentials. |

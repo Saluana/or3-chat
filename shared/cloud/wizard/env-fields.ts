@@ -51,6 +51,23 @@ const fields = {
         ['clerkPublishableKey', 'NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY'],
         ['clerkSecretKey', 'NUXT_CLERK_SECRET_KEY'],
     ],
+    postgresql: [
+        ['postgresDatabaseUrl', 'OR3_POSTGRES_DATABASE_URL'],
+        ['postgresConnection', 'OR3_POSTGRES_CONNECTION'],
+    ],
+    supabaseAuth: [
+        ['supabaseOAuthProviders', 'OR3_SUPABASE_OAUTH_PROVIDERS'],
+        ['supabaseConnection', 'OR3_SUPABASE_CONNECTION'],
+        ['supabaseUrl', 'OR3_SUPABASE_URL'],
+        ['supabaseAnonKey', 'OR3_SUPABASE_ANON_KEY'],
+    ],
+    supabaseStorage: [
+        ['supabaseStorageTransfers', 'OR3_SUPABASE_STORAGE_TRANSFERS'],
+        ['supabaseConnection', 'OR3_SUPABASE_CONNECTION'],
+        ['supabaseUrl', 'OR3_SUPABASE_URL'],
+        ['supabaseServiceRoleKey', 'OR3_SUPABASE_SERVICE_ROLE_KEY'],
+        ['supabaseBucket', 'OR3_SUPABASE_BUCKET'],
+    ],
     sqliteDriver: [['sqliteDriver', 'OR3_SQLITE_DRIVER']],
     sqliteLocal: [
         ['sqliteDbPath', 'OR3_SQLITE_DB_PATH'],
