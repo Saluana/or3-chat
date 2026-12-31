@@ -90,11 +90,13 @@ NSString *problemOf(NSError *error) {
 @property(copy) void (^then)(NSInteger status, NSData *body, NSURL *moved, NSError *error);
 @property NSMutableData *body;
 @property NSURL *moved;
+@property LocalServer *server;
 @end
 @implementation Question
-+ (void)ask:(NSString *)address timeout:(NSTimeInterval)timeout then:(void (^)(NSInteger, NSData *, NSURL *, NSError *))then {
++ (void)ask:(NSString *)address timeout:(NSTimeInterval)timeout server:(LocalServer *)server then:(void (^)(NSInteger, NSData *, NSURL *, NSError *))then {
     Question *question = [Question new];
     question.then = then;
+    question.server = server;
     question.body = [NSMutableData new];
     NSURLSessionConfiguration *settings = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     settings.timeoutIntervalForRequest = settings.timeoutIntervalForResource = timeout;
@@ -106,6 +108,13 @@ NSString *problemOf(NSError *error) {
                                                      delegateQueue:NSOperationQueue.mainQueue];
     [[session dataTaskWithURL:[NSURL URLWithString:address]] resume];
     [session finishTasksAndInvalidate];
+}
+- (void)URLSession:(NSURLSession *)session didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+    completionHandler:(TrustAnswer)completion {
+    if (_server)
+        [_server answer:challenge completion:completion];
+    else
+        completion(NSURLSessionAuthChallengePerformDefaultHandling, nil);
 }
 - (void)URLSession:(NSURLSession *)session
                           task:(NSURLSessionTask *)task
@@ -154,7 +163,7 @@ void findLocalServers(NSArray<NSNumber *> *ports, void (^then)(NSArray *)) {
     for (NSNumber *port in ports) {
         NSString *origin = [NSString stringWithFormat:@"http://127.0.0.1:%@", port];
         [Question ask:[origin stringByAppendingString:@"/api/server-info"]
-              timeout:1.5
+              timeout:1.5 server:nil
                  then:^(NSInteger status, NSData *body, NSURL *moved, NSError *error) {
                      if (!error && !moved && status == 200 && json(body)[@"or3"] == (__bridge id)kCFBooleanTrue)
                          [found addObject:origin];
@@ -164,12 +173,12 @@ void findLocalServers(NSArray<NSNumber *> *ports, void (^then)(NSArray *)) {
                  }];
     }
 }
-void checkServer(NSString *origin, void (^then)(NSDictionary *)) {
+static void check(NSString *origin, LocalServer *server, void (^then)(NSDictionary *)) {
     void (^problem)(NSString *) = ^(NSString *name) {
         then(@{@"origin" : origin, @"problem" : name});
     };
     [Question ask:[origin stringByAppendingString:@"/api/server-info"]
-          timeout:patience
+          timeout:patience server:server
              then:^(NSInteger status, NSData *body, NSURL *moved, NSError *error) {
                  if (error) {
                      problem(problemOf(error));
@@ -195,13 +204,13 @@ void checkServer(NSString *origin, void (^then)(NSDictionary *)) {
                      then(result);
                      return;
                  }
-                 if (status >= 500) {
+                 if (server || status >= 500) {
                      problem(@"unreachable");
                      return;
                  }
                  // Versions before the Mac app have only this. They still work as an ordinary website.
                  [Question ask:[origin stringByAppendingString:@"/api/health"]
-                       timeout:patience
+                       timeout:patience server:server
                           then:^(NSInteger status, NSData *body, NSURL *moved, NSError *error) {
                               NSDictionary *health = status == 200 ? json(body) : nil;
                               if (error)
@@ -221,6 +230,17 @@ void checkServer(NSString *origin, void (^then)(NSDictionary *)) {
                                   problem(@"not_or3");
                           }];
              }];
+}
+
+void checkServer(NSString *origin, void (^then)(NSDictionary *)) {
+    check(origin, nil, then);
+}
+void checkManagedServer(LocalServer *server, void (^then)(NSDictionary *)) {
+    NSString *origin = server.origin;
+    if (!origin)
+        then(@{@"problem" : @"unreachable"});
+    else
+        check(origin, server, then);
 }
 
 static NSString *base64url(NSData *data) {

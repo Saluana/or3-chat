@@ -1,9 +1,9 @@
 <template>
-    <!-- The Mac app signs in through the normal browser, where Google and passkeys work. -->
+    <!-- The shell handles local owner sign-in and opens the browser for other servers. -->
     <LockPageShell v-if="macSignIn">
         <div class="space-y-3">
-            <UButton block size="touch" color="primary" data-mac-sign-in @click="macSignIn">Sign in with your browser</UButton>
-            <UButton block size="touch" color="neutral" variant="ghost" @click="macSignIn = undefined">Sign in here instead</UButton>
+            <UButton block size="touch" color="primary" data-mac-sign-in @click="macSignIn">{{ managedLocal ? 'Sign in as owner' : 'Sign in with your browser' }}</UButton>
+            <UButton block size="touch" color="neutral" variant="ghost" @click="macSignIn = undefined">{{ managedLocal ? 'Sign in with password' : 'Sign in here instead' }}</UButton>
         </div>
     </LockPageShell>
     <!-- A custom full-page adapter registers on the client only, so the server
@@ -100,9 +100,14 @@ const router = useRouter();
 const mounted = shallowRef(false);
 /** Only in the Mac app, and only when this server supports it. */
 const macSignIn = shallowRef<() => void>();
+const managedLocal = shallowRef(false);
 onMounted(() => {
     mounted.value = true;
-    if (!access.allowed && !showAccessNotice) macSignIn.value = findThisMac(window)?.signIn;
+    if (!access.allowed && !showAccessNotice) {
+        const mac = findThisMac(window);
+        managedLocal.value = mac?.managedLocal === true;
+        macSignIn.value = mac?.signIn;
+    }
 });
 const basicAuthHost = useTemplateRef<HTMLElement>('basicAuthHost');
 const basicAuthSsrForm = useTemplateRef<BasicAuthSsrFormApi | null>('basicAuthSsrForm');

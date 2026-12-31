@@ -58,6 +58,7 @@ import { DEFAULT_OPENROUTER_DECISION_MODEL, OpenRouterDecisionModelSchema } from
  * Includes migration from legacy localStorage storage.
  */
 import { ref, computed, toRaw } from 'vue';
+import { findThisMac } from '../../../packages/agent-link/src/providers/this-mac/device';
 import { DEFAULT_CHAT_TOOL_PREFERENCES, sanitizeToolOverrides } from '~/utils/chat/tool-preferences';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
 import { setKvByName, getKvRecordByName } from '~/db/kv';
@@ -202,6 +203,18 @@ export function sanitizeAiSettings(
     };
 }
 
+// This is a default for the app's own window only. Never sync it as a user's choice.
+function managedAgentDefault(input: unknown) {
+    if (typeof window === 'undefined' || location.protocol !== 'https:' || location.hostname !== '127.0.0.1') return false;
+    if (input !== undefined && (!isObj(input) || 'experimentalAgents' in input)) return false;
+    const mac = findThisMac(window);
+    return mac?.managedLocal === true && typeof mac.openPipe === 'function';
+}
+
+function forWindow(settings: AiSettingsV1, useDefault: boolean): AiSettingsV1 {
+    return useDefault ? { ...settings, experimentalAgents: true } : settings;
+}
+
 let stopWorkspace: (() => void) | undefined;
 function ensureWorkspaceListener() {
     if (typeof window === 'undefined' || stopWorkspace) return;
@@ -232,14 +245,19 @@ async function loadSettings(): Promise<void> {
         try {
             const { row: kvRecord } = await getKvRecordByName(AI_SETTINGS_KV_KEY, targetDb);
             if (!current()) return;
-            let next = kvRecord?.value ? sanitizeAiSettings(JSON.parse(kvRecord.value) as unknown) : null;
+            let raw: unknown = kvRecord?.value ? JSON.parse(kvRecord.value) : undefined;
+            let next = raw === undefined ? null : sanitizeAiSettings(raw);
             if (!next) {
                 const legacy = typeof localStorage === 'undefined' ? null : localStorage.getItem(LEGACY_STORAGE_KEY);
                 if (legacy) {
-                    try { next = sanitizeAiSettings(JSON.parse(legacy) as unknown); }
+                    try {
+                        raw = JSON.parse(legacy) as unknown;
+                        next = sanitizeAiSettings(raw);
+                    }
                     catch { /* Invalid legacy data cannot supply preferences. */ }
                     if (next) {
-                        await setKvByName(AI_SETTINGS_KV_KEY, JSON.stringify(next), targetDb, { isValid: current, ifClock: null });
+                        const stored = managedAgentDefault(raw) ? { ...next, experimentalAgents: undefined } : next;
+                        await setKvByName(AI_SETTINGS_KV_KEY, JSON.stringify(stored), targetDb, { isValid: current, ifClock: null });
                         // Keep the only durable copy on write failure, navigation,
                         // or when another tab changed the legacy value meanwhile.
                         if (current() && localStorage.getItem(LEGACY_STORAGE_KEY) === legacy) localStorage.removeItem(LEGACY_STORAGE_KEY);
@@ -247,7 +265,7 @@ async function loadSettings(): Promise<void> {
                 }
             }
             if (!current()) return;
-            const loaded = next ?? DEFAULT_AI_SETTINGS;
+            const loaded = forWindow(next ?? DEFAULT_AI_SETTINGS, managedAgentDefault(raw));
             // Missing-row retries must not invalidate context preview when the
             // effective preferences are unchanged (otherwise it reloads forever).
             // Compare the nested tool overrides against their raw default, not Vue's proxy.
@@ -317,16 +335,22 @@ function persistSettings(patch: Partial<AiSettingsV1> | null, toolChanges?: Reco
         const { row: existing } = await getKvRecordByName(AI_SETTINGS_KV_KEY, targetDb);
         assertSettingsOrigin(targetDb, generation);
         let base = { ...DEFAULT_AI_SETTINGS };
+        let raw: unknown;
         if (existing?.value) {
-            try { base = sanitizeAiSettings(JSON.parse(existing.value) as unknown); }
+            try {
+                raw = JSON.parse(existing.value) as unknown;
+                base = sanitizeAiSettings(raw);
+            }
             catch { /* A new explicit save can repair a malformed preferences row. */ }
         }
         const next = patch === null ? { ...DEFAULT_AI_SETTINGS } : sanitizeAiSettings({ ...base, ...patch });
         if (toolChanges) next.defaultToolOverrides = { ...base.defaultToolOverrides, ...sanitizeToolOverrides(toolChanges) };
-        await setKvByName(AI_SETTINGS_KV_KEY, JSON.stringify(next), targetDb,
+        const useDefault = patch?.experimentalAgents === undefined && managedAgentDefault(patch === null ? undefined : raw);
+        const stored = useDefault ? { ...next, experimentalAgents: undefined } : next;
+        await setKvByName(AI_SETTINGS_KV_KEY, JSON.stringify(stored), targetDb,
             { isValid: current, ifClock: existing?.clock ?? null });
         assertSettingsOrigin(targetDb, generation);
-        _settings.value = next;
+        _settings.value = forWindow(next, useDefault);
         _loaded = true;
         loadState.value = 'ready';
     });

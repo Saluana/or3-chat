@@ -49,6 +49,7 @@ export type DesktopSettingsChange =
 /** Why a server can't be used, or why signing in stopped. */
 export const SERVER_PROBLEMS = ['address', 'unreachable', 'insecure', 'not_or3', 'moved', 'cancelled', 'sign_in'] as const;
 export type ServerProblem = (typeof SERVER_PROBLEMS)[number];
+export type LocalServerAction = 'admin' | 'credentials' | 'copy' | 'backup' | 'restore' | 'stop' | 'start' | 'restart';
 export interface ServerStatus {
     /** The address asked about, or the server in use. Empty when what was typed isn't an address. */
     origin: string;
@@ -56,6 +57,9 @@ export interface ServerStatus {
     name?: string;
     /** The person's workspace on the server in use is part of this app. */
     inUse: boolean;
+    /** This workspace belongs to the server started and managed by this Mac. */
+    managedLocal?: boolean;
+    localStopped?: boolean;
     /** The Mac app allows workspace agent requests. Older shells omit this flag. */
     workspaceAgents?: boolean;
     /** From before the Mac app. Ordinary chat works, agents don't. */
@@ -116,6 +120,10 @@ export interface DesktopBridge {
     server(request?: ServerRequest): Promise<ServerStatus>;
     /** OR3 origins on this Mac. The shell chooses the ports. Older shells only support typing an address. */
     localServers?(): Promise<string[]>;
+    /** No paths, credentials or process arguments cross this bridge. */
+    localServer?(): Promise<'absent' | 'stopped' | 'running' | 'unavailable'>;
+    startLocalServer?(): Promise<ServerStatus>;
+    manageLocalServer?(action: LocalServerAction): Promise<'ok' | 'cancelled' | 'failed' | 'rolled-back' | 'restore-restart'>;
     /**
      * 7. Connect OpenRouter in the normal browser. The page keeps the PKCE secret. Resolves with the code to
      * exchange, or nothing when the person gave up or started again.

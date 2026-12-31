@@ -303,6 +303,18 @@ Select `NUXT_PUBLIC_STORAGE_PROVIDER=convex` and provide the Convex settings
 listed above. The S3 and filesystem variables are ignored when Convex storage
 is selected.
 
+## Embedded secret storage
+
+The Mac app supplies these private settings for its local authenticated server. For a supervised Node server, see [Embedded SQLite on one host](/documentation/cloud/secret-store#embedded-sqlite-on-one-host) before initialization.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NUXT_SECRETS_PROVIDER` | `or3-secrets` with authentication | Select `embedded` for local SQLite custody. |
+| `NUXT_SECRETS_NAMESPACE` | `or3` | Stable namespace bound to the database and each credential. |
+| `OR3_EMBEDDED_SECRETS_PATH` | unset | Absolute path to a separate private SQLite file outside public assets. |
+| `OR3_SECRET_KEY` | unset | Server-only 32-byte random key in lowercase hex. Preserve separately from the database. |
+| `OR3_EMBEDDED_SECRETS_INIT` | unset | Set to `true` for first creation only. Unset on later launches. |
+
 ## OpenRouter, limits, and background jobs
 
 | Variable | Default | Purpose |
@@ -446,9 +458,11 @@ The relay holds the same secret as `OR3_AGENT_RELAY_TOKEN` in its own `.env`. Li
 
 For one-time downloads, forward GET and HEAD on `/api/mcp/attachments/<token>` at the MCP origin. Exclude this route from access logs, caches and URL analytics. Preserve Range, If-Range, ETag, Content-Range and Content-Disposition. HEAD and requests marked as previews or prefetches do not consume a link. A scanner that performs an ordinary GET can consume it. After a broken transfer detected by OR3, a client can resume once within 60 seconds using `Range: bytes=<offset>-` and the original ETag in If-Range. Otherwise request a fresh link. Audit events record the grant, operation and outcome without the link or file data.
 
-For an isolated ChatGPT Dot trial, enable MCP, Dot and dispatch together. Use a dedicated HTTPS origin and the exact OAuth redirect below. Keep the plugin private. Any conversation that can use the installed plugin may act on the connected inbox. Grok is restricted to the loopback test harness. For a Muse trial, set `OR3_MCP_ENABLED=true` and `OR3_MCP_MUSE_ENABLED=true`. Muse can run alone or alongside Dot. It uses public client ID `or3-muse`, the fixed redirect `https://agent.meta.ai/api/hatch/oauth/callback` and the inbox read and reply scopes. Muse alone needs neither the Dot client settings nor dispatch. It checks on request or through an opt-in hook.
+For an isolated ChatGPT Dot trial, enable MCP, Dot and dispatch together. Use a dedicated HTTPS origin and the exact OAuth redirect below. Keep the plugin private. Any conversation that can use the installed plugin may act on the connected inbox. For a Muse trial, set `OR3_MCP_ENABLED=true` and `OR3_MCP_MUSE_ENABLED=true`. Muse can run alone or alongside Dot. It uses public client ID `or3-muse`, the fixed redirect `https://agent.meta.ai/api/hatch/oauth/callback` and the inbox read and reply scopes. Muse alone needs neither the Dot client settings nor dispatch. It checks on request or through an opt-in hook.
 
-For automatic replies, forward GET requests to `/api/mcp?muse-signal=<32 lowercase hex digits>` on the configured public origin. Also accept the exact suffix `&backup=1` for optional 15-minute backup checks. These return immediately without marking the primary hook online. Preserve the query, disable caching and allow at least 100 seconds upstream. The unauthenticated response reveals only an opaque marker for a waiting message, 204 after 90 idle seconds (immediate for backups) or 410 for an invalidated channel. Keep query strings out of logs. The hook needs no credentials. Only the authenticated MCP tools can read and reply. Muse access tokens last 15 minutes. Rotating the refresh token renews the connection for 30 days. Neither polling nor a one-time download extends access.
+For Grok Bot, enable MCP and `OR3_MCP_GROK_ENABLED=true`. Use public client ID `or3-grok`, no secret, S256 PKCE and the exact callback `https://www.cursor.com/agents/mcp/oauth/callback`. Grok can run alone or alongside Muse and Dot. Grok can check on demand or poll from a Grok Bot routine. Neither mode needs dispatch, a webhook key or a Muse signal. Keep the public origin, database, encryption key and signing keys stable across restarts. Access tokens last 15 minutes. Successful refresh rotates the token and extends inbox access for 30 days.
+
+For automatic Muse replies, forward GET requests to `/api/mcp?muse-signal=<32 lowercase hex digits>` on the configured public origin. Also accept the exact suffix `&backup=1` for optional 15-minute backup checks. These return immediately without marking the primary hook online. Preserve the query, disable caching and allow at least 100 seconds upstream. The unauthenticated response reveals only an opaque marker for a waiting message, 204 after 90 idle seconds (immediate for backups) or 410 for an invalidated channel. Keep query strings out of logs. The hook needs no credentials. Only the authenticated MCP tools can read and reply. Muse access tokens last 15 minutes. Rotating the refresh token renews the connection for 30 days. Neither polling nor a one-time download extends access.
 
 Keep one primary poll in flight, with five seconds between requests. Each process accepts at most two primary requests and one independent backup per inbox within a shared limit of 256. Primary contact expires after three minutes. The optional five-minute schedule adds two clock checks between backups. These run inside Muse and do not call OR3.
 
@@ -466,7 +480,7 @@ Use a stable HTTPS origin. Verify both discovery GETs and server-to-server POSTs
 
 They also need sign-in, a sync provider with inbox support (SQLite or a [compatible Convex deployment](/documentation/cloud/provider-convex#cloud-agent-inboxes)), the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
 
-**Local Dot, Muse and inbox tests** use the installed SQLite provider, both directly and through an asynchronous test adapter. Version `0.0.43` includes the inbox, read receipts, tool permissions and Muse recovery. Run `bun run test server/mcp` after installing dependencies.
+**Local Dot, Muse, Grok and inbox tests** use the installed SQLite provider, both directly and through an asynchronous test adapter. Version `0.0.43` includes the inbox, read receipts, tool permissions and Muse recovery. Run `bun run test server/mcp` after installing dependencies.
 
 For provider development only, set `OR3_PROJECT_SQLITE_SOURCE` to the path of a matching provider checkout and run `bun run build` there before running the tests. Use an authenticated SQLite sync profile with `OR3_SQLITE_DRIVER=better-sqlite3` and a disposable database. With the same variable, `bun run dev` rebuilds the local provider and `bun run build --inbox-sqlite` selects it for an SSR qualification build. Ordinary builds keep the installed package. Never open the migrated database with the older provider.
 
@@ -475,6 +489,7 @@ The built-in client requests `x-or3-inbox-version: 2` for chat revisions and sep
 | Variable | Default | Purpose |
 |---|---:|---|
 | `OR3_MCP_ENABLED` | off | `true` turns on the connection address and its sign-in. |
+| `OR3_MCP_GROK_ENABLED` | off | `true` offers Grok Bot with on-demand checks and optional polling in Grok. |
 | `OR3_MCP_MUSE_ENABLED` | off | `true` offers Muse as a private inbox with optional automatic replies. |
 | `OR3_MCP_DOT_ENABLED` | off | `true` enables ChatGPT OAuth and MCP Events. |
 | `OR3_MCP_DISPATCH` | off | `true` lets OR3 notify the subscribed Dot or test routine when a message arrives. Turn it off to stop all calls. Messages are kept. |

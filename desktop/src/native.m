@@ -19,10 +19,25 @@
 @end
 
 /// Between the server's page and the app's own screens while those are a panel over it. A click on it closes them.
+static const CGFloat dimmed = .4;
 @interface Backdrop : NSView
+@property NSRect panelFrame;
 @property(copy) dispatch_block_t clicked, resized;
 @end
 @implementation Backdrop
+- (void)drawRect:(NSRect)dirty {
+    [[NSColor.blackColor colorWithAlphaComponent:dimmed] setFill];
+    NSRectFillUsingOperation(self.bounds, NSCompositingOperationCopy);
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow *shadow = [NSShadow new];
+    shadow.shadowOffset = NSMakeSize(0, -8);
+    shadow.shadowBlurRadius = 22;
+    shadow.shadowColor = [NSColor.blackColor colorWithAlphaComponent:.45];
+    [shadow set];
+    [NSColor.blackColor setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:_panelFrame xRadius:12 yRadius:12] fill];
+    [NSGraphicsContext restoreGraphicsState];
+}
 - (void)mouseDown:(NSEvent *)event { _clicked(); }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return NO; }
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor]; }
@@ -48,6 +63,9 @@
 @property NSString *problem;
 @property NSString *workspaceScript;
 @property Workspace *workspace;
+@property LocalServer *localServer;
+@property NSUInteger localVisit;
+@property BOOL managingLocal, localStopped;
 @property NSMutableArray<Dialog *> *dialogs;
 @property LAContext *touch;
 @property NSDictionary *snapshot;
@@ -65,6 +83,7 @@
 @property BOOL quitting, didStop, loggingOut;
 @end
 static Shell *shell;
+bool or3_quit(void);
 static NSString *const usual = @"https://or3.chat";
 static NSString *directory;
 #ifdef OR3_UPDATER
@@ -320,6 +339,10 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
     [self screen:@"agents"];
     or3_open();
 }
+- (void)switchServer:(id)sender {
+    [self screen:@"server"];
+    or3_open();
+}
 - (void)reload:(id)sender {
     [_workspace reload];
 }
@@ -347,7 +370,8 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
     // Tauri turns this off, and then `validateMenuItem:` is never asked.
     menu.autoenablesItems = YES;
     [menu insertItem:NSMenuItem.separatorItem atIndex:0];
-    NSArray *items = @[ @[ hostOf(_origin), @"workspace:", @"1" ], @[ @"Agents on this Mac", @"thisMac:", @"2" ], @[ @"Reload", @"reload:", @"r" ] ];
+    NSArray *items = @[ @[ hostOf(_origin), @"workspace:", @"1" ], @[ @"Agents on this Mac", @"thisMac:", @"2" ],
+                        @[ @"Switch Server…", @"switchServer:", @"3" ], @[ @"Reload", @"reload:", @"r" ] ];
     for (NSArray *item in items.reverseObjectEnumerator)
         [menu insertItemWithTitle:item[0] action:NSSelectorFromString(item[1]) keyEquivalent:item[2] atIndex:0].target = self;
 }
@@ -449,14 +473,17 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
 }
 /// In the server's own page, when it uses the agents. It says whether it could.
 - (void)thread:(NSString *)threadId then:(void (^)(BOOL))then {
-    if (!self.inUse || !self.workspaceAgents) {
+    if (!self.inUse || !self.workspaceAgents || _managingLocal) {
         then(NO);
         return;
     }
     // Bring the existing page forward before it asks for consent. The panel
     // must not cover either the page's feedback or the document underneath.
     [self backToWorkspace];
-    [_workspace openThread:threadId then:then];
+    if (_workspace)
+        [_workspace openThread:threadId then:then];
+    else
+        then(NO);
 }
 - (void)openHere:(NSString *)threadId {
     [_view callAsyncJavaScript:@"location.hash='or3-mac=thread&threadId='+encodeURIComponent(threadId)"
@@ -753,7 +780,6 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
 - (void)workspacePainted {
     [self paint:_view.hidden || self.panel ? _workspace.colour : _view.underPageBackgroundColor];
 }
-static const CGFloat dimmed = .4;
 /// The title bar in the page's own colour, with text and buttons that stay readable on it.
 - (void)paint:(NSColor *)colour {
     colour = [colour colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -774,19 +800,34 @@ static const CGFloat dimmed = .4;
     return [[preferences() stringForKey:@"workspace"] isEqual:_origin];
 }
 - (BOOL)workspaceAgents {
+    if (self.managedLocal)
+        return YES;
     return _workspace ? _workspace.agents : [preferences() boolForKey:@"workspaceAgents"];
 }
-- (void)showWorkspace {
+- (BOOL)managedLocal {
+    return self.inUse && [[preferences() stringForKey:@"localServerOrigin"] isEqual:_origin];
+}
+- (void)prepareWorkspace {
     if (!_workspace) {
         _workspace = [[Workspace alloc] initWithOrigin:_origin
                                                 script:_workspaceScript
                                              connector:_connector
                                                 agents:self.workspaceAgents
-                                                signIn:[[preferences() stringForKey:@"signsIn"] isEqual:_origin]];
+                                                signIn:[[preferences() stringForKey:@"signsIn"] isEqual:_origin] &&
+                                                    !(self.managedLocal && _localServer.manualSignIn)
+                                           localServer:self.managedLocal ? _localServer : nil];
         _workspace.ui = self;
         _workspace.view.frame = _view.superview.bounds;
         _workspace.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        [_view.superview addSubview:_workspace.view positioned:NSWindowBelow relativeTo:_view];
+        [_view.superview addSubview:_workspace.view positioned:NSWindowBelow relativeTo:(NSView *)_backdrop ?: _view];
+    }
+}
+- (void)showWorkspace {
+    // Never open a remembered port before the bundled process has claimed it.
+    if (self.managedLocal && (_localVisit || ![_localServer.origin isEqual:_origin]))
+        return;
+    if (!_workspace) {
+        [self prepareWorkspace];
         [_workspace load:@"/"];
     }
     _problem = nil;
@@ -806,10 +847,14 @@ static const CGFloat dimmed = .4;
     if (!_screenSignIn || _screenSignIn != _signIns)
         return;
     _signIns++;
+    if (_localVisit == _screenSignIn)
+        [_localServer stop:nil];
     if (_browserSignIn == _screenSignIn)
         cancelSignIn();
 }
 - (void)backToWorkspace {
+    if (_managingLocal)
+        return;
     if (!_view.hidden) {
         [self cancelServerSwitch];
         for (dispatch_block_t cancel in _waiting.allValues)
@@ -837,7 +882,6 @@ static const CGFloat dimmed = .4;
         _backdrop = [[Backdrop alloc] initWithFrame:whole.bounds];
         _backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         _backdrop.wantsLayer = YES;
-        _backdrop.layer.backgroundColor = [NSColor.blackColor colorWithAlphaComponent:dimmed].CGColor;
         __weak Shell *weak = self;
         _backdrop.clicked = ^{
             [weak backToWorkspace];
@@ -856,6 +900,8 @@ static const CGFloat dimmed = .4;
         _view.autoresizingMask = NSViewNotSizable;
         _view.frame = [whole backingAlignedRect:NSMakeRect(NSMidX(room) - width / 2, NSMidY(room) - height / 2, width, height)
                                         options:NSAlignAllEdgesNearest];
+        _backdrop.panelFrame = [_backdrop convertRect:_view.frame fromView:whole];
+        _backdrop.needsDisplay = YES;
     } else if (!_view.hidden && _view.autoresizingMask == NSViewNotSizable) {
         _view.frame = room;
         _view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -916,6 +962,23 @@ static const CGFloat dimmed = .4;
     [self screen:@"offline"];
 }
 - (void)workspaceSignIn {
+    if (self.managedLocal) {
+        if (_localVisit)
+            return;
+        Workspace *asking = _workspace;
+        [self ask:@{@"kind" : @"localSignIn", @"origin" : _origin,
+                    @"title" : @"Sign in as the owner of this Mac’s server?",
+                    @"message" : @"OR3 will restart the local server. If you changed your password, enter it on the sign-in page.",
+                    @"confirm" : @"Sign in", @"cancel" : @"Cancel"}
+             then:^(BOOL yes) {
+                 if (!yes || self.workspace != asking || !asking.inFront || self.quitting)
+                     return;
+                 [asking close];
+                 self.workspace = nil;
+                 [self resumeLocal:NO];
+             }];
+        return;
+    }
     [self signIn:_origin
            reply:^(NSDictionary *status, NSString *error) {
                if (!status[@"problem"] || [status[@"problem"] isEqual:@"cancelled"])
@@ -947,6 +1010,10 @@ static const CGFloat dimmed = .4;
         @"workspaceAgents" : @(self.workspaceAgents),
         @"old" : info[@"old"] ?: @NO
     } mutableCopy];
+    if (self.managedLocal && [status[@"origin"] isEqual:_origin]) {
+        status[@"managedLocal"] = @YES;
+        status[@"localStopped"] = @(_localStopped);
+    }
     for (NSString *key in @[ @"name", @"problem", @"movedTo" ])
         status[key] = info[key];
     return status;
@@ -954,10 +1021,14 @@ static const CGFloat dimmed = .4;
 /// Asks the server in use where its relay is. When it can't say, the last answer still stands.
 - (void)learn {
     NSString *origin = _origin;
-    checkServer(origin, ^(NSDictionary *info) {
+    void (^learned)(NSDictionary *) = ^(NSDictionary *info) {
         if (!info[@"problem"] && [origin isEqual:self.origin])
             [self keep:info];
-    });
+    };
+    if (self.managedLocal)
+        checkManagedServer(_localServer, learned);
+    else
+        checkServer(origin, learned);
 }
 - (void)keep:(NSDictionary *)info {
     _info = info;
@@ -967,7 +1038,9 @@ static const CGFloat dimmed = .4;
     [preferences() setObject:[info[@"appSignIn"] boolValue] ? info[@"origin"] : nil forKey:@"signsIn"];
     [_connector relay:relay of:info[@"origin"]];
 }
-- (void)use:(NSDictionary *)info {
+- (void)use:(NSDictionary *)info grant:(NSDictionary *)grant {
+    if (self.managedLocal && ![_origin isEqual:info[@"origin"]])
+        [_localServer stop:nil];
     if (![info[@"origin"] isEqual:_origin] || !self.inUse) {
         agentClosePreview();
         [_workspace close];
@@ -978,6 +1051,10 @@ static const CGFloat dimmed = .4;
     [preferences() setObject:_origin forKey:@"workspace"];
     [self keep:info];
     [self showLook];
+    if (grant.count) {
+        [self prepareWorkspace];
+        [self.workspace finishSignIn:grant];
+    }
     [self showWorkspace];
 }
 /// Devices linked through the old server can't find this Mac through the new one.
@@ -1012,6 +1089,263 @@ static const CGFloat dimmed = .4;
              then:then];
     }];
 }
+/// A crash between swapping folders and verifying the replacement leaves a journal.
+/// Never start the unverified copy on the next launch.
+- (void)stopAndRecover:(void (^)(BOOL))then {
+    [_localServer stop:^{
+        if (self.localServer.restorePending)
+            [self.localServer archive:@"rollback" path:nil then:then];
+        else
+            then(YES);
+    }];
+}
+/// A launch becomes a workspace only after validating the private handoff, pinned server and any switch consent.
+- (void)startLocal:(BOOL)resume reply:(Answer)reply {
+    if (_localVisit || _quitting || (resume && !self.managedLocal)) {
+        reply([self about:@{@"problem" : @"cancelled"}], nil);
+        return;
+    }
+    NSUInteger mine = _localVisit = ++_signIns;
+    NSString *saved = [preferences() stringForKey:@"localServerOrigin"];
+    void (^finish)(NSDictionary *, NSDictionary *, NSString *) = ^(NSDictionary *info, NSDictionary *grant, NSString *problem) {
+        if (mine != self.signIns || self.quitting)
+            problem = @"cancelled";
+        if (!problem && ![self.localServer.origin isEqual:info[@"origin"]])
+            problem = @"unreachable";
+        self.localVisit = 0;
+        if (problem) {
+            [self.localServer stop:nil];
+            reply([self about:@{@"problem" : problem}], nil);
+            return;
+        }
+        [preferences() setObject:info[@"origin"] forKey:@"localServerOrigin"];
+        self.localStopped = NO;
+        [self use:info grant:resume ? nil : grant];
+        reply([self about:info], nil);
+    };
+    [self stopAndRecover:^(BOOL recovered) {
+        if (!recovered) {
+            finish(nil, nil, @"unreachable");
+            return;
+        }
+        if (mine != self.signIns || self.quitting) {
+            finish(nil, nil, @"cancelled");
+            return;
+        }
+        [self.localServer startCreating:!saved && !resume resume:resume then:^(NSDictionary *grant) {
+            NSString *origin = self.localServer.origin;
+            if (!grant || !origin || (saved && ![saved isEqual:origin]) || mine != self.signIns) {
+                finish(nil, nil, @"unreachable");
+                return;
+            }
+            checkManagedServer(self.localServer, ^(NSDictionary *info) {
+                if (mine != self.signIns || ![origin isEqual:self.localServer.origin] || info[@"problem"] ||
+                    ![info[@"accounts"] boolValue] || ![info[@"appSignIn"] boolValue]) {
+                    finish(nil, nil, @"unreachable");
+                    return;
+                }
+                [self leaving:origin then:^(BOOL yes) {
+                    if (!yes) {
+                        finish(nil, nil, @"cancelled");
+                        return;
+                    }
+                    [self.localServer finishRestore:^(BOOL ready) {
+                        finish(info, grant, ready ? nil : @"unreachable");
+                    }];
+                }];
+            });
+        }];
+    }];
+}
+/// On relaunch leave the existing session alone, including an explicit sign-out.
+- (void)resumeLocal:(BOOL)resume {
+    NSView *whole = _view.superview;
+    NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(
+        NSMidX(whole.bounds) - 12, NSMidY(whole.bounds) - 12, 24, 24)];
+    spinner.style = NSProgressIndicatorStyleSpinning;
+    spinner.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+    _view.hidden = YES;
+    [whole addSubview:spinner];
+    [spinner startAnimation:nil];
+    [self startLocal:resume reply:^(NSDictionary *status, NSString *error) {
+        [spinner removeFromSuperview];
+        if (status[@"problem"] && self.managedLocal && !self.quitting) {
+            self.problem = @"unreachable";
+            if (self.view.loading || !self.view.URL || [self.view.URL.path isEqual:@"/boot.html"]) {
+                [self.view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"tauri://localhost/#or3-mac=offline&server"]]];
+                [self showAgents];
+            } else
+                [self screen:@"offline"];
+        }
+    }];
+}
+- (void)configureLocalServer:(NSString *)resources {
+    _localServer = [[LocalServer alloc] initWithResources:resources];
+    __weak Shell *weak = self;
+    _localServer.lost = ^{
+        Shell *self = weak;
+        if (self.managedLocal && !self.quitting && !self.localVisit && !self.managingLocal)
+            [self workspaceFailed:@"unreachable"];
+    };
+}
+/// Validate a restored folder with the bundled process before opening any page or
+/// discarding the journal. Clear this origin's cache so it can't re-sync newer data.
+- (void)verifyRestored:(void (^)(BOOL))then {
+    [_localServer startCreating:NO resume:NO then:^(NSDictionary *grant) {
+        if (!grant || ![self.localServer.origin isEqual:self.origin]) {
+            then(NO);
+            return;
+        }
+        checkManagedServer(self.localServer, ^(NSDictionary *info) {
+            if (info[@"problem"] || ![info[@"origin"] isEqual:self.origin] ||
+                ![info[@"accounts"] boolValue] || ![info[@"appSignIn"] boolValue]) {
+                then(NO);
+                return;
+            }
+            [self.localServer archive:@"commit" path:nil then:^(BOOL committed) {
+                if (!committed) {
+                    then(NO);
+                    return;
+                }
+                [self.localServer finishRestore:^(BOOL ready) {
+                    if (ready) {
+                        self.localStopped = NO;
+                        [self use:info grant:grant];
+                    }
+                    then(ready);
+                }];
+            }];
+        });
+    }];
+}
+- (void)maintain:(NSString *)action file:(NSString *)path then:(void (^)(NSString *))done {
+    BOOL running = [_localServer.origin isEqual:_origin];
+    _signIns++;
+    cancelSignIn();
+    agentClosePreview();
+    [_workspace close];
+    _workspace = nil;
+    _problem = @"unreachable";
+    [self showAgents];
+    void (^resume)(NSString *) = ^(NSString *result) {
+        [self startLocal:YES reply:^(NSDictionary *status, NSString *error) {
+            if (error || status[@"problem"]) {
+                done(@"failed");
+                return;
+            }
+            if (path)
+                [self screen:@"settings"];
+            done(result);
+        }];
+    };
+    [self stopAndRecover:^(BOOL ready) {
+        if (!ready) {
+            done(@"failed");
+        } else if ([action isEqual:@"stop"]) {
+            self.localStopped = YES;
+            done(@"ok");
+        } else if (!path) {
+            resume(@"ok");
+        } else {
+            [self.localServer archive:action path:path then:^(BOOL saved) {
+                if (!saved || [action isEqual:@"backup"]) {
+                    (running ? resume : done)(saved ? @"ok" : @"failed");
+                    return;
+                }
+                [self verifyRestored:^(BOOL verified) {
+                    if (verified) {
+                        done(@"ok");
+                        return;
+                    }
+                    // Once the journal moved, the replacement is final. A restart
+                    // will retry clearing WebKit before it can sync to the server.
+                    if (!self.localServer.restorePending) {
+                        [self.localServer stop:^{ done(@"restore-restart"); }];
+                        return;
+                    }
+                    [self stopAndRecover:^(BOOL recovered) {
+                        if (running && recovered)
+                            resume(@"rolled-back");
+                        else
+                            done(recovered ? @"rolled-back" : @"failed");
+                    }];
+                }];
+            }];
+        }
+    }];
+}
+- (void)chooseArchive:(NSString *)action then:(void (^)(NSString *))done {
+    BOOL restore = [action isEqual:@"restore"];
+    NSSavePanel *panel = restore ? NSOpenPanel.openPanel : NSSavePanel.savePanel;
+    panel.title = restore ? @"Restore local server" : @"Back up local server";
+    panel.message = restore ? @"Choose an OR3 backup made by this installation." :
+        @"Choose a new filename. Existing backups can’t be overwritten.";
+    if (!restore)
+        panel.nameFieldStringValue = [NSString stringWithFormat:@"OR3-%.0f.or3backup", NSDate.date.timeIntervalSince1970];
+    [panel beginSheetModalForWindow:_view.window completionHandler:^(NSModalResponse result) {
+        if (result != NSModalResponseOK) {
+            done(@"cancelled");
+            return;
+        }
+        NSString *path = panel.URL.path;
+        if (!restore && !path.pathExtension.length)
+            path = [path stringByAppendingPathExtension:@"or3backup"];
+        if (!panel.URL.isFileURL || ![path.pathExtension isEqual:@"or3backup"]) {
+            done(@"failed");
+            return;
+        }
+        if (!restore) {
+            [self maintain:action file:path then:done];
+            return;
+        }
+        [self ask:@{@"kind": @"restore", @"title": @"Replace local server data?",
+            @"message": @"Restoring replaces your local server. You may need to sign in again. "
+                         "Unsynced changes on this Mac will be lost. OR3 keeps a copy of the previous server folder.",
+            @"confirm": @"Restore", @"cancel": @"Cancel"} then:^(BOOL yes) {
+            if (yes)
+                [self maintain:action file:path then:done];
+            else
+                done(@"cancelled");
+        }];
+    }];
+}
+/// Only a visible Settings page in the bundled shell can request these fixed actions.
+- (void)manageLocal:(NSString *)action reply:(Answer)reply {
+    NSString *screen = [_view.URL.fragment componentsSeparatedByString:@"&"].firstObject;
+    if (!self.managedLocal || !_localServer || _localVisit || _managingLocal || _quitting || _view.hidden ||
+        ![_view.URL.path isEqual:@"/agents/this-mac"] || ![screen isEqual:@"or3-mac=settings"] ||
+        ![@[@"copy", @"admin", @"credentials", @"backup", @"restore", @"start", @"stop", @"restart"] containsObject:action]) {
+        reply(@"cancelled", nil);
+        return;
+    }
+    _managingLocal = YES;
+    void (^done)(NSString *) = ^(NSString *result) {
+        self.managingLocal = NO;
+        reply(result, nil);
+        if (self.loggingOut)
+            or3_quit();
+    };
+    if ([action isEqual:@"copy"]) {
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        [board clearContents];
+        done([board setString:_origin forType:NSPasteboardTypeString] ? @"ok" : @"failed");
+    } else if ([action isEqual:@"credentials"] || [action isEqual:@"admin"]) {
+        [_localServer access:action window:_view.window then:^(BOOL ok) {
+            done(ok ? @"ok" : @"failed");
+        }];
+    } else if ([action isEqual:@"backup"] || [action isEqual:@"restore"]) {
+        [self touch:[action isEqual:@"backup"] ? @"back up your local OR3 server" : @"restore your local OR3 server"
+              plain:^{ done(@"failed"); }
+               then:^(BOOL yes) {
+                   if (yes)
+                       [self chooseArchive:action then:done];
+                   else
+                       done(@"cancelled");
+               }];
+    } else {
+        [self maintain:action file:nil then:done];
+    }
+}
 - (void)signIn:(NSString *)origin reply:(Answer)reply {
     void (^no)(NSString *) = ^(NSString *problem) {
         reply([self about:@{@"origin" : origin, @"problem" : problem}], nil);
@@ -1034,7 +1368,7 @@ static const CGFloat dimmed = .4;
                      }
                      // No accounts, or a server from before the Mac app: its own pages do the rest.
                      if (![info[@"accounts"] boolValue] || ![info[@"appSignIn"] boolValue]) {
-                         [self use:info];
+                         [self use:info grant:nil];
                          reply([self about:info], nil);
                          return;
                      }
@@ -1049,8 +1383,7 @@ static const CGFloat dimmed = .4;
                              no(problem);
                              return;
                          }
-                         [self use:info];
-                         [self.workspace finishSignIn:handed];
+                         [self use:info grant:handed];
                          reply([self about:info], nil);
                      });
                  }];
@@ -1074,7 +1407,9 @@ static const CGFloat dimmed = .4;
              self.signIns++;
              cancelSignIn();
              if (!self.workspace)
-                 [self showWorkspace];
+                 [self prepareWorkspace];
+             if (self.managedLocal)
+                 [self.localServer stop:nil];
              agentClosePreview();
              Workspace *workspace = self.workspace;
              self.workspace = nil;
@@ -1116,10 +1451,15 @@ static const CGFloat dimmed = .4;
         NSMutableDictionary *status = [[self about:_info] mutableCopy];
         status[@"problem"] = _problem;
         reply(status, nil);
+    } else if (_managingLocal) {
+        reply([self about:@{@"problem" : @"cancelled"}], nil);
     } else if ([action isEqual:@"check"] || [action isEqual:@"signIn"]) {
         NSString *origin = m[@"address"] ? typed[@"origin"] : _origin;
         if (!origin)
             reply([self about:@{@"origin" : @"", @"problem" : typed[@"problem"] ?: @"address"}], nil);
+        else if ([[preferences() stringForKey:@"localServerOrigin"] isEqual:origin])
+            // A typed address never authorizes launching a process or trusting a saved loopback port.
+            reply([self about:@{@"origin" : origin, @"problem" : @"unreachable"}], nil);
         else if ([action isEqual:@"check"]) {
             Answer once = [self wait:origin reply:reply];
             checkServer(origin, ^(NSDictionary *info) {
@@ -1172,11 +1512,13 @@ static const CGFloat dimmed = .4;
     if (_quickHandler)
         RemoveEventHandler(_quickHandler);
     agentClosePreview();
-    _didStop = YES;
-    if (_loggingOut)
-        [self mayLogOut:YES];
-    else
-        or3_exit();
+    [_localServer stop:^{
+        self.didStop = YES;
+        if (self.loggingOut)
+            [self mayLogOut:YES];
+        else
+            or3_exit();
+    }];
 }
 - (void)mayLogOut:(BOOL)yes {
     _loggingOut = NO;
@@ -1318,6 +1660,20 @@ static const CGFloat dimmed = .4;
             browser();
     } else if ([cmd isEqual:@"server"]) {
         [self server:m reply:reply];
+    } else if ([cmd isEqual:@"localServer"]) {
+        reply(_localServer.status ?: @"unavailable", nil);
+    } else if ([cmd isEqual:@"manageLocalServer"]) {
+        [self manageLocal:m[@"action"] reply:reply];
+    } else if ([cmd isEqual:@"startLocalServer"]) {
+        NSString *screen = [_view.URL.fragment componentsSeparatedByString:@"&"].firstObject;
+        if (!_localServer || _view.hidden || _localVisit || _managingLocal || ![_view.URL.path isEqual:@"/agents/this-mac"] ||
+            !((!self.managedLocal && [screen isEqual:@"or3-mac=server"]) ||
+              (self.managedLocal && _problem && [screen isEqual:@"or3-mac=offline"]))) {
+            reply([self about:@{@"problem" : @"cancelled"}], nil);
+            return;
+        }
+        [self startLocal:self.managedLocal reply:[self wait:_origin reply:reply]];
+        _screenSignIn = _signIns;
     } else if ([cmd isEqual:@"localServers"]) {
         // OR3 Cloud, the next two dev ports and the development Compose default.
         findLocalServers(@[ @3000, @3001, @3002, @3100 ], ^(NSArray *origins) {
@@ -1348,7 +1704,7 @@ static const CGFloat dimmed = .4;
 bool or3_quit(void) {
     if (!shell || shell.didStop)
         return true;
-    if (shell.quitting)
+    if (shell.quitting || shell.managingLocal)
         return false;
     shell.quitting = YES;
     if ([shell.snapshot[@"running"] count])
@@ -1418,6 +1774,7 @@ void or3_start(void *raw, const char *script, const char *workspace) {
     shell.workspaceScript = @(workspace);
     NSString *saved = [preferences() stringForKey:@"siteOrigin"];
     shell.origin = originOf([NSURL URLWithString:saved ?: @""]) ?: usual;
+    [shell configureLocalServer:NSBundle.mainBundle.resourcePath];
     [shell restoreWindow];
     // Started by macOS at login: only the menu bar, until someone opens it.
     NSAppleEventDescriptor *launch = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
@@ -1440,7 +1797,8 @@ void or3_start(void *raw, const char *script, const char *workspace) {
     if ([[preferences() stringForKey:@"relayFrom"] isEqual:shell.origin])
         [shell.connector relay:[preferences() stringForKey:@"relay"] of:shell.origin];
     [shell.connector start];
-    [shell learn];
+    if (!shell.managedLocal)
+        [shell learn];
     // Someone may change the relay in Admin while this Mac stays on for weeks.
     [NSTimer scheduledTimerWithTimeInterval:30 * 60
                                     repeats:YES
@@ -1448,10 +1806,12 @@ void or3_start(void *raw, const char *script, const char *workspace) {
                                           [shell learn];
                                       }]
         .tolerance = 5 * 60;
-    if (shell.inUse)
+    if (shell.inUse && !shell.managedLocal)
         [shell showWorkspace];
 #ifdef OR3_CHECK
     runCheck();
 #endif
     [shell.view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"tauri://localhost/"]]];
+    if (shell.managedLocal)
+        [shell resumeLocal:YES];
 }

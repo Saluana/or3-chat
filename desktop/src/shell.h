@@ -40,6 +40,24 @@ typedef void (^PipeEvent)(NSString *data, NSString *ended);
 - (void)closePipe:(NSNumber *)pipe;
 @end
 
+// The app's bundled server and the certificate reported over its private pipe.
+typedef void (^TrustAnswer)(NSURLSessionAuthChallengeDisposition, NSURLCredential *);
+@interface LocalServer : NSObject
+- (instancetype)initWithResources:(NSString *)resources;
+@property(readonly) NSString *origin;
+@property(readonly) NSString *status;
+@property(readonly) BOOL manualSignIn;
+@property(copy) dispatch_block_t lost;
+- (void)startCreating:(BOOL)create resume:(BOOL)resume then:(void (^)(NSDictionary *))then;
+- (void)access:(NSString *)action window:(NSWindow *)window then:(void (^)(BOOL))then;
+- (void)archive:(NSString *)action path:(NSString *)path then:(void (^)(BOOL))then;
+- (BOOL)restorePending;
+- (void)finishRestore:(void (^)(BOOL))then;
+- (void)stop:(dispatch_block_t)finished;
+- (void)answer:(NSURLAuthenticationChallenge *)challenge completion:(TrustAnswer)completion;
+@end
+void checkManagedServer(LocalServer *server, void (^then)(NSDictionary *));
+
 // Which OR3 server, and signing in to it. See server.m.
 NSUserDefaults *preferences(void);
 BOOL secure(NSURL *url);
@@ -89,7 +107,8 @@ dispatch_block_t connectOpenRouter(NSString *challenge, NSString *state, NSStrin
                         script:(NSString *)script
                      connector:(Connector *)connector
                         agents:(BOOL)agents
-                        signIn:(BOOL)signIn;
+                        signIn:(BOOL)signIn
+                   localServer:(LocalServer *)localServer;
 - (void)load:(NSString *)path;
 /// Opens the page that finishes signing in and gives it this once.
 - (void)finishSignIn:(NSDictionary *)handed;
@@ -107,6 +126,7 @@ dispatch_block_t connectOpenRouter(NSString *challenge, NSString *state, NSStrin
 - (void)close;
 /// Deletes what this server kept in the app.
 - (void)forget:(dispatch_block_t)then;
++ (void)clearDataForOrigin:(NSString *)origin then:(dispatch_block_t)then;
 @end
 
 /// Where a download is written, and where it belongs. WebKit won't write over a file, and the one being replaced

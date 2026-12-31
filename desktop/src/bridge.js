@@ -62,6 +62,15 @@
             server(request = { action: 'status' }) {
                 return send({ cmd: 'server', action: request.action, address: request.address, threadId: request.threadId });
             },
+            localServer() {
+                return send({ cmd: 'localServer' });
+            },
+            startLocalServer() {
+                return send({ cmd: 'startLocalServer' });
+            },
+            manageLocalServer(action) {
+                return send({ cmd: 'manageLocalServer', action });
+            },
             localServers() {
                 return send({ cmd: 'localServers' });
             },
