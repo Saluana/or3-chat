@@ -123,6 +123,16 @@ test('packaged Mac server starts offline, signs in, resumes and refuses lost sta
     const headers = { cookie: session.split(';')[0] };
     for (const path of ['/admin', '/api/admin/auth/session', '/api/admin/workspaces'])
         assert.equal((await call(server, path, undefined, headers)).status, 200, path);
+    const remotePlugins = async () => {
+        const page = await call(server, '/api/admin/plugins-page', undefined, headers);
+        assert.equal(page.status, 200);
+        return JSON.parse(page.data).remotePlugins;
+    };
+    assert.deepEqual(await remotePlugins(), { mode: 'owner', selected: [], users: [] });
+    const savedPolicy = await call(server, '/api/admin/plugins/remote-access',
+        { mode: 'disabled', selected: [] }, { ...headers, 'x-or3-admin-intent': 'admin' });
+    assert.equal(savedPolicy.status, 200);
+    assert.equal((await remotePlugins()).mode, 'disabled');
     const policy = await call(server, '/api/admin/agents-policy', undefined, headers);
     assert.equal(policy.status, 200);
     assert.equal(JSON.parse(policy.data).experimentalAgentsEnabled, true);

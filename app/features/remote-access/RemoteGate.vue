@@ -12,7 +12,7 @@ const props = defineProps<{
     workspaceReady: () => boolean;
 }>();
 const {
-    page, elsewhere, needsPairing, problem, busy, connecting, code, connectedOwner, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
+    page, elsewhere, needsPairing, problem, busy, connecting, code, connectedOwner, challenge, usePin, pin, signup, invited, allowRegistration, pluginNotice, email, password, newPassword,
     connect, canCheckSharing, checkSharing, owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
 } = useRemoteGate(props.fragment, props.ready, props.cleanup);
 const hostname = location.host;
@@ -57,6 +57,7 @@ watchEffect(() => {
         <PlainCard v-else-if="page !== 'workspace' || opening" :busy="busy" :pose="pose">
             <h1 v-if="page === 'unavailable'">Connection unavailable</h1>
             <h1 v-else-if="page === 'private'">Private workspace</h1>
+            <h1 v-else-if="page === 'waitingForPair'">Pair this browser</h1>
             <h1 v-else-if="page === 'pair'">Check this code on your Mac</h1>
             <h1 v-else-if="page === 'unlock' && challenge">{{ challenge.lock.state === 'setup' ? 'Protect this device' : 'Unlock your workspace' }}</h1>
             <h1 v-else-if="page === 'member'">{{ returning ? 'Restore access' : creating ? 'Create your account' : 'Sign in' }}</h1>
@@ -70,6 +71,11 @@ watchEffect(() => {
                 </button>
                 <button v-if="canCheckSharing" class="secondary" data-check-sharing :disabled="busy || connecting"
                     :aria-busy="connecting" @click="checkSharing">Check for member access</button>
+            </template>
+            <template v-else-if="page === 'waitingForPair'">
+                <p>On your Mac, open OR3 Settings → Server and backups → Remote access and choose <strong>Pair a device</strong>.</p>
+                <p role="status">Waiting for your Mac… A code will appear here automatically.</p>
+                <button class="secondary" @click="end">Cancel</button>
             </template>
             <template v-else-if="page === 'pair'">
                 <strong class="pair-code">{{ code }}</strong>
@@ -92,6 +98,7 @@ watchEffect(() => {
             <template v-else-if="page === 'member'">
                 <form @submit.prevent="submit">
                     <p>Only continue if you trust the Mac hosting this workspace. It processes your chats and API keys.</p>
+                    <p v-if="pluginNotice">The Mac owner’s trusted plugins may run when you sign in. They can read your chats and act on your behalf.</p>
                     <label for="email">Email</label>
                     <input id="email" v-model="email" :readonly="invited || busy" required type="email" autocomplete="username" />
                     <label for="password">{{ returning ? 'Previous password' : 'Password' }}</label>
@@ -111,8 +118,8 @@ watchEffect(() => {
                 <button v-if="!invited" class="secondary" :disabled="busy" @click="owner">Connect as owner</button>
             </template>
             <template v-else-if="page === 'unavailable'">
-                <button :disabled="connecting" :aria-busy="connecting" @click="connect">Try again</button>
-                <button v-if="needsPairing" class="secondary" @click="forget">Forget this device</button>
+                <button v-if="!needsPairing" :disabled="connecting" :aria-busy="connecting" @click="connect()">{{ connecting ? 'Checking…' : 'Try again' }}</button>
+                <button v-if="needsPairing" @click="forget">Forget this device</button>
                 <button v-else-if="!elsewhere" class="secondary" @click="end">Sign out</button>
             </template>
             <p v-else-if="page === 'connecting'" role="status">Connecting to the Mac…</p>

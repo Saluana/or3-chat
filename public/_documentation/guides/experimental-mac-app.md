@@ -76,7 +76,7 @@ Let changes sync before restoring. OR3 checks the replacement and keeps the prev
 Remote access is an opt-in preview. It appears in builds connected to an OR3 remote access service. You need a paid OR3 account to host a Mac. Keep the local server running and the Mac awake.
 
 1. Open **Settings → Remote access**. Choose **Enable remote access**, confirm with macOS and approve the connection in your OR3 account.
-2. Wait for **Private**. Scan the QR code on your phone and sign in with the same OR3 account. If the code expires, choose **Pair a device**.
+2. Wait for **Private**. Scan the QR code on your phone and sign in with the same OR3 account. For a browser on the same Mac, choose **Pair a device** and leave the QR code open. The browser checks automatically. If the code expires, choose **Pair a device** again. Finish sign-in in the same tab. Keep existing devices unless the browser reports that its pairing is invalid or blocked.
 3. Check that the digits match on both screens before choosing **Allow** on the Mac. Create a passkey or choose a six-digit PIN on your device. Before saving a PIN, you can still choose **Create passkey** on a supported device.
 
 OR3 generates your address automatically. To choose a name, open **Settings → Account → Remote access** on the web, or choose **Custom address** in the Mac’s remote access settings. Sign in with the paid account you’ll use on the Mac. You can reserve a name from your phone before connecting the Mac.
@@ -99,7 +99,7 @@ Use the Mac app itself to open local agents. Changes to unrelated AI preferences
 
 Both copy actions show **Copied** when the clipboard is ready. **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
 
-You can use **My plugins** and change workspace model settings remotely with an updated Mac app. Portable plugins run in isolation with the permissions granted on your Mac. On an **or3.net** workspace, the Mac owner can also use trusted V2 plugins. Open **Admin → Plugins → Whole site → Remote access** on your Mac to change who can use them. Installation and grant review stay on the Mac.
+You can use **My plugins** and change workspace model settings remotely with an updated Mac app. Portable plugins run in isolation with the permissions granted on your Mac. On an **or3.net** workspace, trusted V2 plugins are available to the Mac owner by default. They can read chats and act as the signed-in person. Everyone requires closed or invite-only registration. Open **Admin → Plugins → Whole site → Remote access** on your Mac to change who can use them. Installation and grant review stay on the Mac.
 
 Remote access opens your original personal workspace. If another workspace is active or someone else belongs to that workspace, remote access is unavailable. Return to your original personal workspace on the Mac and choose **Try again** on your device once you’re its only member. Preferences and plugin permissions stay on each device.
 

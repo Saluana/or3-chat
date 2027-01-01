@@ -37,12 +37,12 @@ export async function authorizeOwner(cloudOrigin: string, signal: AbortSignal) {
     location.replace(url.href);
 }
 
-export async function finishOwner(requestId: string, signal: AbortSignal) {
+export async function finishOwner(requestId: string, approval: string | null, signal: AbortSignal) {
     const saved = sessionStorage.getItem(key);
     sessionStorage.removeItem(key);
     const pending = saved ? JSON.parse(saved) as { id?: unknown; verifier?: unknown } | null : null;
-    if (!pending || pending.id !== requestId || typeof pending.verifier !== 'string') throw new DirectoryError(400);
-    const result = await directory<{pending: boolean}>('device/exchange', { requestId, verifier: pending.verifier }, signal);
+    if (!approval || !pending || pending.id !== requestId || typeof pending.verifier !== 'string') throw new DirectoryError(400);
+    const result = await directory<{pending: boolean}>('device/exchange', { requestId, approval, verifier: pending.verifier }, signal);
     if (result.pending) throw new DirectoryError(403);
 }
 
@@ -52,5 +52,5 @@ export function takeFragment() {
     const device = params.get('device');
     const invite = params.get('invite');
     if (device !== null || invite !== null) history.replaceState(history.state, '', location.pathname);
-    return { device, invite };
+    return { device, invite, approval: params.get('approval') };
 }

@@ -82,10 +82,11 @@ async function approve() {
         clearRequest();
         if (request.value.kind === 'device') {
             const destination = new URL(result.returnUrl ?? '');
-            if (destination.origin !== request.value.origin ||
+            const approval = new URLSearchParams(destination.hash.slice(1)).get('approval') ?? '';
+            if (!/^[a-zA-Z0-9_-]{43}$/.test(approval) || destination.origin !== request.value.origin ||
                 !(remoteLabel(destination.hostname, location.origin) || remoteLabel(destination.hostname, workspaceSite(location.origin)))
                 || destination.username || destination.password || destination.pathname !== '/'
-                || destination.search || destination.hash !== '#device=' + requestId) throw new DirectoryError(400);
+                || destination.search || destination.hash !== '#device=' + requestId + '&approval=' + approval) throw new DirectoryError(400);
             location.replace(destination.href);
         } else done.value = true;
     } catch (error) { failure(error); }

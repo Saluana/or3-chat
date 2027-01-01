@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineEventHandler, toWebHandler } from 'h3';
 import { appContentPolicy } from '../../../shared/security/content-policy';
 import { admittedOrigin } from '../../../shared/remote-access/hosted';
+import portableFrame from '../../routes/or3/portable-frame.get';
+import { PORTABLE_FRAME_CSP } from '../../../shared/plugins/isolation/containment-policy';
 import { guardTenant } from '../origin';
 import { installRemoteDirectory } from '../runtime';
 import handler from '../../api/remote-access/[...action]';
@@ -65,7 +67,7 @@ describe('hosted remote access', () => {
         const { directory, paid, enroll } = fixture(true);
         const set = (owner: string, name = 'my-mac', enabled = true) => directory.setAddress(owner, name, enabled, now);
         expect(() => set('unpaid')).toThrow();
-        for (const name of ['relay', 'accounts', 'vps', 'webmail', 'm-000000000000', 'xn--foo', 'a.b', 'foo-', 'a'.repeat(33)])
+        for (const name of ['relay', 'accounts', 'vps', 'webmail', 'verify', 'sso', 'official', 'payments', 'm-000000000000', 'xn--foo', 'a.b', 'foo-', 'a'.repeat(33)])
             expect(() => set('alice', name)).toThrow();
         directory.nameAvailable('bob', 'my-mac', now);
         expect(set('alice')).toMatchObject({ origin: null, address: { name: 'my-mac', enabled: true } });
@@ -155,10 +157,15 @@ describe('hosted remote access', () => {
         const verifier = secret();
         const { requestId } = directory.start({ verifierHash: digest(verifier), slug: mac.slug }, now);
         expect(() => directory.approve(requestId, 'bob', now)).toThrow();
-        directory.approve(requestId, 'alice', now);
+        const { returnUrl } = directory.approve(requestId, 'alice', now);
+        const finish = (time = now) => directory.exchange(requestId, verifier, mac.slug, time, undefined, undefined,
+            new URLSearchParams(new URL(returnUrl!).hash.slice(1)).get('approval')!);
+        expect(() => directory.exchange(requestId, verifier, mac.slug, now)).toThrow();
+        expect(() => finish(now + 86400000)).toThrow();
         expect(() => directory.exchange(requestId, secret(), mac.slug, now)).toThrow();
         expect(() => directory.exchange(requestId, verifier, 'other', now)).toThrow();
-        const { cookie } = directory.exchange(requestId, verifier, mac.slug, now);
+        const { cookie } = finish();
+        expect(() => finish()).toThrow();
         if (!cookie) throw Error('Missing cookie');
         const { row } = directory.device(cookie, mac.slug, now);
         expect(() => directory.device(cookie, 'other', now)).toThrow();
@@ -259,6 +266,7 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     mac.renew('private');
     const tenant = directory.origin(mac.slug);
     const handle = toWebHandler(createApp().use(guardTenant(origin, site)).use(defineEventHandler(event => {
+        if (event.path.split('?')[0] === '/or3/portable-frame') return portableFrame(event);
         if (event.path.startsWith('/_plugins/') || event.path.startsWith('/themes/') || event.path.startsWith('/_nuxt/') || event.path === '/manifest.webmanifest') return 'asset';
         if (!event.context.remoteAccessShell) return handler(event);
         return { cookie: event.node.req.headers.cookie, ssrDisabled: event.context.nuxt?.noSSR };
@@ -293,8 +301,11 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     const { requestId } = await start.json();
     expect((await call(origin, api + 'approve', { requestId }, { origin: tenant })).status).toBe(403);
     expect((await call(origin, api + 'approve', { requestId }, { 'x-or3-account-id': 'bob' })).status).toBe(401);
-    expect((await call(origin, api + 'approve', { requestId }, { 'x-or3-account-id': 'alice' })).status).toBe(200);
-    const exchange = await call(tenant, api + 'device/exchange', { requestId, verifier });
+    const approved = await call(origin, api + 'approve', { requestId }, { 'x-or3-account-id': 'alice' });
+    const approvalCode = (url: string) => new URLSearchParams(new URL(url).hash.slice(1)).get('approval');
+    const code = approvalCode((await approved.json()).returnUrl);
+    expect((await call(tenant, api + 'device/exchange', { requestId, verifier, approval: secret() })).status).toBe(403);
+    const exchange = await call(tenant, api + 'device/exchange', { requestId, verifier, approval: code });
     const grant = exchange.headers.get('set-cookie')!;
     expect(grant).toMatch(/^__Host-or3-remote=.*HttpOnly.*Secure.*SameSite=Strict/);
     expect((await call(tenant, api + 'device')).status).toBe(403);
@@ -336,20 +347,38 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     expect((await call(oldAlias, '/')).status).toBe(200);
     expect((await call(tenant, api + 'device', undefined, headers)).status).toBe(200);
     const alias = 'https://my-mac.staging.or3.net';
+    for (const [directoryOrigin, workspace] of [[origin, site], [origin, ''], ['', '']] as const) {
+        const guarded = toWebHandler(createApp().use(guardTenant(directoryOrigin, workspace, 'staging.or3.chat'))
+            .use(defineEventHandler(() => 'Cloud')));
+        const get = (host: string, path: string) => guarded(new Request('https://' + host + path, {
+            headers: { host, 'x-forwarded-proto': 'https' },
+        }));
+        expect(await (await get('staging.or3.chat', '/admin')).text()).toBe('Cloud');
+        expect((await get('127.0.0.1:3000', '/api/ready')).status).toBe(200);
+        for (const host of ['or3.net', 'other.example', new URL(alias).host, new URL(tenant).host]) {
+            for (const path of ['/admin', '/sign-in', '/api/auth/session']) expect((await get(host, path)).status).toBe(404);
+        }
+    }
     const disabled = toWebHandler(createApp().use(guardTenant(origin)).use(defineEventHandler(() => 'Cloud')));
     expect((await disabled(new Request(alias, { headers: {
         host: new URL(alias).host, 'x-forwarded-proto': 'https',
     } }))).status).toBe(404);
     expect((await call(alias, '/admin')).status).toBe(404);
     expect((await call(alias, api + 'device/start', { verifierHash: digest(verifier) }, { origin })).status).toBe(403);
+    const frame = await call(alias, '/or3/portable-frame?v=1');
+    expect(frame.status).toBe(200);
+    expect(frame.headers.get('content-security-policy')).toBe(PORTABLE_FRAME_CSP);
+    expect((await call(alias, '/or3/portable-frame', {})).status).toBe(404);
+    expect((await call(alias, '/or3/portable-frame/extra')).status).toBe(404);
     expect((await call(alias, '/_plugins/host-sdk.mjs')).status).toBe(200);
     for (const path of ['/chat/hello', '/openrouter-callback?code=sample', '/themes/blank.css'])
         expect((await call(alias, path)).status).toBe(200);
     expect((await call(alias, api + 'device', undefined, headers)).status).toBe(403);
     const { requestId: customId } = await (await call(alias, api + 'device/start', { verifierHash: digest(verifier) })).json();
     const approval = await call(origin, api + 'approve', { requestId: customId }, account);
-    expect((await approval.json()).returnUrl).toBe(alias + '/#device=' + customId);
-    const exchangeInput = { requestId: customId, verifier };
+    const deviceRedirect = (await approval.json()).returnUrl;
+    expect(deviceRedirect).toBe(alias + '/#device=' + customId + '&approval=' + approvalCode(deviceRedirect));
+    const exchangeInput = { requestId: customId, verifier, approval: approvalCode(deviceRedirect) };
     expect((await call(tenant, api + 'device/exchange', exchangeInput)).status).toBe(403);
     expect((await call(oldAlias, api + 'device/exchange', exchangeInput)).status).toBe(403);
     const custom = await call(alias, api + 'device/exchange', exchangeInput);

@@ -4,7 +4,7 @@ import { createError } from 'h3';
 import { withdrawStoredMac } from './runtime';
 import type { LinkOffer } from '../../packages/agent-link/src/contract/linking';
 import { makeRoute, readRoute } from '../../packages/agent-link/src/providers/iroh/route';
-import { claimableRemoteName, remoteLabel, validRemoteName, workspaceSite, type EnrollmentRequest, type RemoteSettings, type RenewRequest } from '../../shared/remote-access/hosted';
+import { availableForClaim, claimableRemoteName, remoteLabel, validRemoteName, workspaceSite, type EnrollmentRequest, type RemoteSettings, type RenewRequest } from '../../shared/remote-access/hosted';
 
 export const secret = () => randomBytes(32).toString('base64url');
 export const digest = (value: string) => createHash('sha256').update(value).digest('base64url');
@@ -28,7 +28,7 @@ export interface Binding {
     endpoint: string | null;
     customOrigin: number;
 }
-type Approval = ({ kind: 'mac' } & EnrollmentRequest | { kind: 'device'; slug: string; alias?: string; site?: string; revision: number; verifierHash: string }) &
+type Approval = ({ kind: 'mac' } & EnrollmentRequest | { kind: 'device'; slug: string; alias?: string; site?: string; revision: number; verifierHash: string; approvalHash?: string }) &
     { expiresAt: number; approvedBy?: string; approvedRevision?: number };
 interface Session { slug: string; alias?: string; site?: string; revision: number; expiresAt: number }
 interface RelayEntry extends Session {
@@ -131,7 +131,7 @@ export class RemoteDirectory {
     private checkName(owner: string, name: string) {
         const row = this.byOwner(owner);
         const mine = row && this.address(row.slug);
-        if (!claimableRemoteName(name) && mine?.name !== name) throw createError({ statusCode: 400, statusMessage: 'Choose another name.' });
+        if (!availableForClaim(name) && mine?.name !== name) throw createError({ statusCode: 400, statusMessage: 'Choose another name.' });
         if (mine ? mine.name !== name : this.db.prepare('SELECT 1 FROM remote_mac_addresses WHERE name=?').get(name))
             throw createError({ statusCode: 409, statusMessage: 'Address unavailable.' });
         return row;
@@ -227,14 +227,18 @@ export class RemoteDirectory {
         const item = this.request(requestId, now);
         item.approvedBy = owner;
         item.approvedRevision = this.byOwner(owner)?.revision ?? 0;
-        return item.kind === 'device' ? { approved: true, returnUrl: this.origin(item.alias ?? item.slug, item.site) + '/#device=' + requestId }
-            : { approved: true };
+        if (item.kind === 'mac') return { approved: true };
+        const approval = secret();
+        item.approvalHash = digest(approval);
+        return { approved: true, returnUrl: this.origin(item.alias ?? item.slug, item.site) +
+            '/#device=' + requestId + '&approval=' + approval };
     }
-    exchange(requestId: string, verifier: string, slug: string | null, now: number, alias?: string, site?: string) {
+    exchange(requestId: string, verifier: string, slug: string | null, now: number, alias?: string, site?: string, approval?: string) {
         const item = this.request(requestId, now);
         if (digest(verifier) !== item.verifierHash || (item.kind === 'device' ? item.slug !== slug || item.alias !== alias || item.site !== site : slug !== null)) throw denied();
         const owner = item.approvedBy;
         if (!owner) return { pending: true } as const;
+        if (item.kind === 'device' && (!approval || digest(approval) !== item.approvalHash)) throw denied();
         this.approvals.delete(digest(requestId));
         const planEnd = this.requirePaid(owner, now);
         if (item.kind === 'device') {

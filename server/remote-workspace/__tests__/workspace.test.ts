@@ -319,6 +319,8 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         expect(await memberManifest()).toMatchObject({ trusted: false });
         saveRemotePluginPolicy({ mode: 'selected', selected: ['guest'] });
         expect(await memberManifest()).toMatchObject({ trusted: true });
+        expect(() => saveRemotePluginPolicy({ mode: 'everyone', selected: [] })).toThrow();
+        configureRemoteAdmin({ origin, sharedSince, mode: 'invite_only' });
         saveRemotePluginPolicy({ mode: 'everyone', selected: [] });
         expect(await memberManifest()).toMatchObject({ trusted: true });
         for (const workspaceOrigin of [undefined, 'https://demo.or3.chat', 'https://or3.net', 'https://demo.or3.net.example']) {

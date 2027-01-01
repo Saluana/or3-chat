@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import PlainCard from '~/components/desktop/PlainCard.vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { directory, DirectoryError } from '~/features/remote-access/directory';
-import { claimableRemoteName, type RemoteSettings } from '~~/shared/remote-access/hosted';
+import { availableForClaim, type RemoteSettings } from '~~/shared/remote-access/hosted';
 
 definePageMeta({ layout: false, lockPageProtected: true, lockPageSignInRequired: true });
 const session = useSessionContext({ autoLoad: false });
@@ -65,7 +65,7 @@ watch([name, retry], ([value], _, cleanup) => {
     available.value = hint.value = '';
     canRetry.value = false;
     if (!value || address.value) return;
-    if (!claimableRemoteName(value)) {
+    if (!availableForClaim(value)) {
         hint.value = 'Use 3–32 letters or numbers with single hyphens between them. Some names are reserved.';
         return;
     }

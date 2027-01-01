@@ -11,7 +11,7 @@ If you only gate on the client, a motivated user can hit the server routes direc
 
 ## Trusted plugins on remote Macs
 
-On the Mac, open **Admin → Plugins → Whole site → Remote access**. Trusted plugins run inside the app and can read the contents of a workspace. Review the package before allowing other users to run it.
+On the Mac, open **Admin → Plugins → Whole site → Remote access**. Trusted plugins run inside the app and can read chats and act as the signed-in person. Everyone requires closed or invite-only registration. Members see a notice before sign-in when trusted plugins may run. Review the package before allowing other users to run it.
 
 | Setting | Who can use trusted plugins remotely |
 | --- | --- |

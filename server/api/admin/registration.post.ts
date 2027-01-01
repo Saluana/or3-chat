@@ -1,3 +1,4 @@
+import { readRemotePluginPolicy } from '../../admin/remote-plugins';
 import { remoteAdmin, saveRemoteMode } from '../../admin/remote-registration';
 import { parseAdminInput } from '../../admin/input';
 import { createError, defineEventHandler, readBody, setResponseHeader } from 'h3';
@@ -24,6 +25,9 @@ export default defineEventHandler(async event => {
     if (remoteAdmin()?.saveMode) {
         if (parsed.mode === 'open' && currentMode !== 'open' && !parsed.confirmOpen) {
             throw createError({ statusCode: 400, statusMessage: 'Confirm open registration first.' });
+        }
+        if (parsed.mode === 'open' && readRemotePluginPolicy().mode === 'everyone') {
+            throw createError({ statusCode: 409, statusMessage: 'Limit remote trusted plugins before opening registration.' });
         }
         const savedRevision = await saveRemoteMode(parsed.mode, parsed.expectedRevision);
         return { currentMode: parsed.mode, savedMode: parsed.mode, restartRequired: false,

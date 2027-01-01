@@ -7,7 +7,7 @@
             </UFormField>
         </div>
         <p class="text-sm text-[var(--md-on-surface-variant)]">
-            Trusted plugins run inside the workspace and can read its contents. Isolated plugins keep their existing permissions.
+            Trusted plugins run inside the workspace and can read chats and act as the signed-in user. Isolated plugins keep their existing permissions.
         </p>
         <fieldset v-if="mode === 'selected'" :disabled="saving" class="space-y-2">
             <legend class="mb-2 text-sm font-medium">Allow these accounts in addition to the Mac owner</legend>
@@ -64,9 +64,9 @@ async function save() {
         emit('saved', settings);
         failed.value = false;
         message.value = 'Saved. Reload open workspaces to apply changes.';
-    } catch {
+    } catch (error) {
         failed.value = true;
-        message.value = 'Could not save. Refresh and try again.';
+        message.value = (error as { data?: { statusMessage?: string } })?.data?.statusMessage || 'Could not save. Refresh and try again.';
     } finally {
         saving.value = false;
     }

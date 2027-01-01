@@ -28,6 +28,12 @@ export function claimableRemoteName(name: string) {
     return validRemoteName(name) && !infrastructure.has(name);
 }
 
+// Existing reservations must still resolve when a label is retired from sale.
+const retired = new Set(['verify', 'verification', 'payments', 'payment', 'sso', 'official', 'checkout', 'identity']);
+export function availableForClaim(name: string) {
+    return claimableRemoteName(name) && !retired.has(name);
+}
+
 // The desktop trusts a fixed directory and its paired workspace site. A lease
 // cannot nominate another domain or cross the staging/production boundary.
 export function workspaceSite(directory: string) {

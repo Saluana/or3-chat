@@ -46,6 +46,8 @@ guide when deploying changes.
 
 ## Mac remote access staging
 
+The [private staging edge](../../deploy/remote-access/Caddyfile.staging) serves the workspace wildcards separately from the static site. Device sign-in requires a one-time approval in the return fragment and the verifier from the same browser tab.
+
 Leave `NUXT_PUBLIC_REMOTE_ACCESS_ORIGIN` empty to disable the directory. For a
 staging host it must match the HTTPS origin in `OR3_BILLING_BASE_URL`, without
 a port or trailing slash. Use a single Node process, authenticated OR3 relay
@@ -73,8 +75,11 @@ Macs that send both `x-or3-custom-origin: 1` and `x-or3-workspace-site: 1`
 on renewal advertise the new site. Older builds retain their existing
 addresses. The directory keeps the same binding and account name for both
 sites. Signing in on the new address requires a separate device pairing.
-Clearing the workspace setting returns new links to the directory site
-after renewal.
+For rollback, stop forwarding the workspace wildcard to the app first.
+Clear the workspace setting and restart the hosted process. After renewal
+the Mac advertises directory links again. Keep the host guard deployed and
+verify the static apex and existing links before removing the wildcard.
+Only the exact billing host serves Cloud, even with both settings cleared.
 
 A paid account can reserve one name in Account settings, even before enrollment.
 The billing database stores it in `remote_mac_addresses` against the permanent

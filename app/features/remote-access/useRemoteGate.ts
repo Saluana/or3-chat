@@ -9,14 +9,14 @@ import { authorizeOwner, directory, DirectoryError, finishOwner, type takeFragme
 import { clearGuest, openGuest } from './guest';
 import { forgetOwner, openOwner, type Unlock } from './owner';
 
-type Page = 'connecting' | 'unavailable' | 'private' | 'pair' | 'unlock' | 'member' | 'workspace';
-type Session = SessionPayload & { registrationMode?: 'open' | 'disabled' | 'invite_only' };
+type Page = 'connecting' | 'unavailable' | 'private' | 'waitingForPair' | 'pair' | 'unlock' | 'member' | 'workspace';
+type Session = SessionPayload & { memberPluginNotice?: boolean; registrationMode?: 'open' | 'disabled' | 'invite_only' };
 const checkMs = 15_000;
 
 class WorkspaceDenied extends Error {
     constructor(readonly pairingRequired: boolean) {
         super(pairingRequired
-            ? 'Forget this device, then pair it again with your Mac.'
+            ? 'This pairing is no longer valid. Choose Forget this device here, then Pair a device in Remote access on your Mac.'
             : 'Check that your original personal workspace is active on the Mac and has no other members.');
     }
 }
@@ -40,6 +40,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     const inviteRecovery = ref<'offer' | 'signin'>();
     const creating = computed(() => signup.value && inviteRecovery.value !== 'signin');
     const returning = computed(() => invited.value && !signup.value && inviteRecovery.value !== 'signin');
+    const pluginNotice = ref(false);
     const allowRegistration = ref(false);
     let formRevision = 0;
     watch([email, password, newPassword], () => { ++formRevision; }, { flush: 'sync' });
@@ -79,7 +80,8 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         shouldRetry = true;
         clearTimeout(timer);
         if (document.hidden || ending || navigator.onLine === false) return;
-        const delay = RECONNECT_MS[Math.min(++attempts, RECONNECT_MS.length - 1)];
+        const backoff = RECONNECT_MS[Math.min(++attempts, RECONNECT_MS.length - 1)];
+        const delay = page.value === 'waitingForPair' ? 3000 : backoff;
         // The network can drop during backoff. Use the same checks as a foreground wake.
         timer = setTimeout(resume, delay);
     }
@@ -111,18 +113,37 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
                 return;
             }
             if (error.code === 'offer_unavailable') {
-                problem.value = 'On your Mac, open Remote access and choose Pair a device.';
+                page.value = 'waitingForPair';
+                problem.value = '';
                 return retry();
             }
-            if (['removed', 'link_refused', 'blocked', 'code_mismatch', 'remote_off', 'offer_expired'].includes(error.code)) {
+            const guidance: Partial<Record<LinkError['code'], string>> = {
+                removed: 'This browser’s pairing is no longer valid. Choose Forget this device here, then Pair a device in Remote access on your Mac.',
+                blocked: 'Too many incorrect PINs. In Remote access on your Mac, remove only this browser. Then choose Forget this device here and pair again.',
+                offer_expired: 'The pairing code expired. In Remote access on your Mac, choose Pair a device again, then try again here.',
+                link_refused: 'Pairing wasn’t approved. Choose Pair a device on your Mac and try again. Only approve if both codes match.',
+                code_mismatch: 'The codes didn’t match. Cancel pairing on your Mac and start again with a new code.',
+                remote_off: 'Open Remote access in OR3 Settings on your Mac. Turn it on for this server, then try again.',
+                version_unsupported: 'Update OR3 on your Mac, then reload this page.',
+            };
+            const message = guidance[error.code];
+            if (message) {
                 needsPairing.value = error.code === 'removed' || error.code === 'blocked';
-                problem.value = error.message;
+                problem.value = message;
                 return;
             }
         }
+        if (error instanceof DirectoryError && error.status === 404) {
+            problem.value = 'This address is unavailable. Open Remote access on your Mac and copy the current link.';
+            return;
+        }
+        if (error instanceof DirectoryError && error.status === 429) {
+            problem.value = 'Too many attempts. Wait a minute, then try again.';
+            return;
+        }
         if (error instanceof DirectoryError && [400, 403].includes(error.status)) {
             page.value = 'private';
-            problem.value = 'Sign in with the account connected to this Mac.';
+            problem.value = 'Sign in again with the OR3 account connected to this Mac. Finish approval in this browser tab.';
             return;
         }
         problem.value = navigator.onLine === false
@@ -230,6 +251,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     async function member(session: Session, signal: AbortSignal) {
         if (liveAccount) return void end();
         problem.value = '';
+        pluginNotice.value = session.memberPluginNotice === true;
         allowRegistration.value = session.registrationMode === 'open';
         invited.value = signup.value = false;
         inviteRecovery.value = undefined;
@@ -373,7 +395,9 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
                 // A lost one-use approval reply must not route an owner into
                 // member registration when the next device check has no cookie.
                 if (!fragment.invite) role = 'owner';
-                await finishOwner(id, signal);
+                const approval = fragment.approval;
+                fragment.approval = null;
+                await finishOwner(id, approval, signal);
             }
             let device: RemoteDevice | undefined;
             if (role !== 'member' && !fragment.invite && location.hash !== '#signed-out') {
@@ -463,7 +487,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     });
 
     return {
-        page, elsewhere, needsPairing, problem, busy, connecting, code, connectedOwner, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
+        page, elsewhere, needsPairing, problem, busy, connecting, code, connectedOwner, challenge, usePin, pin, signup, invited, allowRegistration, pluginNotice, email, password, newPassword,
         connect: () => connect(), canCheckSharing, checkSharing: () => connect('manual'),
         owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
     };

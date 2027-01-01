@@ -5,7 +5,7 @@ import { workspaceChannel, type Dispatch } from '../../shared/remote-access/work
 import { hasSharingSpace, remoteAdmin } from '../admin/remote-registration';
 import { localSession } from './loopback';
 import { allowed, canRegisterMember, checkIdentity, invitation, MemberInvitationRequired, startOwner, type Identity, type WorkspaceAccess } from './identity';
-import { allowRemoteTrustedPlugins } from '../admin/remote-plugins';
+import { allowRemoteTrustedPlugins, memberPluginNotice } from '../admin/remote-plugins';
 import { fileHandles, jsonOperation } from './operations';
 
 type Client = {
@@ -141,7 +141,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             }
             if (op === 'session.read') {
                 if (access.role === 'member' && !client.identity) {
-                    return Response.json({ session: null, appAccessAllowed: false, registrationMode: remoteAdmin()?.mode ?? 'invite_only' });
+                    return Response.json({ session: null, appAccessAllowed: false, memberPluginNotice: memberPluginNotice(access), registrationMode: remoteAdmin()?.mode ?? 'invite_only' });
                 }
                 return await session(signal);
             }

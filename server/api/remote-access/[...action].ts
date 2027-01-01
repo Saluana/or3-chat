@@ -92,8 +92,8 @@ export default defineEventHandler(async event => {
                 return directory.start({ verifierHash, slug, alias, site }, Date.now());
             }
             case 'POST device/exchange': {
-                const { requestId, verifier } = parse(exchange);
-                const result = directory.exchange(requestId, verifier, slug, Date.now(), alias, site);
+                const { requestId, verifier, approval } = parse(exchange.extend({ approval: secret }));
+                const result = directory.exchange(requestId, verifier, slug, Date.now(), alias, site, approval);
                 if (result.pending) return result;
                 if (!result.cookie) throw denied();
                 setCookie(event, cookieName, result.cookie, { ...cookieOptions, maxAge: SESSION / 1000 });

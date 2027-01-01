@@ -8,6 +8,7 @@ import { forgetOwner, openOwner } from '~/features/remote-access/owner';
 import { useRemoteGate } from '~/features/remote-access/useRemoteGate';
 import { remoteRequest, setRemoteTransport } from '~/utils/remote-access';
 import { askPasskey, canUsePasskey } from '~~/packages/agent-link/src/secure/passkey';
+import { LinkError } from '~~/packages/agent-link/src/contract';
 import { MemoryNetwork } from '~~/packages/agent-link/test-kit/memory';
 import { workspaceChannel } from '~~/shared/remote-access/workspace';
 import { openGuest } from '~/features/remote-access/guest';
@@ -139,7 +140,7 @@ async function startGate(invite: string | null = null, device: string | null = n
     const ready = vi.fn(), cleanup = vi.fn();
     let gate!: ReturnType<typeof useRemoteGate>;
     const wrapper = mount({ setup() {
-        gate = useRemoteGate({ invite, device }, ready, cleanup);
+        gate = useRemoteGate({ invite, device, approval: device ? 'c'.repeat(43) : null }, ready, cleanup);
         return () => null;
     } });
     await flushPromises();
@@ -363,6 +364,32 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
     }
 });
 
+it('waits for a pairing offer without showing an error or requiring another sign-in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openOwner).mockRejectedValueOnce(new LinkError('offer_unavailable')).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate();
+    expect(gate.page.value).toBe('waitingForPair');
+    expect(gate.problem.value).toBe('');
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(ready).toHaveBeenCalledOnce();
+});
+
+it.each([
+    ['offer_expired', 'Pair a device', false],
+    ['removed', 'Forget this device', true],
+    ['blocked', 'incorrect PINs', true],
+    ['code_mismatch', 'new code', false],
+] as const)('shows a specific recovery action for %s', async (code, guidance, reset) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openOwner).mockRejectedValueOnce(new LinkError(code));
+    const { gate } = await startGate();
+    expect(gate.problem.value).toContain(guidance);
+    expect(gate.needsPairing.value).toBe(reset);
+    expect(forgetOwner).not.toHaveBeenCalled();
+});
+
 it('refreshes an expired Mac route without asking the owner to forget a paired device', async () => {
     const actual = await vi.importActual<typeof import('~/features/remote-access/owner')>('~/features/remote-access/owner');
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(host))
@@ -433,7 +460,7 @@ it.each(['wake', 'manual'])('finds member sign-in when a sleeping Mac starts sha
     vi.mocked(openGuest).mockResolvedValueOnce(pipe());
     vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }));
     const gate = mount(RemoteGate, { props: {
-        fragment: { invite: null, device: null }, ready: vi.fn(), cleanup: vi.fn(), workspaceReady: () => true,
+        fragment: { invite: null, device: null, approval: null }, ready: vi.fn(), cleanup: vi.fn(), workspaceReady: () => true,
     } });
     await flushPromises();
     expect(gate.text()).toContain('Sign in with OR3');
@@ -470,7 +497,7 @@ it.each([
         .mockResolvedValueOnce(enrolled ? Response.json(session)
             : Response.json({ clientDiscarded: true, invitationRequired: true }, { status: 403 }));
     const gate = mount(RemoteGate, { attachTo: document.body, props: {
-        fragment: { invite: 'ABCD2345', device: null }, ready, cleanup: vi.fn(), workspaceReady: () => true,
+        fragment: { invite: 'ABCD2345', device: null, approval: null }, ready, cleanup: vi.fn(), workspaceReady: () => true,
     } });
     await flushPromises();
     await gate.get('#password').setValue('first password');
@@ -622,7 +649,7 @@ it.each(['setup', 'unsupported', 'locked'])('keeps remote PIN setup reversible o
     });
     vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
     const gate = mount(RemoteGate, { attachTo: document.body, props: {
-        fragment: { invite: null, device: null }, ready, cleanup: vi.fn(), workspaceReady: () => true,
+        fragment: { invite: null, device: null, approval: null }, ready, cleanup: vi.fn(), workspaceReady: () => true,
     } });
     await flushPromises();
     const button = (label: string) => gate.findAll('button').find(item => item.text() === label);
@@ -657,7 +684,7 @@ it('keeps a recoverable screen after saving a PIN until the first workspace rend
     });
     vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
     const gate = mount(RemoteGate, { attachTo: document.body, props: {
-        fragment: { invite: null, device: null }, ready, cleanup: vi.fn(), workspaceReady: () => rendered.value,
+        fragment: { invite: null, device: null, approval: null }, ready, cleanup: vi.fn(), workspaceReady: () => rendered.value,
     } });
     await flushPromises();
     await gate.get('#pin').setValue('123456');

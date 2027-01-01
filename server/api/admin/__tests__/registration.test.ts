@@ -63,6 +63,8 @@ describe('admin registration settings', () => {
         const { configureRemoteAdmin } = await import('../../../admin/remote-registration');
         vi.stubEnv('OR3_MAC_MANAGED_LOCAL', 'true');
         vi.stubEnv('OR3_STORAGE_FS_ROOT', fixture.directory);
+        vi.stubEnv('OR3_ADMIN_DATA_DIR', fixture.directory);
+        const { saveRemotePluginPolicy } = await import('../../../admin/remote-plugins');
         const saveMode = vi.fn();
         try {
             fixture.supported = false;
@@ -73,6 +75,9 @@ describe('admin registration settings', () => {
             fixture.readBody.mockResolvedValue(body);
             await expect(saveSettings({} as any)).rejects.toMatchObject({ statusCode: 400 });
             fixture.readBody.mockResolvedValue({ ...body, confirmOpen: true });
+            saveRemotePluginPolicy({ mode: 'everyone', selected: [] });
+            await expect(saveSettings({} as any)).rejects.toMatchObject({ statusCode: 409 });
+            saveRemotePluginPolicy({ mode: 'owner', selected: [] });
             await expect(saveSettings({} as any)).resolves.toMatchObject({ currentMode: 'open', restartRequired: false });
             await expect(saveSettings({} as any)).rejects.toMatchObject({ statusCode: 409 });
             expect(saveMode).toHaveBeenCalledExactlyOnceWith('open');

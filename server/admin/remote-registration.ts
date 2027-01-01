@@ -8,6 +8,7 @@ type RemoteAdmin = {
     inviteOrigin?: () => string;
     sharedSince: number;
     mode: Mode;
+    opening?: boolean;
     saveMode?: (mode: Mode) => Promise<void>;
 };
 let current: (RemoteAdmin & { revision: string }) | null = null;
@@ -40,7 +41,9 @@ export async function saveRemoteMode(mode: Mode, revision: string) {
     const next = randomUUID();
     before.revision = next;
     before.mode = 'disabled';
-    await before.saveMode(mode);
+    before.opening = mode === 'open';
+    try { await before.saveMode(mode); }
+    finally { before.opening = false; }
     if (before !== current || before.revision !== next) throw createError({ statusCode: 409 });
     before.mode = mode;
     return before.revision;
