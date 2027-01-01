@@ -19,7 +19,7 @@ import { SqliteBackgroundJobProvider } from '~~/node_modules/or3-provider-sqlite
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
@@ -457,6 +457,35 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         await response.text();
         expect.soft(response.status).toBe(status);
         expect((await memoryJobProvider.getJob(jobId, 'former-member'))?.status).toBe(status === 200 ? 'aborted' : 'streaming');
+    });
+
+    // The body limit must hold before sign-in, over the Node stream production uses.
+    it('refuses an oversized admission-abort body without waiting for it or checking the session', async () => {
+        identity.session = { ...identity.session, authenticated: false };
+        const app = h3.createApp().use(h3.createRouter()
+            .post('/api/jobs/admission-abort', (await import('../admission-abort.post')).default));
+        const server = createServer(h3.toNodeListener(app));
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const { port } = server.address() as AddressInfo;
+        const post = (body: string, { headers = {}, finish = true } = {}) => new Promise<number>((resolve, reject) => {
+            const upload = httpRequest({ host: '127.0.0.1', port, method: 'POST', path: '/api/jobs/admission-abort',
+                headers: { origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json',
+                    'x-or3-cloud-intent': 'mutation', ...headers },
+            }, (response) => { response.resume(); resolve(response.statusCode!); upload.destroy(); });
+            upload.on('error', reject);
+            upload.write(body);
+            if (finish) upload.end();
+        });
+        try {
+            const valid = { admissionId, workspaceId: 'revoked-workspace' };
+            expect(await post('{', { headers: { 'content-length': String(64 * 1024 * 1024) }, finish: false })).toBe(413);
+            expect(await post(JSON.stringify({ ...valid, ignored: 'a'.repeat(8 * 1024) }), { finish: false })).toBe(413);
+            expect(await post(JSON.stringify(valid))).toBe(401);
+            expect(await post('{')).toBe(400);
+        } finally {
+            server.closeAllConnections();
+            server.close();
+        }
     });
 
     it.each(['status', 'stream'] as const)('preserves %s access after switching active workspaces', async (endpoint) => {

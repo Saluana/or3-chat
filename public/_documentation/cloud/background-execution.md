@@ -312,7 +312,9 @@ continue, but new model work is not claimed.
 ### Cancelling before the job ID exists
 
 `POST /api/jobs/admission-abort` accepts `{ admissionId, workspaceId }`; the browser
-captures the originating workspace when admission begins. Current write membership
+captures the originating workspace when admission begins. The body may be at most
+8 KiB; a larger one is refused with `413` before the session is checked, so the
+rest is never held in memory. Current write membership
 in that workspace is required. The server binds the provider's idempotency key to
 the authenticated user, workspace, and opaque admission ID, so cancellation and
 duplicate admission cannot collide across users or workspaces. Providers implement
