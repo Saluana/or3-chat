@@ -20,9 +20,10 @@ function record(value: unknown): value is Record<string, unknown> {
 export function jsonOperation(op: WorkspaceOp, data: unknown, hints: WorkspaceHints, identity: Identity): LocalOperation | undefined {
     const { user, workspace } = identity;
     if (!record(data) || (hints.user !== undefined && hints.user !== user)) return;
-    if (op === 'file.policy') {
+    if (op === 'file.policy' || op === 'chat.limits') {
         if (data.workspaceId !== workspace) return;
-        return { method: 'GET', path: '/api/storage/policy?workspaceId=' + encodeURIComponent(workspace) };
+        const path = op === 'file.policy' ? '/api/storage/policy' : '/api/chat/limits';
+        return { method: 'GET', path: path + '?workspaceId=' + encodeURIComponent(workspace) };
     }
     const path = routes[op];
     if (!path) return;

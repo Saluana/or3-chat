@@ -96,7 +96,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
         return Response.json({
             session: { ...payload.session, deploymentAdmin: false }, appAccessAllowed: true,
             secretStoreEnabled: payload.secretStoreEnabled, workspaceItemCapability: payload.workspaceItemCapability,
-            explorerCapability: payload.explorerCapability,
+            explorerCapability: payload.explorerCapability, supportsChatLimits: true,
         });
     };
     const resolveInvitation = async (code: unknown, signal: AbortSignal) => {

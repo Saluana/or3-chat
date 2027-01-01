@@ -13,7 +13,7 @@ export const remoteSyncTables = ['threads', 'messages', 'projects', 'posts', 'fi
 export const operations = [
     'session.read', 'session.end', 'auth.signin', 'auth.signup', 'auth.invite',
     'sync.pull', 'sync.push', 'sync.snapshot', 'sync.ack',
-    'chat.stream', 'router.models', 'router.credentials', 'openai.models', 'openai.credentials',
+    'chat.limits', 'chat.stream', 'router.models', 'router.credentials', 'openai.models', 'openai.credentials',
     'file.policy', 'file.chatReferences', 'file.presignUpload', 'file.presignDownload', 'file.commit', 'file.delete', 'file.upload', 'file.download',
 ] as const;
 export type WorkspaceOp = typeof operations[number];

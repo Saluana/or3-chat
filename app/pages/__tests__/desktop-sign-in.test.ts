@@ -326,6 +326,9 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
         const { gate, ready, wrapper } = await startGate();
         await vi.waitFor(() => expect(gate.page.value).toBe('workspace'));
         expect(transport.isRemoteWorkspacePaused()).toBe(false);
+        // A pre-limits Mac must not receive an unknown op and disconnect before the first send.
+        const limits = await transport.workspaceFetch('/api/chat/limits?workspaceId=w');
+        expect(await limits.json()).toEqual({ toolIterations: 1, generatedImages: 0 });
         const reconnect = gate.connect();
         await checking.promise;
         expect(transport.isRemoteWorkspacePaused()).toBe(true);

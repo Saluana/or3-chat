@@ -87,7 +87,11 @@ The custom link opens your generated address in the browser. Your existing links
 
 After **Allow**, the Mac shows pairing progress until your device appears under **Your devices**. If the first page takes a while after unlocking, choose **Reload workspace** when it appears. You can keep the pairing.
 
-In the remote browser, choose **Connect with OpenRouter** and authorize in the same tab. Unlock the workspace again if asked. The Mac saves the key for your account. Only connect to a Mac you trust. Use the Mac app itself to open local agents. Changes to unrelated AI preferences leave the Mac’s Agents setting alone.
+In the remote browser, choose **Connect with OpenRouter** and authorize in the same tab. Unlock the workspace again if asked. The Mac saves the key for your account. Only connect to a Mac you trust.
+
+Remote chat uses the chat limits set on your Mac. With an older preview that can’t share these limits, you can still send text. Update the Mac app to save generated images.
+
+Use the Mac app itself to open local agents. Changes to unrelated AI preferences leave the Mac’s Agents setting alone.
 
 Both copy actions show **Copied** when the clipboard is ready. **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
 

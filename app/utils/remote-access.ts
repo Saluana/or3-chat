@@ -7,6 +7,7 @@ export type { WorkspaceOp };
 let current: ReturnType<typeof workspaceChannel> | undefined;
 let authenticated = false;
 let workspaceReady = false;
+let supportsChatLimits = false;
 let remote = false;
 
 export function isRemoteAccess(): boolean {
@@ -25,6 +26,7 @@ export function isRemoteWorkspacePaused() {
 
 export function setRemoteTransport(pipe: MessagePipe | null) {
     workspaceReady = false;
+    supportsChatLimits = false;
     const last = current;
     current = pipe ? workspaceChannel(pipe) : undefined;
     last?.close();
@@ -47,9 +49,10 @@ export async function remoteRequest(op: WorkspaceOp, input: unknown, signal?: Ab
     }
     if (op === 'session.read' || op === 'auth.signin' || op === 'auth.signup') {
         if (res.ok) {
-            const result = await res.clone().json() as { session?: { authenticated?: boolean } };
+            const result = await res.clone().json() as { session?: { authenticated?: boolean }; supportsChatLimits?: boolean };
             if (channel !== current) throw new TypeError('The Mac connection changed.');
             authenticated = !!result.session?.authenticated;
+            supportsChatLimits = result.supportsChatLimits === true;
         }
     }
     if ((authenticated && res.status === 401 && op === 'session.read') || op === 'session.end') {
@@ -62,7 +65,7 @@ export async function remoteRequest(op: WorkspaceOp, input: unknown, signal?: Ab
 const routes: Record<string, WorkspaceOp> = {
     '/api/sync/pull': 'sync.pull', '/api/sync/push': 'sync.push',
     '/api/sync/snapshot': 'sync.snapshot', '/api/sync/update-cursor': 'sync.ack',
-    '/api/openrouter/stream': 'chat.stream', '/api/openrouter/models': 'router.models',
+    '/api/chat/limits': 'chat.limits', '/api/openrouter/stream': 'chat.stream', '/api/openrouter/models': 'router.models',
     '/api/openrouter/credentials': 'router.credentials', '/api/openai/models': 'openai.models',
     '/api/openai/credentials': 'openai.credentials', '/api/storage/policy': 'file.policy',
     '/api/storage/chat-attachment-capability': 'file.chatReferences',
@@ -78,6 +81,11 @@ export async function workspaceFetch(input: RequestInfo | URL, init: RequestInit
     const url = new URL(String(input), location.origin);
     const op = routes[url.pathname];
     if (!op || url.origin !== location.origin) throw new TypeError('Unavailable on a remote workspace.');
+    // Older hosts close the entire pipe on unknown operations. Allow a single
+    // text turn without saving generated images until the Mac is updated.
+    if (op === 'chat.limits' && !supportsChatLimits) {
+        return Response.json({ toolIterations: 1, generatedImages: 0 });
+    }
     const headers = new Headers(init.headers);
     const hints: WorkspaceHints = {
         account: headers.get('x-or3-account') ?? undefined,
@@ -87,7 +95,7 @@ export async function workspaceFetch(input: RequestInfo | URL, init: RequestInit
     if (op === 'file.upload' || op === 'file.download') hints.file = url.searchParams.get('handle') ?? '';
     const payload: unknown = op === 'file.download'
         ? { ranges: true, range: headers.get('range'), validator: headers.get('if-range') }
-        : op === 'file.policy' ? { workspaceId: url.searchParams.get('workspaceId') }
+        : op === 'file.policy' || op === 'chat.limits' ? { workspaceId: url.searchParams.get('workspaceId') }
         : typeof init.body === 'string' ? JSON.parse(init.body) : init.body ?? {};
     if (op === 'file.upload' && !(payload instanceof Blob)) throw new TypeError('Invalid file.');
     return remoteRequest(op, payload, init.signal ?? undefined, hints);

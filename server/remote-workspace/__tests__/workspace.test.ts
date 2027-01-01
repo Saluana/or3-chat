@@ -151,6 +151,9 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
     let afterChange: (() => void) | undefined;
     const app = createApp().use(middleware).use(defineEventHandler(async event => {
         if (!event.context.remoteWorkspace) return { error: true };
+        if (event.method === 'GET' && event.path === '/api/chat/limits?workspaceId=workspace-owner') {
+            return { toolIterations: 4, generatedImages: 2 };
+        }
         if (event.path === '/api/basic-auth/register' || event.path === '/api/basic-auth/sign-in') {
             const { email } = await readBody(event);
             setCookie(event, 'sid', email.split('@')[0]);
@@ -222,6 +225,9 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         const member = await connect('member');
         expect(await owner.read()).toMatchObject({ session: { user: { id: 'owner' }, deploymentAdmin: false } });
         owner.confirm?.();
+        const limits = await workspaceFetch('/api/chat/limits?workspaceId=workspace-owner');
+        expect(await limits.json()).toEqual({ toolIterations: 4, generatedImages: 2 });
+        expect((await workspaceFetch('/api/chat/limits?workspaceId=workspace-guest')).status).toBe(403);
         const grant = async () => {
             const response = await owner.client.request('file.presignDownload', { workspace_id: 'workspace-owner' });
             const { url } = await response.json() as { url: string };
