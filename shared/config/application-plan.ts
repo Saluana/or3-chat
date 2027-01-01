@@ -66,6 +66,19 @@ export function buildApplicationPlan(input: {
         effectiveSsrAuthEnabled && env.OR3_CONNECT_ENABLED === 'true';
     const connectProvider =
         env.OR3_CONNECT_PROVIDER?.trim() || or3CloudConfig.sync.provider;
+    // These stores reference canonical OR3 memberships in the same database.
+    if (requestedConnectEnabled && connectProvider === 'postgresql' && or3CloudConfig.sync.provider !== 'postgresql') {
+        errors.push('OR3_CONNECT_PROVIDER=postgresql requires the PostgreSQL workspace database.');
+    }
+    if (effectiveSsrAuthEnabled && or3CloudConfig.limits?.enabled &&
+        or3CloudConfig.limits.storageProvider === 'postgresql' && or3CloudConfig.sync.provider !== 'postgresql') {
+        errors.push('OR3_LIMITS_STORAGE_PROVIDER=postgresql requires the PostgreSQL workspace database.');
+    }
+    if (effectiveBackgroundEnabled && or3CloudConfig.backgroundStreaming?.storageProvider === 'postgresql' &&
+        (!effectiveSyncEnabled || or3CloudConfig.sync.provider !== 'postgresql')) {
+        errors.push('PostgreSQL background jobs require enabled PostgreSQL sync.');
+    }
+    if (errors.length) return { ok: false as const, errors };
     const connectRelayProvider =
         env.OR3_CONNECT_RELAY_PROVIDER?.trim() || 'cloudflare';
     const strictConnectConfig = resolveStrictMode({ env });

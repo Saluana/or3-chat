@@ -304,6 +304,25 @@ describe('normalized application plan', () => {
             now: 0,
         };
     }
+    it('requires canonical PostgreSQL membership for PostgreSQL jobs and Connect', async () => {
+        const { buildApplicationPlan } = await import('../../shared/config/application-plan');
+        const input = await inputs({
+            SSR_AUTH_ENABLED: 'true', OR3_AUTH_PROVIDER: 'basic-auth', OR3_SYNC_PROVIDER: 'sqlite',
+            OR3_CLOUD_STORAGE_ENABLED: 'false', OR3_CONNECT_ENABLED: 'true', OR3_CONNECT_PROVIDER: 'postgresql',
+            OR3_BACKGROUND_STREAMING_ENABLED: 'true', OR3_BACKGROUND_STREAMING_PROVIDER: 'postgresql',
+            OR3_BACKGROUND_ENCRYPTION_KEY: 'x'.repeat(32),
+        });
+        for (const id of ['basic-auth', 'sqlite', 'supabase']) {
+            input.modules.set(`or3-provider-${id}/nuxt`, { ok: true, entry: `/fixture/${id}.mjs` });
+        }
+        const result = buildApplicationPlan(input);
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+            expect(result.errors.join()).toContain('PostgreSQL background jobs');
+            expect(result.errors.join()).toContain('OR3_CONNECT_PROVIDER=postgresql');
+        }
+    });
+
     it('fails requested auth with no store module even when sync transfer is disabled', async () => {
         const { buildApplicationPlan } =
             await import('../../shared/config/application-plan');

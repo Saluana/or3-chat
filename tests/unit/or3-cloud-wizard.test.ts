@@ -29,7 +29,8 @@ import {
     restoreWizardRollbackSnapshots,
 } from '../../shared/cloud/wizard/deploy-rollback';
 import { createCleanWizardDeployEnv } from '../../shared/cloud/wizard/runtime-env';
-import { buildRedactedSummary, validateAnswers } from '../../shared/cloud/wizard/validation';
+import { buildRedactedSummary, sanitizeAnswersForSession, validateAnswers } from '../../shared/cloud/wizard/validation';
+import { ENV_KEY_CONTRACT } from '../../shared/cloud/env-contract';
 import { QUALIFIED_PROVIDER_VERSIONS } from '../../shared/cloud/wizard/provider-versions';
 import type { WizardAnswers, WizardStep } from '../../shared/cloud/wizard/types';
 import { writeEnvFileDetailed } from '../../server/admin/config/env-file';
@@ -88,6 +89,125 @@ describe('or3 cloud wizard validation', () => {
             fsRoot: '/opt/or3/.data/or3-storage',
             packageManager: 'npm',
         });
+    });
+
+    it('derives only selected local roles and keeps database credentials out of reviews and presets', () => {
+        const local = {
+            ...validRecommendedAnswers(),
+            wizardMode: 'custom' as const,
+            postgresDatabaseUrl: 'postgresql://postgres:fixture-db@127.0.0.1:58372/postgres',
+            supabaseUrl: 'http://127.0.0.1:58371',
+            supabaseAnonKey: 'fixture-anon',
+            supabaseServiceRoleKey: 'fixture-service',
+            supabaseBucket: 'private-files',
+        };
+        for (let mask = 0; mask < 8; mask++) {
+            const auth = Boolean(mask & 1);
+            const database = Boolean(mask & 2);
+            const storage = Boolean(mask & 4);
+            const answers: WizardAnswers = {
+                ...local,
+                authProvider: auth ? 'supabase' : 'basic-auth',
+                syncProvider: database ? 'postgresql' : 'sqlite',
+                storageProvider: storage ? 'supabase' : 'fs',
+            };
+            const result = validateAnswers(answers);
+            expect(result.errors).toEqual([]);
+            const { env, providerModules } = result.derived;
+            const updates = deriveWizardOwnedEnvUpdates(env);
+            expect(updates.OR3_POSTGRES_DATABASE_URL).toBe(database ? local.postgresDatabaseUrl : null);
+            expect(updates.OR3_SUPABASE_URL).toBe(auth || storage ? local.supabaseUrl : null);
+            expect(updates.OR3_SUPABASE_ANON_KEY).toBe(auth ? local.supabaseAnonKey : null);
+            expect(updates.OR3_SUPABASE_SERVICE_ROLE_KEY).toBe(storage ? local.supabaseServiceRoleKey : null);
+            expect(updates.OR3_SUPABASE_BUCKET).toBe(storage ? local.supabaseBucket : null);
+            expect(providerModules.filter(id => id === 'or3-provider-supabase/nuxt')).toHaveLength(mask ? 1 : 0);
+            const visible = getWizardSteps(answers).flatMap(step => visibleFieldKeys(step, answers));
+            expect(visible.filter(key => key === 'supabaseUrl')).toHaveLength(auth || storage ? 1 : 0);
+            expect(buildRedactedSummary(answers)).not.toContain('fixture-');
+        }
+        expect(ENV_KEY_CONTRACT.OR3_POSTGRES_DATABASE_URL).toMatchObject({ secret: true, adminWritable: false });
+        expect(JSON.stringify(sanitizeAnswersForSession(local, false))).not.toContain('fixture-');
+        const workspaceOnly = {
+            ...validRecommendedAnswers(), syncEnabled: false, storageEnabled: false,
+            syncProvider: 'postgresql' as const, postgresDatabaseUrl: local.postgresDatabaseUrl,
+            storageProvider: 'supabase' as const,
+        };
+        expect(validateAnswers(workspaceOnly).errors).toEqual([]);
+        const { env } = deriveEnvFromAnswers(workspaceOnly);
+        expect(env.OR3_POSTGRES_DATABASE_URL).toBe(local.postgresDatabaseUrl);
+        const prefilled = createDefaultAnswers({ instanceDir: '/tmp/or3', existingEnv: env });
+        expect(prefilled).toMatchObject({ syncProvider: 'postgresql', postgresDatabaseUrl: local.postgresDatabaseUrl });
+        expect(deriveEnvFromAnswers({ ...workspaceOnly, connectEnabled: true }).env.OR3_CONNECT_PROVIDER)
+            .toBe('postgresql');
+        expect(validateAnswers({ ...workspaceOnly, postgresDatabaseUrl: 'postgres://remote.invalid/db' })
+            .issues).toContainEqual(expect.objectContaining({ stepId: 'provider-sync', field: 'postgresDatabaseUrl' }));
+    });
+
+    it('requires explicit, independent TLS selections and keeps provider options scoped', () => {
+        const answers: WizardAnswers = {
+            ...validRecommendedAnswers(), wizardMode: 'custom', authProvider: 'supabase',
+            syncProvider: 'postgresql', storageProvider: 'supabase', storageEnabled: true,
+            postgresDatabaseUrl: 'postgresql://user:synthetic@db.example.test/app',
+            supabaseUrl: 'https://api.example.test', supabaseAnonKey: 'anon',
+            supabaseBucket: 'private', supabaseServiceRoleKey: 'service',
+            supabaseOAuthProviders: 'google,github', supabaseStorageTransfers: 'direct',
+            allAdvancedEnabled: true, limitsEnabled: true, limitsStorageProvider: 'postgresql',
+        };
+        expect(validateAnswers(answers).errors.join()).toContain('OR3_POSTGRES_DATABASE_URL');
+        answers.postgresConnection = 'tls';
+        expect(validateAnswers(answers).errors.join()).toContain('OR3_SUPABASE_URL');
+        answers.supabaseConnection = 'tls';
+        expect(validateAnswers(answers).errors).toEqual([]);
+        expect(deriveEnvFromAnswers(answers).env).toMatchObject({
+            OR3_SUPABASE_CONNECTION: 'tls', OR3_POSTGRES_CONNECTION: 'tls',
+            OR3_SUPABASE_OAUTH_PROVIDERS: 'google,github', OR3_SUPABASE_STORAGE_TRANSFERS: 'direct',
+        });
+        for (const api of ['http://api.example.test', 'https://u:p@api.example.test', 'https://api.example.test/redirect']) {
+            expect(validateAnswers({ ...answers, supabaseUrl: api }).errors.join()).toContain('OR3_SUPABASE_URL');
+        }
+        expect(validateAnswers({ ...answers, postgresDatabaseUrl: answers.postgresDatabaseUrl + '?sslmode=disable' })
+            .errors.join()).toContain('OR3_POSTGRES_DATABASE_URL');
+        expect(validateAnswers({ ...answers, syncProvider: 'sqlite' }).errors.join()).toContain('OR3_LIMITS_STORAGE_PROVIDER');
+        const { env } = deriveEnvFromAnswers({ ...answers, authProvider: 'basic-auth', storageEnabled: false });
+        expect(Object.keys(env).filter(key => key.startsWith('OR3_SUPABASE_'))).toEqual([]);
+    });
+
+    it('pins the optional package outside Docker and preserves explicit sibling builds', async () => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'or3-local-provider-'));
+        try {
+            const answers: WizardAnswers = {
+                ...validRecommendedAnswers(), instanceDir: resolve(dir, 'chat'),
+                wizardMode: 'custom', authProvider: 'supabase', syncProvider: 'postgresql',
+                storageProvider: 'supabase',
+            };
+            const docker = { ...answers, deploymentTarget: 'docker' as const };
+            const fields = getStepById(getWizardSteps(docker), 'providers').fields;
+            const options = fields.flatMap(field => field.options?.map(option => option.value) ?? []);
+            expect(options).not.toContain('postgresql');
+            expect(options).not.toContain('supabase');
+            expect(validateAnswers(docker).errors.join()).toContain('source installation');
+            expect(validateAnswers(answers).issues.map(issue => issue.field)).toEqual(expect.arrayContaining([
+                'supabaseUrl', 'supabaseAnonKey', 'supabaseServiceRoleKey', 'supabaseBucket', 'postgresDatabaseUrl',
+            ]));
+            const name = 'or3-provider-supabase';
+            const registry = createDependencyInstallPlan(answers);
+            expect(registry.packages).toEqual([name]);
+            expect(registry.commands.bun).toBe('bun add or3-provider-supabase@0.1.0');
+            expect(registry.commands.npm).toBe('npm install or3-provider-supabase@0.1.0');
+            await mkdir(resolve(dir, name));
+            expect(() => createDependencyInstallPlan(answers)).toThrow('Build the local sibling');
+            await mkdir(resolve(dir, name, 'dist'), { recursive: true });
+            await writeFile(resolve(dir, name, 'package.json'), JSON.stringify({
+                name, exports: { './nuxt': { import: './dist/module.mjs' } },
+            }));
+            await writeFile(resolve(dir, name, 'dist/module.mjs'), 'throw new Error("do not evaluate")');
+            const plan = createDependencyInstallPlan(answers);
+            expect(plan.packages).toEqual([name]);
+            expect(plan.commands.bun).toContain('file:../or3-provider-supabase');
+            expect(plan.reasons[name]).toHaveLength(3);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
     });
 
     it('fails when fs root is not absolute', () => {
@@ -297,6 +417,7 @@ describe('or3 cloud wizard validation', () => {
         expect(authOptions?.map((option) => option.value)).toEqual([
             'basic-auth',
             'clerk',
+            'supabase',
         ]);
     });
 
@@ -796,7 +917,7 @@ describe('or3 cloud wizard apply', () => {
             );
         }
 
-        const answers = {
+        const answers: WizardAnswers = {
             ...validRecommendedAnswers(),
             instanceDir,
             syncProvider: 'convex',

@@ -15,6 +15,7 @@ import { spawn as crossSpawn } from 'cross-spawn';
 import { lookup } from 'node:dns/promises';
 import { Socket } from 'node:net';
 import { Or3CloudWizardApi } from '../../shared/cloud/wizard/api';
+import { redactWizardEnvironment } from '../../shared/cloud/wizard/validation';
 import { createDefaultAnswers } from '../../shared/cloud/wizard/catalog';
 import {
     createDependencyInstallPlan,
@@ -457,6 +458,10 @@ export async function runWizardDeploy(
         options.strict === undefined ? {} : { strict: options.strict }
     );
 
+    // Only the server needs the derived credentials. The client consumes
+    // validation issues and change summaries, including on failed attempts.
+    validation.derived.env = redactWizardEnvironment(validation.derived.env);
+    validation.derived.convexEnv = redactWizardEnvironment(validation.derived.convexEnv);
     if (!validation.ok) {
         return {
             ok: false,
@@ -480,6 +485,8 @@ export async function runWizardDeploy(
         dryRun,
         createBackup: toBoolean(options.createBackup, true),
     });
+
+    applyResult.envUpdates = redactWizardEnvironment(applyResult.envUpdates);
 
     try {
         await executeDependencyInstallPlan(answers, installPlan, {

@@ -27,6 +27,7 @@
  * @see types.ts for WizardProviderDescriptor shape
  * @see planning/or3-cloud-launch-wizard/design.md for catalog design rationale
  */
+import { SUPABASE_PACKAGE } from '../provider-compatibility';
 import { resolve as resolvePath } from 'pathe';
 import { WIZARD_OWNED_ENV_KEYS } from '../env-contract';
 import { mapEnvToWizardAnswers } from './env-fields';
@@ -65,6 +66,9 @@ export const SECRET_ANSWER_KEYS: Array<keyof WizardAnswers> = [
     'basicAuthInviteTokenSecret',
     'basicAuthBootstrapPassword',
     'clerkSecretKey',
+    'postgresDatabaseUrl',
+    'supabaseAnonKey',
+    'supabaseServiceRoleKey',
     'openrouterInstanceApiKey',
     'convexAdminJwtSecret',
     'fsTokenSecret',
@@ -95,18 +99,28 @@ export { LOCAL_PROVIDER_IDS };
  */
 export { WIZARD_OWNED_ENV_KEYS };
 
-/**
- * Static provider catalog. Drives selection lists, provider-scoped
- * prompt steps, and dependency install plans.
- *
- * v1 providers:
- * - Auth: `basic-auth`, `clerk`
- * - Sync: `sqlite`, `convex`
- * - Storage: `fs`, `s3`, `convex`
- *
- * Future providers (e.g. `firebase`, `s3`) are added by extending
- * this array and setting `implemented: true` once the runtime exists.
- */
+const supabaseSource = {
+    implemented: true,
+    sourceOnly: true,
+    docsUrl: '/cloud/provider-supabase',
+    idealUseCase: 'Local CLI projects or a dedicated server with verified TLS.',
+    cons: ['Requires a source installation and separate service backups.'],
+};
+const localSecret = { required: true, secret: true, autoGenerate: false };
+const connection = (key: 'supabaseConnection' | 'postgresConnection') =>
+    field.select(key, key === 'supabaseConnection' ? 'Supabase API connection' : 'PostgreSQL connection', {
+        defaultValue: 'local',
+        options: [
+            { label: 'Local (loopback only)', value: 'local' },
+            { label: 'TLS (verified DNS name)', value: 'tls' },
+        ],
+    });
+const projectUrl = field.text('supabaseUrl', 'Supabase API URL', {
+    required: true,
+    help: 'Use the CLI loopback URL or an HTTPS origin in TLS mode.',
+});
+
+/** Static selection, prompt and installation metadata for each role. */
 export const providerCatalog: WizardProviderDescriptor[] = [
     {
         kind: 'auth',
@@ -527,14 +541,67 @@ export const providerCatalog: WizardProviderDescriptor[] = [
         ],
         fields: [],
     },
+    {
+        ...supabaseSource,
+        kind: 'auth',
+        id: 'supabase',
+        label: 'Supabase Auth (source)',
+        pros: ['Sign in with a confirmed account.'],
+        dependencies: [{ packageName: SUPABASE_PACKAGE, reason: 'Supabase Auth.' }],
+        fields: [
+            connection('supabaseConnection'),
+            projectUrl,
+            field.text('supabaseOAuthProviders', 'OAuth providers (optional)', {
+                help: 'Enter google, github or both, separated by a comma. Configure them in Supabase first.',
+            }),
+            field.password('supabaseAnonKey', 'Anonymous key', localSecret),
+        ],
+    },
+    {
+        ...supabaseSource,
+        kind: 'sync',
+        id: 'postgresql',
+        label: 'PostgreSQL (source)',
+        pros: ['Store workspaces and sync data independently of sign-in and file storage.'],
+        dependencies: [{ packageName: SUPABASE_PACKAGE, reason: 'PostgreSQL workspace store and sync.' }],
+        fields: [
+            connection('postgresConnection'),
+            field.password('postgresDatabaseUrl', 'PostgreSQL connection URL', localSecret),
+        ],
+    },
+    {
+        ...supabaseSource,
+        kind: 'storage',
+        id: 'supabase',
+        label: 'Supabase Storage (source)',
+        pros: ['Keep attachments in a private bucket.'],
+        dependencies: [{ packageName: SUPABASE_PACKAGE, reason: 'Supabase Storage.' }],
+        fields: [
+            { ...connection('supabaseConnection'), visibleWhen: answers => answers.authProvider !== 'supabase' },
+            field.select('supabaseStorageTransfers', 'File transfers', {
+                defaultValue: 'standard',
+                options: [
+                    { label: 'Through Chat', value: 'standard' },
+                    { label: 'Direct signed transfers', value: 'direct' },
+                ],
+            }),
+            { ...projectUrl, visibleWhen: answers => answers.authProvider !== 'supabase' },
+            field.password('supabaseServiceRoleKey', 'Service role key', localSecret),
+            field.text('supabaseBucket', 'Private bucket name', { required: true }),
+        ],
+    },
 ];
 
 /**
  * Returns provider descriptors filtered to a specific kind that are
  * marked as implemented. Used by the step engine to populate selection lists.
  */
-export function listImplementedProviders(kind: WizardProviderDescriptor['kind']) {
-    return providerCatalog.filter((provider) => provider.kind === kind && provider.implemented);
+export function listImplementedProviders(
+    kind: WizardProviderDescriptor['kind'],
+    target?: WizardAnswers['deploymentTarget'],
+) {
+    return providerCatalog.filter(provider => provider.kind === kind && provider.implemented &&
+        !(provider.sourceOnly && target === 'docker'));
 }
 
 /**

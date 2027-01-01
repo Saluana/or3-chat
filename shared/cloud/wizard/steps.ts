@@ -40,8 +40,8 @@ import {
 import type { WizardAnswers, WizardField, WizardStep } from './types';
 import { field } from './fields';
 
-function providerOptions(kind: 'auth' | 'sync' | 'storage') {
-    return listImplementedProviders(kind).map((provider) => ({
+function providerOptions(kind: 'auth' | 'sync' | 'storage', answers: WizardAnswers) {
+    return listImplementedProviders(kind, answers.deploymentTarget).map((provider) => ({
         label: provider.label,
         value: provider.id,
         description: [
@@ -386,7 +386,7 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                     defaultValue: true,
                 }),
                 field.select('authProvider', 'How should users log in?', {
-                    options: providerOptions('auth'),
+                    options: providerOptions('auth', answers),
                     visibleWhen: (current) => current.ssrAuthEnabled,
                 }),
                 field.boolean('guestAccessEnabled', 'Allow guests to use the app without an account', {
@@ -398,7 +398,7 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                     visibleWhen: (current) => current.ssrAuthEnabled,
                 }),
                 field.select('syncProvider', 'Where should workspace and synced data be stored?', {
-                    options: providerOptions('sync'),
+                    options: providerOptions('sync', answers),
                     visibleWhen: (current) => current.ssrAuthEnabled,
                 }),
                 field.boolean('storageEnabled', 'Enable file storage (attachments, images)', {
@@ -406,7 +406,7 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                     visibleWhen: (current) => current.ssrAuthEnabled,
                 }),
                 field.select('storageProvider', 'Where should uploaded files be stored?', {
-                    options: providerOptions('storage'),
+                    options: providerOptions('storage', answers),
                     visibleWhen: (current) =>
                         current.ssrAuthEnabled && current.storageEnabled,
                 }),
@@ -482,6 +482,8 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                 options: [
                     { label: 'SQLite', value: 'sqlite' },
                     { label: 'Convex', value: 'convex' },
+                    ...(answers.deploymentTarget !== 'docker' && answers.syncProvider === 'postgresql'
+                        ? [{ label: 'PostgreSQL (source)', value: 'postgresql' }] : []),
                     { label: 'Custom registered provider', value: 'custom' },
                 ],
                 visibleWhen: (current) =>
@@ -661,7 +663,7 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                     current.limitsEnabled && isCloudAdvancedEnabled(current),
             }),
             field.text('limitsStorageProvider', 'Limits storage backend (optional, press Enter to skip)', {
-                help: 'Where usage counters are stored. Leave blank for automatic.',
+                help: 'Leave blank for automatic. With PostgreSQL workspaces, enter postgresql for shared counters.',
                 tier: 'advanced',
                 visibleWhen: (current) =>
                     current.limitsEnabled && isCloudAdvancedEnabled(current),

@@ -28,6 +28,7 @@
  * @see server/admin/config/resolve-config.ts for authoritative config builders
  * @see buildRedactedSummary for review output format
  */
+import { providerEndpoint, validLocalBucket } from '../local-provider-config';
 import { isAbsolute } from 'node:path';
 import { validateEnvConfig } from '../../../server/admin/config/resolve-config';
 import {
@@ -40,8 +41,9 @@ import {
     formatAdminPasswordPolicyFailure,
     getAdminPasswordPolicyFailures,
 } from './admin-dashboard';
+import { resolveEffectiveConnectProvider } from './connect-provider';
 import { deriveEnvFromAnswers } from './derive';
-import { resolveStrictMode } from '../env-contract';
+import { ENV_KEY_CONTRACT, resolveStrictMode } from '../env-contract';
 import { usesConvexProvider, usesSqliteProvider } from './provider-usage';
 import { validateCloudflareValidationAttestation } from './cloudflare-attestation';
 import { createWizardValidationIssues } from './validation-issues';
@@ -87,13 +89,16 @@ function isValidPublicHostname(value: string): boolean {
     );
 }
 
-function isSecretLikeKey(key: string): boolean {
-    return /(SECRET|KEY|TOKEN|PASSWORD|ATTESTATION)/i.test(key);
-}
-
-function redactValue(key: string, value: string): string {
-    if (isSecretLikeKey(key)) return '<redacted>';
-    return value;
+/** Preserve keys and explicit deletions, without echoing credentials to the setup UI. */
+export function redactWizardEnvironment<T extends string | null>(
+    values: Record<string, T>,
+): Record<string, T | string> {
+    const result: Record<string, T | string> = { ...values };
+    for (const [key, value] of Object.entries(values)) {
+        const secret = ENV_KEY_CONTRACT[key]?.secret ?? /(SECRET|KEY|TOKEN|PASSWORD|ATTESTATION)/i.test(key);
+        if (secret && value !== null) result[key] = '<redacted>';
+    }
+    return result;
 }
 
 /**
@@ -101,8 +106,7 @@ function redactValue(key: string, value: string): string {
  *
  * Behavior:
  * - Derives env and Convex env from answers.
- * - Redacts any key containing `SECRET`, `KEY`, `TOKEN`, `PASSWORD`, or
- *   `ATTESTATION`.
+ * - Redacts secret settings, including connection URLs and backend-only keys.
  * - Groups output into "OR3 .env", "Convex backend env", and
  *   "Provider modules" sections.
  *
@@ -122,12 +126,12 @@ export function buildRedactedSummary(answers: WizardAnswers): string {
     const { env, convexEnv, providerModules } = deriveEnvFromAnswers(
         effectiveAnswers
     );
-    const envLines = Object.keys(env)
-        .sort()
-        .map((key) => `${key}=${redactValue(key, env[key] ?? '')}`);
-    const convexLines = Object.keys(convexEnv)
-        .sort()
-        .map((key) => `${key}=${redactValue(key, convexEnv[key] ?? '')}`);
+    const lines = (values: Record<string, string>) => {
+        const redacted = redactWizardEnvironment(values);
+        return Object.keys(redacted).sort().map(key => `${key}=${redacted[key]}`);
+    };
+    const envLines = lines(env);
+    const convexLines = lines(convexEnv);
 
     const sections: string[] = [
         'OR3 .env',
@@ -143,6 +147,48 @@ export function buildRedactedSummary(answers: WizardAnswers): string {
     return sections.join('\n');
 }
 
+function validateSupabaseProviders(answers: WizardAnswers, errors: string[]) {
+    const auth = answers.authProvider === 'supabase';
+    const database = answers.syncProvider === 'postgresql';
+    const storage = answers.storageEnabled && answers.storageProvider === 'supabase';
+    if (answers.ssrAuthEnabled && answers.limitsEnabled && answers.limitsStorageProvider === 'postgresql' && !database) {
+        errors.push('OR3_LIMITS_STORAGE_PROVIDER=postgresql requires the PostgreSQL workspace database.');
+    }
+    if (!answers.ssrAuthEnabled || !(auth || database || storage)) return;
+
+    if (answers.deploymentTarget === 'docker') {
+        errors.push('The local Supabase package requires a source installation. Choose a different Docker profile.');
+    }
+    if (database) {
+        if (!providerEndpoint(answers.postgresDatabaseUrl, 'database', answers.postgresConnection)) {
+            errors.push('OR3_POSTGRES_DATABASE_URL must match the PostgreSQL connection mode.');
+        }
+    }
+    if (auth || storage) {
+        if (!providerEndpoint(answers.supabaseUrl, 'api', answers.supabaseConnection)) {
+            errors.push(`Supabase ${auth ? 'Auth' : 'Storage'} requires OR3_SUPABASE_URL matching the API connection mode.`);
+        }
+    }
+    if (auth && answers.supabaseOAuthProviders?.trim() &&
+        answers.supabaseOAuthProviders.split(',').some(id => !['github', 'google'].includes(id.trim()))) {
+        errors.push('OR3_SUPABASE_OAUTH_PROVIDERS accepts google and github.');
+    }
+    if (storage && !['standard', 'direct'].includes(answers.supabaseStorageTransfers ?? 'standard')) {
+        errors.push('OR3_SUPABASE_STORAGE_TRANSFERS must be standard or direct.');
+    }
+    if (auth && !answers.supabaseAnonKey?.trim()) {
+        errors.push('OR3_SUPABASE_ANON_KEY is required for Supabase Auth.');
+    }
+    if (storage) {
+        if (!answers.supabaseServiceRoleKey?.trim()) {
+            errors.push('OR3_SUPABASE_SERVICE_ROLE_KEY is required for Supabase Storage.');
+        }
+        if (!validLocalBucket(answers.supabaseBucket)) {
+            errors.push('OR3_SUPABASE_BUCKET must name a private bucket.');
+        }
+    }
+}
+
 function validateFieldLevel(answers: WizardAnswers): {
     errors: string[];
     warnings: string[];
@@ -151,6 +197,7 @@ function validateFieldLevel(answers: WizardAnswers): {
     const warnings: string[] = [];
     const usesConvex = usesConvexProvider(answers);
 
+    validateSupabaseProviders(answers, errors);
     if (!answers.instanceDir.trim()) {
         errors.push('instanceDir is required.');
     }
@@ -275,6 +322,9 @@ function validateFieldLevel(answers: WizardAnswers): {
     }
 
     if (answers.connectEnabled) {
+        if (resolveEffectiveConnectProvider(answers) === 'postgresql' && answers.syncProvider !== 'postgresql') {
+            errors.push('OR3_CONNECT_PROVIDER=postgresql requires the PostgreSQL workspace database.');
+        }
         if (!answers.ssrAuthEnabled) {
             errors.push(
                 'OR3_CONNECT_ENABLED requires SSR_AUTH_ENABLED=true because remote computers are owned by signed-in accounts.'

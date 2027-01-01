@@ -18,6 +18,7 @@ const GLOBAL_KEY = '__or3_client_auth_status_resolver__';
 
 type ResolverRegistry = {
     resolver?: ClientAuthStatusResolver;
+    owner?: symbol;
 };
 
 function getRegistry(): ResolverRegistry {
@@ -32,9 +33,16 @@ function getRegistry(): ResolverRegistry {
 
 export function registerClientAuthStatusResolver(
     resolver: ClientAuthStatusResolver
-): void {
+): () => void {
     const registry = getRegistry();
+    const owner = Symbol();
+    registry.owner = owner;
     registry.resolver = resolver;
+    return () => {
+        if (registry.owner !== owner) return;
+        delete registry.resolver;
+        delete registry.owner;
+    };
 }
 
 export async function resolveClientAuthStatus(): Promise<ClientAuthStatus> {

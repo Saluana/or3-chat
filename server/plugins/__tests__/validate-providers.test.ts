@@ -91,6 +91,8 @@ describe('provider startup validation', () => {
             },
         });
         expect(run).not.toThrow();
+        config.sync.provider = 'postgresql';
+        expect(run).toThrow(/AuthWorkspaceStore.*postgresql.*or3-provider-supabase/);
         config.sync.provider = 'runtime-override';
         expect(run).toThrow(/AuthWorkspaceStore.*runtime-override/);
     });
