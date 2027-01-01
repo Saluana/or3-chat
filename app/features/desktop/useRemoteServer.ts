@@ -7,6 +7,13 @@ export function useRemoteServer(active: Ref<boolean>) {
     const bridge = desktopBridge();
     const status = ref<RemoteAccessStatus>();
     const pending = ref<RemoteAccessAction>();
+    // Allow acknowledges the prompt before the host records the device.
+    const linking = ref<{ id: string; name: string; known: Set<string>; delayed: boolean }>();
+    watch(linking, (attempt, _, cleanup) => {
+        if (!attempt) return;
+        const timer = setTimeout(() => { attempt.delayed = true; }, 12_000);
+        cleanup(() => clearTimeout(timer));
+    });
     const failed = ref<RemoteAccessAction>();
     const copyFailed = ref(false);
     function clearCopyFailure() { copyFailed.value = false; }
@@ -42,16 +49,20 @@ export function useRemoteServer(active: Ref<boolean>) {
         ++generation;
         clearTimeout(refresh);
         pending.value = failed.value = undefined;
+        linking.value = undefined;
         clearCopyFailure();
         manageError.value = '';
         statusFailed.value = false;
     }
-    async function act(action: RemoteAccessAction = 'status', id?: string) {
+    // Passive polls never disable controls or flash a loading state.
+    async function act(request?: RemoteAccessAction, id?: string) {
         if (!supported.value || !bridge?.remoteAccess || pending.value) return;
+        const action = request ?? 'status';
         const mine = ++generation;
         clearTimeout(refresh);
+        pending.value = request;
         if (action !== 'status') {
-            pending.value = action;
+            if (action === 'pair') linking.value = undefined;
             clearCopyFailure();
             manageError.value = '';
             if (action !== 'copy') failed.value = undefined;
@@ -60,6 +71,13 @@ export function useRemoteServer(active: Ref<boolean>) {
         try {
             const next = await bridge.remoteAccess(action, id);
             if (generation !== mine) return;
+            const previous = status.value;
+            if (action === 'approve' && previous?.approval && previous.approval.id === id) {
+                linking.value = { id, name: previous.approval.name, known: new Set(previous.devices.map(device => device.id)), delayed: false };
+            }
+            const attempt = linking.value;
+            if (attempt && (next.problem || next.state !== 'ready' || (next.approval && next.approval.id !== attempt.id)
+                || next.devices.some(device => !attempt.known.has(device.id)))) linking.value = undefined;
             // A poll can confirm reachability, but not that an earlier action succeeded.
             statusFailed.value = false;
             if (next.problem || next.state !== status.value?.state || next.mode !== status.value.mode) {
@@ -78,7 +96,10 @@ export function useRemoteServer(active: Ref<boolean>) {
         } finally {
             if (generation === mine) {
                 pending.value = undefined;
-                if (open.value) refresh = setTimeout(() => void act(), status.value?.pairing || !ready.value ? 1500 : 5000);
+                if (open.value) {
+                    const delay = linking.value && !linking.value.delayed ? 400 : status.value?.pairing || !ready.value ? 1500 : 5000;
+                    refresh = setTimeout(() => void act(), delay);
+                }
             }
         }
     }
@@ -104,10 +125,10 @@ export function useRemoteServer(active: Ref<boolean>) {
     async function show() {
         open.value = true;
         const current = await act();
-        if (isOpen() && current?.state === 'ready' && !current.pairing && !current.approval && !current.devices.length) {
+        if (isOpen() && current?.state === 'ready' && !linking.value && !current.pairing && !current.approval && !current.devices.length) {
             await act('pair');
         }
     }
-    return { status, supported, pending, open, enabled, ready, summary, act, manageAddress, show, close, error, statusFailed, clearCopyFailure };
+    return { status, supported, pending, linking, open, enabled, ready, summary, act, manageAddress, show, close, error, statusFailed, clearCopyFailure };
 }
 export type RemoteServer = ReturnType<typeof useRemoteServer>;

@@ -425,7 +425,7 @@ it.each(['wake', 'manual'])('finds member sign-in when a sleeping Mac starts sha
     vi.mocked(openGuest).mockResolvedValueOnce(pipe());
     vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }));
     const gate = mount(RemoteGate, { props: {
-        fragment: { invite: null, device: null }, ready: vi.fn(), cleanup: vi.fn(),
+        fragment: { invite: null, device: null }, ready: vi.fn(), cleanup: vi.fn(), workspaceReady: () => true,
     } });
     await flushPromises();
     expect(gate.text()).toContain('Sign in with OR3');
@@ -462,7 +462,7 @@ it.each([
         .mockResolvedValueOnce(enrolled ? Response.json(session)
             : Response.json({ clientDiscarded: true, invitationRequired: true }, { status: 403 }));
     const gate = mount(RemoteGate, { attachTo: document.body, props: {
-        fragment: { invite: 'ABCD2345', device: null }, ready, cleanup: vi.fn(),
+        fragment: { invite: 'ABCD2345', device: null }, ready, cleanup: vi.fn(), workspaceReady: () => true,
     } });
     await flushPromises();
     await gate.get('#password').setValue('first password');
@@ -614,7 +614,7 @@ it.each(['setup', 'unsupported', 'locked'])('keeps remote PIN setup reversible o
     });
     vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
     const gate = mount(RemoteGate, { attachTo: document.body, props: {
-        fragment: { invite: null, device: null }, ready, cleanup: vi.fn(),
+        fragment: { invite: null, device: null }, ready, cleanup: vi.fn(), workspaceReady: () => true,
     } });
     await flushPromises();
     const button = (label: string) => gate.findAll('button').find(item => item.text() === label);
@@ -634,6 +634,40 @@ it.each(['setup', 'unsupported', 'locked'])('keeps remote PIN setup reversible o
         expect(button('Create passkey')).toBeUndefined();
         expect(askPasskey).not.toHaveBeenCalled();
     }
+    expect(forgetOwner).not.toHaveBeenCalled();
+});
+
+it('keeps a recoverable screen after saving a PIN until the first workspace render', async () => {
+    const RemoteGate = await gateComponent();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const ready = vi.fn(), rendered = ref(false);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openOwner).mockImplementationOnce(async (_info, ui) => {
+        await ui.unlock({ lock: { state: 'setup' } });
+        return pipe();
+    });
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const gate = mount(RemoteGate, { attachTo: document.body, props: {
+        fragment: { invite: null, device: null }, ready, cleanup: vi.fn(), workspaceReady: () => rendered.value,
+    } });
+    await flushPromises();
+    await gate.get('#pin').setValue('123456');
+    await gate.get('form').trigger('submit');
+    await flushPromises();
+    expect(ready).toHaveBeenCalledOnce();
+    const dialog = gate.get<HTMLDialogElement>('dialog').element;
+    expect(dialog.open).toBe(true);
+    expect(gate.get('[role=status]').text()).toContain('Opening');
+    expect(gate.find('button').exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(gate.get('button').text()).toBe('Reload workspace');
+    expect(location.reload).not.toHaveBeenCalled();
+    await gate.get('button').trigger('click');
+    expect(location.reload).toHaveBeenCalledOnce();
+    rendered.value = true;
+    await flushPromises();
+    expect(dialog.open).toBe(false);
     expect(forgetOwner).not.toHaveBeenCalled();
 });
 

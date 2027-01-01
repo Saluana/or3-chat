@@ -1,19 +1,33 @@
 <script setup lang="ts">
-import { ref, watch, watchEffect } from 'vue';
+import { computed, ref, watch, watchEffect } from 'vue';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import type { takeFragment } from './directory';
 import { useRemoteGate } from './useRemoteGate';
 
-const props = defineProps<{ fragment: ReturnType<typeof takeFragment>; ready: (session: SessionPayload) => void; cleanup: () => Promise<void> }>();
+const props = defineProps<{
+    fragment: ReturnType<typeof takeFragment>;
+    ready: (session: SessionPayload) => void;
+    cleanup: () => Promise<void>;
+    workspaceReady: () => boolean;
+}>();
 const {
     page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
     connect, canCheckSharing, checkSharing, owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
 } = useRemoteGate(props.fragment, props.ready, props.cleanup);
 const dialog = ref<HTMLDialogElement>();
 const pinInput = ref<HTMLInputElement>();
+const opening = computed(() => page.value === 'workspace' && !props.workspaceReady());
+const slow = ref(false);
+watch(opening, (waiting, _, cleanup) => {
+    slow.value = false;
+    if (!waiting) return;
+    const timer = setTimeout(() => { slow.value = true; }, 12_000);
+    cleanup(() => clearTimeout(timer));
+});
+function reloadWorkspace() { location.reload(); }
 watch(pinInput, input => input?.focus(), { flush: 'post' });
 watchEffect(() => {
-    if (page.value === 'workspace') dialog.value?.close();
+    if (page.value === 'workspace' && !opening.value) dialog.value?.close();
     else if (dialog.value && !dialog.value.open) dialog.value.showModal();
 }, { flush: 'sync' });
 </script>
@@ -79,6 +93,10 @@ watchEffect(() => {
                 <button v-else-if="!elsewhere" class="secondary" @click="end">Sign out</button>
             </template>
             <p v-else-if="page === 'connecting'" role="status">Connecting to the Mac…</p>
+            <template v-else-if="opening">
+                <p role="status">{{ slow ? 'Your workspace is taking longer than expected.' : 'Opening your workspace…' }}</p>
+                <button v-if="slow" @click="reloadWorkspace">Reload workspace</button>
+            </template>
         </section>
     </dialog>
 </template>
@@ -95,8 +113,9 @@ dialog {
     font-size: 0.9375rem;
 }
 dialog::backdrop { background: var(--md-surface, Canvas); }
+dialog:focus { outline: none; }
 section, form { display: grid; gap: 0.875rem; }
-h1 { font-size: 1.25rem; font-weight: 600; }
+h1 { font-family: inherit !important; font-size: 1.25rem; font-weight: 600; line-height: 1.3; }
 .identity { font-weight: 600; color: var(--md-primary); }
 p { color: var(--md-on-surface-variant); }
 input, button {

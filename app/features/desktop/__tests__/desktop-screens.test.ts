@@ -784,12 +784,15 @@ describe('Mac app settings', () => {
         await bridge.server({ action: 'signIn', address: origin });
         bridge.manageLocalServer = async () => 'ok';
         let state = 'off', mode = 'off';
+        let approval: { id: string; name: string; code: string } | undefined;
+        const devices: { id: string; name: string }[] = [];
         const remote = vi.fn(async (action: string) => {
             if (action === 'enable') state = 'authorizing';
+            if (action === 'approve') approval = undefined;
             if (action === 'shared' || action === 'private') mode = action;
             if (action === 'invite') throw new Error('Dashboard did not open');
             const ready = state === 'ready';
-            return { mode, state, devices: [], sharedAvailable: ready, pairing: ready, keepAwake: false,
+            return { mode, state, devices: [...devices], approval, sharedAvailable: ready, pairing: ready && !devices.length, keepAwake: false,
                 origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined };
         });
         Object.assign(bridge, { remoteAccess: remote });
@@ -801,6 +804,7 @@ describe('Mac app settings', () => {
         entry.element.focus();
         await entry.trigger('click');
         await see(() => expect(document.activeElement).toBe(wrapper.get('[data-remote-back]').element));
+        expect(wrapper.find('[data-server-actions]').exists()).toBe(false);
         await wrapper.get('[data-remote-back]').trigger('keydown', { key: 'Escape' });
         await see(() => expect(document.activeElement).toBe(wrapper.get('[data-remote-access]').element));
         expect(wrapper.get('[data-server-actions]').attributes('aria-expanded')).toBe('false');
@@ -822,6 +826,17 @@ describe('Mac app settings', () => {
         await vi.advanceTimersByTimeAsync(1500);
         expect(wrapper.get('[data-copy-remote]').text()).toContain('Copy remote link');
         expect(wrapper.get('img').attributes('alt')).toContain('m-0123456789ab.or3.chat');
+        approval = { id: 'request', name: 'Safari on iPhone', code: '654321' };
+        await vi.advanceTimersByTimeAsync(1500);
+        await wrapper.findAll('button').find(item => item.text() === 'Allow')!.trigger('click');
+        await flushPromises();
+        const list = wrapper.get('[aria-label="Your devices"]');
+        expect(list.get('[role=status]').text()).toContain('Pairing Safari on iPhone');
+        expect(list.text()).not.toContain('Pair a device');
+        devices.push({ id: 'paired', name: 'Safari on iPhone' });
+        await vi.advanceTimersByTimeAsync(500);
+        expect(list.text()).not.toContain('Pairing');
+        expect(list.get('[aria-label="Remove Safari on iPhone"]').isVisible()).toBe(true);
         await wrapper.get('[data-remote-invite]').trigger('click');
         expect(wrapper.text()).toContain('Enable sharing');
         expect(remote.mock.calls.map(([action]) => action)).not.toContain('shared');
@@ -830,7 +845,7 @@ describe('Mac app settings', () => {
         expect(remote.mock.calls.slice(-2).map(([action]) => action)).toEqual(['shared', 'invite']);
         expect(wrapper.get('[role=alert]').text()).toContain('Sharing is on');
         state = 'connecting';
-        await vi.advanceTimersByTimeAsync(1500);
+        await vi.advanceTimersByTimeAsync(5000);
         expect(wrapper.find('[data-remote-invite]').exists()).toBe(false);
         await wrapper.get('[data-remote-private]').trigger('click');
         expect(mode).toBe('private');
@@ -841,7 +856,8 @@ describe('Mac app settings', () => {
         const origin = 'https://127.0.0.1:48123';
         bridge.servers.set(origin, { old: false, managedLocal: true, workspaceAgents: true });
         await bridge.server({ action: 'signIn', address: origin });
-        const local = vi.fn(async () => outcome);
+        const copy = Promise.withResolvers<typeof outcome>();
+        const local = vi.fn(() => copy.promise);
         bridge.manageLocalServer = local;
         const remote = vi.fn(async () => ({
             mode: 'private', state: 'ready', devices: [], pairing: true, keepAwake: false,
@@ -862,10 +878,12 @@ describe('Mac app settings', () => {
         expect(wrapper.text()).toContain('Remote link copied.');
         await vi.advanceTimersByTimeAsync(500);
         await copyLocal.trigger('click');
+        expect(copyLocal.text()).toContain('Copying…');
+        expect(wrapper.text()).not.toContain('Remote link copied.');
+        copy.resolve(outcome);
         await flushPromises();
         expect(local).toHaveBeenCalledWith('copy');
         expect(copyRemote.text()).toBe('Copy remote link');
-        expect(wrapper.text()).not.toContain('Remote link copied.');
         if (outcome === 'ok') {
             expect(copyLocal.text()).toContain('Copied');
             expect(wrapper.text()).toContain('Server address copied.');
@@ -900,9 +918,10 @@ describe('Mac app settings', () => {
         await wrapper.get('[data-local=backup]').trigger('click');
         await flushPromises();
         expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t reach');
-        await copyRemote.trigger('click');
+        const serverCopy = wrapper.get('[data-copy-remote]');
+        await serverCopy.trigger('click');
         await flushPromises();
-        expect(copyRemote.text()).toBe('Copied');
+        expect(serverCopy.text()).toBe('Copied');
         expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t reach');
     });
 
@@ -981,6 +1000,7 @@ describe('Mac app settings', () => {
         const serverRequest = vi.spyOn(bridge, 'server');
         await wrapper.get('[data-local=copy]').trigger('click');
         expect(manage).toHaveBeenCalledWith('copy');
+        expect(wrapper.get('[data-local=copy]').text()).toBe('Copying…');
         expect(wrapper.get('[data-switch-server]').attributes('disabled')).toBeDefined();
         expect(wrapper.get('[data-local=admin]').attributes('disabled')).toBeDefined();
         finish('ok');

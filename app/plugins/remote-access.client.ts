@@ -1,4 +1,4 @@
-import { createApp } from 'vue';
+import { createApp, ref } from 'vue';
 import { isRemoteAccess } from '~/utils/remote-access';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { registerAuthUiAdapter } from '~/core/auth-ui/registry';
@@ -33,6 +33,11 @@ export default defineNuxtPlugin({
             import('~/features/remote-access/RemoteAccount.vue'),
         ]);
         registerAuthUiAdapter({ id: 'mac-remote', component });
+        // The gate can authenticate long before Nuxt has rendered its first page.
+        const rendered = ref(false);
+        nuxtApp.hooks.hookOnce('app:suspense:resolve', () => {
+            rendered.value = !nuxtApp.payload.error;
+        });
         session.value = await new Promise<SessionPayload>(ready => {
             const root = document.body.appendChild(document.createElement('div'));
             const cleanup = async () => {
@@ -40,7 +45,7 @@ export default defineNuxtPlugin({
                 const { logoutCleanup } = await import('~/utils/logout-cleanup');
                 await nuxtApp.runWithContext(() => logoutCleanup(nuxtApp, { workspaceAccountId }));
             };
-            const gate = createApp(Gate, { fragment, ready, cleanup });
+            const gate = createApp(Gate, { fragment, ready, cleanup, workspaceReady: () => rendered.value });
             gate.mount(root);
             nuxtApp.vueApp.onUnmount(() => { gate.unmount(); root.remove(); });
         });

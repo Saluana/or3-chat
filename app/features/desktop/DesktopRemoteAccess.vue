@@ -5,11 +5,18 @@ import { publicLinkImage } from '~/utils/agents-pair-page';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 import type { RemoteServer } from './useRemoteServer';
 
-const props = defineProps<{ remote: RemoteServer; busy: boolean; localCopied: boolean }>();
-defineEmits<{ back: []; copyLocal: [] }>();
-const { status, summary, ready, enabled, act, pending, error, statusFailed } = props.remote;
+const props = defineProps<{
+    remote: RemoteServer; busy: boolean;
+    localCopying: boolean; localCopied: boolean; localCopyError: string; remoteCopied: boolean;
+}>();
+defineEmits<{ back: []; copyLocal: []; copyRemote: [] }>();
+const { status, summary, ready, enabled, act, pending, linking, error, statusFailed } = props.remote;
 const backIcon = useIcon('ui.arrow.left');
-const qr = computed(() => ready.value && status.value?.origin ? publicLinkImage(status.value.origin, '') : undefined);
+const copyIcon = useIcon('ui.copy');
+const checkIcon = useIcon('ui.check');
+const loadingIcon = useIcon('ui.loading');
+const origin = computed(() => ready.value ? status.value?.origin : undefined);
+const qr = computed(() => origin.value ? publicLinkImage(origin.value, '') : undefined);
 const approval = computed(() => status.value?.approval);
 const sharing = ref(false);
 const inviteFailed = ref(false);
@@ -26,89 +33,137 @@ async function share() {
 </script>
 
 <template>
-    <div class="remote-settings" @keydown.esc.stop.prevent="$emit('back')">
+    <div class="remote-settings flex min-w-0 flex-col gap-5" @keydown.esc.stop.prevent="$emit('back')">
         <div class="flex items-center gap-2">
-            <UButton color="neutral" variant="ghost" :icon="backIcon" aria-label="Back to settings" data-remote-back @click="$emit('back')" />
-            <h3 class="text-sm font-medium">Remote access</h3>
+            <UButton color="neutral" variant="ghost" square :icon="backIcon" aria-label="Back to settings" data-remote-back @click="$emit('back')" />
+            <h2 class="text-lg font-semibold">Remote access</h2>
         </div>
-        <p v-if="error || status?.problem" role="alert" class="text-error text-sm">{{ summary }}</p>
-        <DashboardListRow v-if="status?.manageUrl && status.state !== 'authorizing' && !approval"
-            label="Custom address" description="Manage in your OR3 account in the browser"
-            :disabled="busy" @click="remote.manageAddress()" />
-        <template v-if="status?.state === 'authorizing'">
-            <p role="status" class="dashboard-list-footnote">Finish connecting your OR3 account in the browser.</p>
-            <UButton color="neutral" variant="outline" :disabled="busy" @click="act('disable')">Cancel</UButton>
-        </template>
-        <template v-else-if="status?.state === 'off' || status?.state === 'expired'">
-            <p class="dashboard-list-footnote">Use a paid OR3 account to reach this Mac privately. Keep OR3 open and this Mac awake.</p>
-            <UButton data-remote-enable :loading="pending === 'enable'" :disabled="busy" @click="act('enable')">
-                {{ status.state === 'expired' ? 'Reconnect account' : 'Enable remote access' }}
-            </UButton>
-        </template>
-        <template v-else>
-            <div v-if="approval" class="space-y-3" aria-live="polite">
-                <p class="text-sm break-words">Allow {{ approval.name }} to use this workspace? Check that both screens show the same code.</p>
-                <p class="text-2xl font-semibold tabular-nums tracking-widest">{{ approval.code }}</p>
-                <div class="flex gap-2">
-                    <UButton :disabled="busy" @click="act('approve', approval.id)">Allow</UButton>
-                    <UButton color="neutral" variant="outline" :disabled="busy" @click="act('decline', approval.id)">Decline</UButton>
+        <section class="dashboard-list-group" aria-label="Connection">
+            <div class="dashboard-list">
+                <DashboardListRow v-if="status?.state === 'authorizing'" static label="Finish connecting"
+                    description="Continue in your browser to link your OR3 account." role="status">
+                    <template #trailing>
+                        <UButton color="neutral" variant="outline" :loading="pending === 'disable'" :disabled="busy" @click="act('disable')">Cancel</UButton>
+                    </template>
+                </DashboardListRow>
+                <div v-else-if="status?.state === 'off' || status?.state === 'expired'" class="grid justify-items-start gap-3 p-4">
+                    <p class="text-sm">Use a paid OR3 account to reach this Mac privately. Keep OR3 open and this Mac awake.</p>
+                    <UButton data-remote-enable :loading="pending === 'enable'" :disabled="busy" @click="act('enable')">
+                        {{ status.state === 'expired' ? 'Reconnect account' : 'Enable remote access' }}
+                    </UButton>
                 </div>
+                <DashboardListRow v-else-if="qr" static :label="qr.address"
+                    :description="status?.mode === 'shared' ? 'Shared · Members sign in with their own accounts' : 'Private · Only your paired devices'">
+                    <template #trailing>
+                        <UButton data-copy-remote color="neutral" variant="outline" :icon="remoteCopied ? checkIcon : copyIcon"
+                            :loading="pending === 'copy'" :disabled="busy" aria-label="Copy remote link" @click="$emit('copyRemote')">
+                            {{ pending === 'copy' ? 'Copying…' : remoteCopied ? 'Copied' : 'Copy remote link' }}
+                        </UButton>
+                    </template>
+                </DashboardListRow>
+                <DashboardListRow v-else static :label="error || status?.problem ? 'Connection unavailable' : summary" role="status">
+                    <template #trailing>
+                        <UIcon v-if="!error && (!status || status.state === 'connecting')" :name="loadingIcon" class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                    </template>
+                </DashboardListRow>
+                <DashboardListRow v-if="status?.manageUrl && status.state !== 'authorizing' && !approval"
+                    label="Custom address" description="Manage in your OR3 account" :disabled="busy" @click="remote.manageAddress()" />
             </div>
-            <div v-else-if="qr" class="flex items-center gap-4 flex-wrap">
-                <img v-if="status?.pairing" :src="qr.image" :alt="'Scan to open ' + qr.address" class="size-32 rounded-md" />
-                <div class="min-w-0 flex-1 space-y-1">
-                    <p class="text-sm font-medium break-all">{{ qr.address }}</p>
-                    <p class="dashboard-list-footnote">
-                        <template v-if="!error && !status?.problem">{{ summary }} · </template>
-                        {{ status?.pairing ? 'Scan on your device' : 'This Mac must stay awake' }}
-                    </p>
-                    <UButton v-if="!status?.pairing" color="neutral" variant="outline" class="mt-2" :disabled="busy" @click="act('pair')">Pair a device</UButton>
-                </div>
-            </div>
-            <p v-else-if="!error && !status?.problem" role="status" class="dashboard-list-footnote">{{ summary }}</p>
-            <UButton v-if="error || status?.state === 'unavailable'" color="neutral" variant="outline" :disabled="busy" @click="act()">
+            <p v-if="error || status?.problem" role="alert" class="dashboard-list-footnote text-error">{{ summary }}</p>
+            <UButton v-if="(error || status?.state === 'unavailable') && status?.state !== 'authorizing'"
+                color="neutral" variant="outline" class="self-start" :loading="pending === 'status'" :disabled="busy" @click="act('status')">
                 {{ error && !statusFailed ? 'Check status' : 'Try again' }}
             </UButton>
-            <template v-if="ready && status?.sharedAvailable">
-                <p v-if="inviteFailed" class="text-error text-sm" role="alert">Sharing is on, but invitations didn’t open. Choose Invite people to try again.</p>
-                <div v-if="sharing" class="space-y-3">
-                    <p class="text-sm">This makes the sign-in page public. Invited people get separate accounts and use their own keys.</p>
+        </section>
+        <section v-if="enabled && (qr || approval || status?.devices.length)" class="dashboard-list-group" aria-label="Your devices">
+            <h3 class="dashboard-list-heading">Your devices</h3>
+            <div class="dashboard-list" aria-live="polite">
+                <DashboardListRow v-if="linking && !linking.delayed" static :label="'Pairing ' + linking.name + '…'" role="status">
+                    <template #trailing>
+                        <UIcon :name="loadingIcon" class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                    </template>
+                </DashboardListRow>
+                <div v-else-if="approval && !linking" class="dashboard-list-row flex-col items-start!">
+                    <p class="text-sm">Allow {{ approval.name }} to use this workspace? Check that both screens show the same code.</p>
+                    <p class="text-2xl font-semibold tabular-nums tracking-widest">{{ approval.code }}</p>
                     <div class="flex gap-2">
-                        <UButton data-confirm-share :disabled="busy" @click="share">Enable sharing</UButton>
-                        <UButton color="neutral" variant="ghost" :disabled="busy" @click="sharing = false">Cancel</UButton>
+                        <UButton :loading="pending === 'approve'" :disabled="busy" @click="act('approve', approval.id)">Allow</UButton>
+                        <UButton color="neutral" variant="outline" :loading="pending === 'decline'" :disabled="busy" @click="act('decline', approval.id)">Decline</UButton>
                     </div>
                 </div>
-                <DashboardListRow v-else label="Invite people" :disabled="busy" data-remote-invite
-                    @click="status.mode === 'shared' ? invite() : sharing = true" />
-            </template>
-            <DashboardListRow v-if="status?.mode === 'shared'" data-remote-private label="Make private" description="Disconnect members and cancel invitations" :disabled="busy" @click="act('private')" />
-            <template v-if="enabled">
+                <div v-else-if="qr && status?.pairing && !linking" class="dashboard-list-row flex-wrap">
+                    <img :src="qr.image" :alt="'Scan to open ' + qr.address" class="size-32 rounded-md" />
+                    <div class="min-w-36 flex-1">
+                        <p class="dashboard-list-label">Scan to pair a device</p>
+                        <p class="dashboard-list-description">Open the link on your device and check the code here.</p>
+                    </div>
+                </div>
+                <DashboardListRow v-else-if="qr" icon-token="glyph.smartphone" label="Pair a device"
+                    :description="pending === 'pair' ? 'Preparing QR code…' : linking?.delayed ? 'Pairing hasn’t finished. Check the other device or try again.' : 'Show a QR code'"
+                    :disabled="busy" @click="act('pair')" />
                 <DashboardListRow v-for="device in status?.devices" :key="device.id" static :label="device.name">
                     <template #trailing>
                         <UButton v-if="approving !== device.id" color="neutral" variant="ghost" :disabled="busy" :aria-label="'Remove ' + device.name" @click="approving = device.id">Remove</UButton>
-                        <template v-else>
-                            <UButton color="error" variant="soft" :disabled="busy" @click="act('revoke', device.id)">Remove device</UButton>
+                        <div v-else class="flex flex-wrap justify-end gap-1">
+                            <UButton color="error" variant="soft" :loading="pending === 'revoke'" :disabled="busy" @click="act('revoke', device.id)">Remove device</UButton>
                             <UButton color="neutral" variant="ghost" :disabled="busy" @click="approving = ''">Cancel</UButton>
-                        </template>
+                        </div>
                     </template>
                 </DashboardListRow>
+            </div>
+        </section>
+        <section v-if="(ready && status?.sharedAvailable) || status?.mode === 'shared'" class="dashboard-list-group" aria-label="Sharing">
+            <h3 class="dashboard-list-heading">Sharing</h3>
+            <div class="dashboard-list">
+                <template v-if="ready && status?.sharedAvailable">
+                    <div v-if="sharing" class="dashboard-list-row flex-col items-start!">
+                        <p class="text-sm">This makes the sign-in page public. Invited people get separate accounts and use their own keys.</p>
+                        <div class="flex gap-2">
+                            <UButton data-confirm-share :loading="pending === 'shared'" :disabled="busy" @click="share">Enable sharing</UButton>
+                            <UButton color="neutral" variant="ghost" :disabled="busy" @click="sharing = false">Cancel</UButton>
+                        </div>
+                    </div>
+                    <DashboardListRow v-else :label="pending === 'invite' ? 'Opening invitations…' : 'Invite people'" :disabled="busy" data-remote-invite
+                        @click="status.mode === 'shared' ? invite() : sharing = true" />
+                </template>
+                <DashboardListRow v-if="status?.mode === 'shared'" data-remote-private :label="pending === 'private' ? 'Making private…' : 'Make private'"
+                    description="Disconnect members and cancel invitations" :disabled="busy" @click="act('private')" />
+            </div>
+            <p v-if="inviteFailed" class="dashboard-list-footnote text-error" role="alert">Sharing is on, but invitations didn’t open. Choose Invite people to try again.</p>
+        </section>
+        <section v-if="enabled" class="dashboard-list-group" aria-label="This Mac">
+            <h3 class="dashboard-list-heading">This Mac</h3>
+            <div class="dashboard-list">
                 <DashboardListRow static label="Keep awake on power" description="While OR3 is open and the lid is up">
                     <template #trailing>
-                        <USwitch aria-label="Keep awake on power" :model-value="status?.keepAwake" :disabled="busy" @update:model-value="act($event ? 'keepAwake' : 'allowSleep')" />
+                        <USwitch aria-label="Keep awake on power" :model-value="status?.keepAwake" :loading="pending === 'keepAwake' || pending === 'allowSleep'"
+                            :disabled="busy" @update:model-value="act($event ? 'keepAwake' : 'allowSleep')" />
                     </template>
                 </DashboardListRow>
                 <DashboardListRow label="Copy local URL" :disabled="busy" @click="$emit('copyLocal')">
-                    <template #trailing><span aria-hidden="true" class="dashboard-list-value">{{ localCopied ? 'Copied' : '' }}</span></template>
+                    <span v-if="localCopyError" role="alert" class="text-sm text-error">{{ localCopyError }}</span>
+                    <template #trailing>
+                        <span aria-hidden="true" class="dashboard-list-value flex items-center gap-2">
+                            {{ localCopying ? 'Copying…' : localCopied ? 'Copied' : '' }}
+                            <UIcon :name="localCopying ? loadingIcon : localCopied ? checkIcon : copyIcon" class="size-4 shrink-0"
+                                :class="{ 'motion-safe:animate-spin': localCopying }" />
+                        </span>
+                    </template>
                 </DashboardListRow>
-                <DashboardListRow danger label="Turn off remote access" description="Disconnect all remote devices" :disabled="busy" @click="act('disable')"><template #trailing><span /></template></DashboardListRow>
-            </template>
-        </template>
+                <DashboardListRow danger :label="pending === 'disable' ? 'Turning off remote access…' : 'Turn off remote access'"
+                    description="Disconnect all remote devices" :disabled="busy" @click="act('disable')"><template #trailing><span /></template></DashboardListRow>
+            </div>
+        </section>
     </div>
 </template>
 
 <style scoped>
-.remote-settings { display: grid; gap: .75rem; padding: .75rem var(--dashboard-row-inset, 1rem) 1rem; }
-.remote-settings > button:not(.dashboard-list-row) { justify-self: start; }
-.remote-settings .dashboard-list-footnote { margin: 0; padding: 0; }
-.remote-settings .dashboard-list-row { --dashboard-row-inset: 0px; --action-indent: 0px; }
+.remote-settings { container-type: inline-size; }
+@container (max-width: 25rem) {
+    .remote-settings :deep(.dashboard-list-row:has([data-copy-remote])) {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+    }
+}
 </style>

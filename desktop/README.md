@@ -13,7 +13,7 @@ Who holds that secret depends on the mode:
 - **Bundled (no account):** the local page keeps the secret, exchanges the code and saves the key in the app's local store.
 - **Signed-in workspace:** the server's account-bound OAuth transaction is unchanged. The app routes the returned code and state back to the workspace that started the connection, and the server exchanges the code and stores the key as it does for that account on the web. The browser needs no OR3 sign-in.
 
-A normal web browser doesn't use this path. It goes to OpenRouter and returns to the OR3 site itself.
+A web browser goes to OpenRouter and returns to the OR3 site itself. For a remote workspace, the generated Mac address handles the callback. The browser validates its tab and account after unlock and the verified workspace channel carries the one-time code and verifier to the Mac for exchange and storage.
 
 ## Run a server on this Mac
 
@@ -26,6 +26,8 @@ The shell checks the installation state without opening Keychain or starting a p
 The bridge requires the original personal workspace to be active and have exactly one member. It excludes settings and plugin grants from sync. Remote downloads support resuming with a fresh one-use handle and a matching filesystem ETag. Older clients use full downloads. When a sleeping Mac appears private to a signed-out member, **Check for member access** refreshes sharing availability without opening the owner session. After a backup restore, each returning member needs a new invitation and must change their restored password before resuming access. If the Mac finished enrollment but the reply was lost, choose **Sign in instead** on the invitation form and enter the current password. If the Mac saved the account or password change before enrollment was interrupted, ask the host for a new invitation and use the current password.
 
 On a running managed server choose **Settings → Remote access**. Authorize the Mac with a paid account, then scan the QR code on another device. Sign in with the same account, compare the numbers, approve on the Mac and set up a passkey or PIN. During setup, supported devices can switch back to **Create passkey** before saving the PIN. The Mac starts in Private. Shared adds separate sign-ins and starts with invitations only. Choosing Private disconnects members. Removing the server or restoring a backup requires a fresh authorization. Switching servers, quitting OR3 or letting the Mac sleep interrupts access. Optional stay-awake applies to idle sleep on external power only.
+
+Settings groups the remote link, paired devices, sharing and power controls on the Remote access page. Copy actions confirm success only after the native clipboard write. Allow shows pairing progress while the host registers the device. A temporary missing renewal route retries without erasing device approvals. An expired lease still stops traffic.
 
 **Custom address** opens the hosted account settings. One paid account can reserve one name, including before connecting a Mac. The next renewal updates the QR and clipboard link. A named link forwards to the generated HTTPS origin so switching addresses preserves existing pairing and permissions.
 

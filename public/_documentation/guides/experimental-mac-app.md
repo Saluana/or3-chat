@@ -85,7 +85,11 @@ Enter 3–32 letters or digits, with optional single hyphens between them. Check
 
 The custom link opens your generated address in the browser. Your existing links, paired devices and privacy settings stay the same. Once connected, you can copy the new link immediately on the web. The Mac’s QR code and **Copy remote link** update within two minutes while connected.
 
-**Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
+After **Allow**, the Mac shows pairing progress until your device appears under **Your devices**. If the first page takes a while after unlocking, choose **Reload workspace** when it appears. You can keep the pairing.
+
+In the remote browser, choose **Connect with OpenRouter** and authorize in the same tab. Unlock the workspace again if asked. The Mac saves the key for your account. Only connect to a Mac you trust. Use the Mac app itself to open local agents. Changes to unrelated AI preferences leave the Mac’s Agents setting alone.
+
+Both copy actions show **Copied** when the clipboard is ready. **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
 
 Remote access opens your original personal workspace. If another workspace is active or someone else belongs to that workspace, remote access is unavailable. Return to your original personal workspace on the Mac and choose **Try again** on your device once you’re its only member. Preferences and plugin permissions stay on each device.
 

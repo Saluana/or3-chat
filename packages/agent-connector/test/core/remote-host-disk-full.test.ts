@@ -63,6 +63,23 @@ async function macFixture(t: TestContext, sharedAvailable = false) {
     return { host, options, calls, resume, lease };
 }
 
+test('a missing renewal route retries the same Mac binding, but a refused renewal disconnects', async t => {
+    const { host, calls, resume } = await macFixture(t);
+    t.mock.timers.tick(120_000);
+    resume(new Response(null, { status: 404 }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('status')).mode, 'private');
+    assert.ok(!calls.includes('disconnect'));
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+        calls.push(url.split('/').at(-1)!);
+        return new Response(null, { status: 403 });
+    });
+    t.mock.timers.tick(10_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.slice(-2), ['renew', 'disconnect']);
+    assert.equal((await host.request('status')).state, 'expired');
+});
+
 test('copy and QR follow the paid name on renewal without changing the enrolled origin', async t => {
     const { host, resume, lease } = await macFixture(t);
     t.mock.timers.tick(120_000);

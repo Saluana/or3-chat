@@ -129,6 +129,9 @@ export class WorkspaceHost {
             headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) },
             signal: AbortSignal.timeout(10_000),
         });
+        // A missing directory route during a rollout says nothing about the
+        // stored pairing. Retry within the existing lease, then pause access.
+        if (response.status === 404 && (action === 'renew' || action === 'admit')) throw Error('Unavailable');
         if ([401, 402, 403, 404, 409, 410].includes(response.status)) throw new Refused();
         if (!response.ok) throw Error('Unavailable');
         return await response.json() as T;

@@ -86,6 +86,7 @@ async function manage(action: LocalServerAction) {
         else if (result === 'restore-restart') report.value = 'Backup restored. Restart OR3 to finish opening your workspace.';
         else if (result !== 'ok') report.value = action === 'backup' ? 'Couldn’t save the backup. Choose a new filename and try again.'
             : action === 'restore' ? 'Couldn’t restore this backup. Check that it belongs to this installation.'
+            : action === 'copy' ? 'Couldn’t copy the local URL. Try again.'
             : 'Couldn’t complete that action. Try again.';
         else if (action === 'copy') confirmCopy('local');
         else if (action === 'backup') notice.value = 'Backup saved.';
@@ -186,8 +187,12 @@ const switches = computed(() => [
             <UButton v-if="!settings" color="neutral" variant="link" class="px-1" @click="apply()">Try again</UButton>
         </p>
         <template v-if="settings || !error">
-            <section ref="section" class="dashboard-list-group" aria-label="Server" :aria-busy="busy">
-                <div class="dashboard-list">
+            <section ref="section" class="dashboard-list-group" :aria-label="remoteOpen ? 'Remote access' : 'Server'" :aria-busy="busy">
+                <DesktopRemoteAccess v-if="remoteOpen && remoteSupported" :remote="remote" :busy="busy"
+                    :local-copying="pending === 'copy'" :local-copied="localCopied" :remote-copied="remoteCopied"
+                    :local-copy-error="copyFailure"
+                    @back="backToActions" @copy-local="manage('copy')" @copy-remote="copyRemote" />
+                <div v-else class="dashboard-list">
                     <DashboardListRow static class="desktop-settings__server"
                         :icon-token="managed ? 'glyph.laptop' : inUse ? 'external-agent.server' : 'sidebar.user'"
                         :label="managed ? 'Local server' : inUse ? host : 'No account'"
@@ -197,12 +202,12 @@ const switches = computed(() => [
                                 <UButton v-if="doing === 'signing-in'" color="neutral" variant="ghost" data-cancel-sign-in @click="server.cancel()">Cancel</UButton>
                                 <template v-else-if="inUse">
                                     <UButton v-if="managed && remoteReady" color="neutral" variant="ghost" :icon="remoteCopied ? checkIcon : copyIcon"
-                                        data-copy-remote :disabled="busy" aria-label="Copy remote link" @click="copyRemote">
-                                        {{ remoteCopied ? 'Copied' : 'Copy remote link' }}
+                                        data-copy-remote :loading="remotePending === 'copy'" :disabled="busy" aria-label="Copy remote link" @click="copyRemote">
+                                        {{ remotePending === 'copy' ? 'Copying…' : remoteCopied ? 'Copied' : 'Copy remote link' }}
                                     </UButton>
                                     <UButton v-else-if="managed" color="neutral" variant="ghost" :icon="localCopied ? checkIcon : copyIcon"
-                                        data-local="copy" :disabled="busy" aria-label="Copy URL" @click="manage('copy')">
-                                        {{ localCopied ? 'Copied' : 'Copy URL' }}
+                                        data-local="copy" :loading="pending === 'copy'" :disabled="busy" aria-label="Copy URL" @click="manage('copy')">
+                                        {{ pending === 'copy' ? 'Copying…' : localCopied ? 'Copied' : 'Copy URL' }}
                                     </UButton>
                                     <UButton v-else color="neutral" variant="ghost" data-forget-server :disabled="busy" @click="forget">Remove</UButton>
                                     <UButton color="neutral" variant="outline" data-switch-server :disabled="busy" @click="switchServer">Switch server</UButton>
@@ -215,13 +220,11 @@ const switches = computed(() => [
                         </template>
                     </DashboardListRow>
                     <DashboardListRow v-if="managed && !running" icon-token="glyph.power" label="Start server" description="Start the server and reopen your workspace." data-local="start" :disabled="busy" @click="manage('start')">
-                        <template #trailing><span /></template>
+                        <template #trailing><span v-if="pending === 'start'" class="dashboard-list-value" role="status">Starting…</span></template>
                     </DashboardListRow>
-                    <DesktopRemoteAccess v-if="remoteOpen && remoteSupported" :remote="remote" :busy="busy" :local-copied="localCopied"
-                        @back="backToActions" @copy-local="manage('copy')" />
-                    <DashboardListRow v-else-if="remoteSupported" data-remote-access icon-token="glyph.smartphone"
+                    <DashboardListRow v-if="remoteSupported" data-remote-access icon-token="glyph.smartphone"
                         label="Remote access" :description="remoteSummary" :disabled="busy" @click="remote.show" />
-                    <DashboardListRow v-if="managed && !remoteOpen" icon-token="external-agent.server" label="Server and backups"
+                    <DashboardListRow v-if="managed" icon-token="external-agent.server" label="Server and backups"
                         :description="expanded ? undefined : running ? 'Dashboard, credentials and maintenance' : 'Back up, restore or remove this server'"
                         @keydown.esc="collapse"
                         data-server-actions :aria-expanded="expanded" :aria-controls="`${ids}-actions`" @click="expanded = !expanded">
@@ -230,7 +233,7 @@ const switches = computed(() => [
                                 :class="{ 'rotate-90': expanded }" aria-hidden="true" />
                         </template>
                     </DashboardListRow>
-                    <div v-if="managed" v-show="expanded && !remoteOpen" :id="`${ids}-actions`" class="desktop-settings__controls"
+                    <div v-if="managed" v-show="expanded" :id="`${ids}-actions`" class="desktop-settings__controls"
                         role="group" aria-label="Local server controls" @keydown.esc="collapse">
                         <DashboardListRow v-for="item in visibleActions" :key="item.action"
                             :label="item.label" :description="item.hint"
@@ -250,11 +253,11 @@ const switches = computed(() => [
                 </div>
                 <span class="sr-only" role="status">{{ remoteCopied ? 'Remote link copied.' : localCopied ? 'Server address copied.' : '' }}</span>
                 <p v-if="doing === 'signing-in'" class="dashboard-list-footnote" role="status">Continue in your browser.</p>
-                <p v-if="problem || copyFailure || failure" role="alert" class="dashboard-list-footnote text-error">{{ problem || copyFailure || failure }}</p>
-                <p v-else-if="notice" class="dashboard-list-footnote" role="status">{{ notice }}</p>
+                <p v-if="!remoteOpen && (problem || copyFailure || failure)" role="alert" class="dashboard-list-footnote text-error">{{ problem || copyFailure || failure }}</p>
+                <p v-else-if="!remoteOpen && notice" class="dashboard-list-footnote" role="status">{{ notice }}</p>
             </section>
 
-            <section class="dashboard-list-group" :aria-labelledby="`${ids}-preferences`">
+            <section v-if="!remoteOpen" class="dashboard-list-group" :aria-labelledby="`${ids}-preferences`">
                 <h3 class="dashboard-list-heading" :id="`${ids}-preferences`">Preferences</h3>
                 <div class="dashboard-list">
                     <DashboardListRow v-for="item in switches" :key="item.key" static :icon-token="item.icon"
