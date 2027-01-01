@@ -1,4 +1,4 @@
-import { useRuntimeConfig, useState } from '#imports';
+import { useRuntimeConfig } from '#imports';
 import { remoteSlug } from '~~/shared/remote-access/hosted';
 import { workspaceChannel, type WorkspaceOp, type WorkspaceHints } from '~~/shared/remote-access/workspace';
 import type { MessagePipe } from '../../packages/agent-link/src/contract/provider';
@@ -8,11 +8,6 @@ let current: ReturnType<typeof workspaceChannel> | undefined;
 let authenticated = false;
 let workspaceReady = false;
 let remote = false;
-
-// The key dialog loads asynchronously. Keep only the open request in app state.
-export function useRemoteKeyDialog() {
-    return useState<boolean>('remote-key-dialog', () => false);
-}
 
 export function isRemoteAccess(): boolean {
     if (typeof window === 'undefined') return false;

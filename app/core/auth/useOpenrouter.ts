@@ -1,4 +1,5 @@
-import { isRemoteAccess, useRemoteKeyDialog } from '~/utils/remote-access';
+import { isRemoteAccess } from '~/utils/remote-access';
+import { useRemoteKeyDialog } from '~/features/remote-access/remote-key-dialog';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /**
  * @module app/core/auth/useOpenrouter

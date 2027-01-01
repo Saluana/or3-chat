@@ -70,7 +70,7 @@ describe('OpenRouter credential policy', () => {
     });
     it('never spends Mac instance keys for remotely connected workspaces', async () => {
         fixture.resolve.mockRejectedValue({ code: 'not_found' });
-        const remote = { ...event, context: { remoteWorkspace: true } } as H3Event;
+        const remote = { ...event, context: { remoteWorkspace: true } } as unknown as H3Event;
         for (const resolve of [resolveOpenRouterCredential, resolveOpenAiCredential]) {
             expect(await resolve(remote)).toEqual({ apiKey: undefined, source: 'personal' });
         }

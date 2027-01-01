@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue';
-import { useRemoteKeyDialog } from '~/utils/remote-access';
+import { useRemoteKeyDialog } from './remote-key-dialog';
 import { isValidOpenRouterKeyFormat, persistUserApiKey } from '~/core/auth/useUserApiKey';
 
 const visible = useRemoteKeyDialog();
