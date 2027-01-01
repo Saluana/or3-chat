@@ -49,7 +49,7 @@ async function compiledRenderMatchesHost(): Promise<boolean> {
  */
 export default defineNuxtPlugin((nuxtApp) => {
     const config = useRuntimeConfig();
-    if (config.public.authProvider === 'mac-remote') return;
+    if (config.public.authProvider === 'mac-remote' && config.public.admin?.pluginRuntimeV2Enabled !== true) return;
     // Runtime adapters are disabled in local-only builds. Development previews
     // still need the host proof even without a managed workspace session.
     if (config.public.ssrAuthEnabled !== true && config.public.pluginDevelopment !== true) return;
@@ -62,6 +62,7 @@ export default defineNuxtPlugin((nuxtApp) => {
             publishTrustedHostUiEvidence(null);
         },
     );
+    if (config.public.authProvider === 'mac-remote') return { provide: { or3TrustedHostUiProof: prove } };
     const lockRoute = useLockPageRuntimeConfig().route;
     const needsProof = (path: string) => config.public.ssrAuthEnabled !== true || !isSameOrChildPath(path, lockRoute);
     const router = useRouter();

@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineEventHandler, toWebHandler } from 'h3';
 import { appContentPolicy } from '../../../shared/security/content-policy';
+import { admittedOrigin } from '../../../shared/remote-access/hosted';
 import { guardTenant } from '../origin';
 import { installRemoteDirectory } from '../runtime';
 import handler from '../../api/remote-access/[...action]';
@@ -35,11 +36,11 @@ const relay = 'https://relay.test/';
 const now = Date.now();
 const connections: Database.Database[] = [];
 afterEach(() => { for (const db of connections.splice(0)) db.close(); });
-function fixture(shared = false) {
+function fixture(shared = false, cloud = origin, site = '') {
     const db = new Database(':memory:');
     connections.push(db);
     const paid = new Set(['alice', 'bob']);
-    const restart = () => new RemoteDirectory(db, origin, shared, id => paid.has(id) ? now + 86400000 : 0);
+    const restart = () => new RemoteDirectory(db, cloud, shared, id => paid.has(id) ? now + 86400000 : 0, undefined, site);
     const directory = restart();
     function enroll(owner: string) {
         const verifier = secret();
@@ -52,8 +53,8 @@ function fixture(shared = false) {
         const auth = { credential: result.credential, revision, sharingGeneration: 1 };
         const endpoint = owner === 'alice' ? 'a'.repeat(64) : 'b'.repeat(64);
         const route = makeRoute(endpoint, relay);
-        const renew = (mode: 'shared' | 'private', sharingGeneration = 1, customOrigin = true) =>
-            directory.renew(directory.host(auth.credential, revision, now), { mode, sharingGeneration, revision, route }, relay, now, customOrigin);
+        const renew = (mode: 'shared' | 'private', sharingGeneration = 1, customOrigin = true, splitSite = false) =>
+            directory.renew(directory.host(auth.credential, revision, now), { mode, sharingGeneration, revision, route }, relay, now, customOrigin, splitSite);
         return { auth, endpoint, renew, slug, requestId, verifier, input };
     }
     return { db, directory, paid, enroll, restart };
@@ -64,7 +65,7 @@ describe('hosted remote access', () => {
         const { directory, paid, enroll } = fixture(true);
         const set = (owner: string, name = 'my-mac', enabled = true) => directory.setAddress(owner, name, enabled, now);
         expect(() => set('unpaid')).toThrow();
-        for (const name of ['relay', 'accounts', 'm-000000000000', 'xn--foo', 'a.b', 'foo-', 'a'.repeat(33)])
+        for (const name of ['relay', 'accounts', 'vps', 'webmail', 'm-000000000000', 'xn--foo', 'a.b', 'foo-', 'a'.repeat(33)])
             expect(() => set('alice', name)).toThrow();
         directory.nameAvailable('bob', 'my-mac', now);
         expect(set('alice')).toMatchObject({ origin: null, address: { name: 'my-mac', enabled: true } });
@@ -105,6 +106,39 @@ describe('hosted remote access', () => {
         expect(restart().resolveHost(host, now)).toMatchObject({ slug: mac.slug, legacy: true });
         mac.renew('private');
         expect(restart().resolveHost(host, now)?.legacy).toBe(false);
+    });
+
+    it('publishes both aliases and generated links only on sites supported by the Mac', () => {
+        const cloud = 'https://staging.or3.chat';
+        const site = 'https://staging.or3.net';
+        const { directory, enroll, restart } = fixture(true, cloud, site);
+        const mac = enroll('alice');
+        const alias = 'studio';
+        directory.setAddress('alice', alias, true, now);
+        const binding = directory.origin(mac.slug);
+        const link = directory.origin(alias, site);
+        mac.renew('shared');
+        expect(directory.resolveHost(new URL(link).host, now)).toBeUndefined();
+        expect(directory.settings('alice', now).origin).toBe(binding);
+        expect(mac.renew('shared', 1, true, true)).toMatchObject({ origin: binding, workspaceSite: site });
+        expect(restart().settings('alice', now).origin).toBe(directory.origin(mac.slug, site));
+        expect(admittedOrigin(binding, directory.origin(mac.slug, site))).toBe(directory.origin(mac.slug, site));
+        expect(admittedOrigin(binding, 'https://m-111111111111.staging.or3.net')).toBeUndefined();
+        expect(admittedOrigin(binding, 'https://studio.or3.net')).toBeUndefined();
+        const gateway = new SharedGateway(directory);
+        expect(gateway.target(new URL('/remote-access/guest', link), link)).toMatchObject({ slug: mac.slug, alias, site });
+        expect(admittedOrigin(binding, link)).toBe(link);
+        expect(restart().resolveHost(new URL(link).host, now)?.slug).toBe(mac.slug);
+    });
+
+    it('keeps legacy names that overlap .net infrastructure only on .chat', () => {
+        const { directory, enroll, db } = fixture(false, 'https://or3.chat', 'https://or3.net');
+        const mac = enroll('alice');
+        db.prepare('INSERT INTO remote_mac_addresses (name, slug, enabled) VALUES (?, ?, 1)').run('vps', mac.slug);
+        expect(mac.renew('private', 1, true, true).workspaceSite).toBeUndefined();
+        expect(directory.resolveHost('vps.or3.net', now)).toBeUndefined();
+        expect(directory.resolveHost('vps.or3.chat', now)?.slug).toBe(mac.slug);
+        expect(directory.setAddress('alice', 'vps', false, now).address?.enabled).toBe(false);
     });
 
     it('requires paid approval, binds each grant to its verifier and origin and withdraws on lost entitlement', () => {
@@ -217,13 +251,15 @@ class Socket {
 }
 
 it('serves a credential-free shell and exchanges a tenant-only approval via real HTTP handlers', async ({ onTestFinished }) => {
-    const { directory, enroll } = fixture();
+    const origin = 'https://staging.or3.chat';
+    const site = 'https://staging.or3.net';
+    const { directory, enroll } = fixture(false, origin, site);
     onTestFinished(installRemoteDirectory(directory));
     const mac = enroll('alice');
     mac.renew('private');
     const tenant = directory.origin(mac.slug);
-    const handle = toWebHandler(createApp().use(guardTenant(origin)).use(defineEventHandler(event => {
-        if (event.path.startsWith('/themes/') || event.path.startsWith('/_nuxt/') || event.path === '/manifest.webmanifest') return 'asset';
+    const handle = toWebHandler(createApp().use(guardTenant(origin, site)).use(defineEventHandler(event => {
+        if (event.path.startsWith('/_plugins/') || event.path.startsWith('/themes/') || event.path.startsWith('/_nuxt/') || event.path === '/manifest.webmanifest') return 'asset';
         if (!event.context.remoteAccessShell) return handler(event);
         return { cookie: event.node.req.headers.cookie, ssrDisabled: event.context.nuxt?.noSSR };
     })));
@@ -241,15 +277,15 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
         expect(await (await call(tenant, path, undefined, { cookie: 'cloud=session' })).json()).toEqual({ ssrDisabled: true });
     for (const path of ['/manifest.webmanifest', '/_nuxt/feature-chat~ModelSelect.Ab_c-1.css', '/themes/blank.BR_jNc-k.css', '/themes/liquid-glass.css', '/themes/selectors/retro.css?v=1'])
         expect(await (await call(tenant, path)).text()).toBe('asset');
-    for (const path of ['/_nuxt/..%2Fsecret', '/_nuxt/../other.css', '/themes/other~name.css', '/admin', '/api/openrouter/oauth', '/openrouter-callback/extra', '/chat/a/b', '/docs/a%2fb', '/themes/blank.js', '/themes/uploads/other.css'])
+    for (const path of ['/_plugins/other.mjs', '/_nuxt/..%2Fsecret', '/_nuxt/../other.css', '/themes/other~name.css', '/admin', '/api/openrouter/oauth', '/openrouter-callback/extra', '/chat/a/b', '/docs/a%2fb', '/themes/blank.js', '/themes/uploads/other.css'])
         expect((await call(tenant, path)).status).toBe(404);
     expect((await call(tenant, '/themes/blank.css', {})).status).toBe(404);
     const policy = appContentPolicy(['wss://relay.test'], tenant);
-    expect(policy).toContain(`connect-src ${tenant}/_nuxt/ ${tenant}/api/remote-access/ wss://${mac.slug}.or3.test/remote-access/guest`);
+    expect(policy).toContain(`connect-src ${tenant}/_nuxt/ ${tenant}/api/remote-access/ wss://${mac.slug}.staging.or3.chat/remote-access/guest`);
     expect(policy).toContain('wss://relay.test https://relay.test/ping;');
     expect(policy).not.toContain('openrouter.ai');
     expect((await call(tenant, '/api/auth/session')).status).toBe(404);
-    expect((await call(tenant, '/', undefined, { 'x-forwarded-host': 'or3.test' })).status).toBe(404);
+    expect((await call(tenant, '/', undefined, { 'x-forwarded-host': 'staging.or3.chat' })).status).toBe(404);
     const api = '/api/remote-access/';
     const verifier = secret();
     const start = await call(tenant, api + 'device/start', { verifierHash: digest(verifier) });
@@ -276,27 +312,37 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     expect((await validate()).status).toBe(403);
     const renew = async (custom = false) => (await call(origin, api + 'renew', {
         revision, sharingGeneration: 1, mode: 'private', route: makeRoute(mac.endpoint, relay), sessions: [session],
-    }, custom ? { ...native, 'x-or3-custom-origin': '1' } : native)).json();
+    }, custom ? { ...native, 'x-or3-custom-origin': '1', 'x-or3-workspace-site': '1' } : native)).json();
     expect((await renew()).expiredSessions).toEqual([]);
-    const alias = 'https://my-mac.or3.test';
+    const oldAlias = 'https://my-mac.staging.or3.chat';
     const account = { 'x-or3-account-id': 'alice' };
     const claim = { name: 'My-Mac', enabled: true };
     expect((await call(origin, api + 'address', claim)).status).toBe(403);
     expect((await call(origin, api + 'address', claim, { ...account, origin: tenant })).status).toBe(403);
     expect((await call(origin, api + 'address/check', { name: claim.name }, account)).status).toBe(200);
-    expect((await call(alias, '/')).status).toBe(404);
+    expect((await call(oldAlias, '/')).status).toBe(404);
     expect(await (await call(origin, api + 'address', claim, account)).json()).toMatchObject({
         origin: tenant, revision, address: { name: 'my-mac', enabled: true },
     });
-    const redirect = await call(alias, '/chat/hello?extra=drop', undefined, headers);
+    const redirect = await call(oldAlias, '/chat/hello?extra=drop', undefined, headers);
     expect(redirect.status).toBe(302);
     expect(redirect.headers.get('location')).toBe(tenant + '/chat/hello');
     expect(redirect.headers.get('cache-control')).toContain('no-store');
     expect(redirect.headers.has('set-cookie')).toBe(false);
-    expect((await call(alias, '/', {})).status).toBe(404);
-    expect((await call(alias, api + 'device', undefined, headers)).status).toBe(404);
-    expect((await call(alias, '/', undefined, { 'x-forwarded-host': 'or3.test' })).status).toBe(404);
-    expect((await renew(true)).expiredSessions).toEqual([]);
+    expect((await call(oldAlias, '/', {})).status).toBe(404);
+    expect((await call(oldAlias, api + 'device', undefined, headers)).status).toBe(404);
+    expect((await call(oldAlias, '/', undefined, { 'x-forwarded-host': 'staging.or3.chat' })).status).toBe(404);
+    expect(await renew(true)).toMatchObject({ expiredSessions: [], workspaceSite: site });
+    expect((await call(oldAlias, '/')).status).toBe(200);
+    expect((await call(tenant, api + 'device', undefined, headers)).status).toBe(200);
+    const alias = 'https://my-mac.staging.or3.net';
+    const disabled = toWebHandler(createApp().use(guardTenant(origin)).use(defineEventHandler(() => 'Cloud')));
+    expect((await disabled(new Request(alias, { headers: {
+        host: new URL(alias).host, 'x-forwarded-proto': 'https',
+    } }))).status).toBe(404);
+    expect((await call(alias, '/admin')).status).toBe(404);
+    expect((await call(alias, api + 'device/start', { verifierHash: digest(verifier) }, { origin })).status).toBe(403);
+    expect((await call(alias, '/_plugins/host-sdk.mjs')).status).toBe(200);
     for (const path of ['/chat/hello', '/openrouter-callback?code=sample', '/themes/blank.css'])
         expect((await call(alias, path)).status).toBe(200);
     expect((await call(alias, api + 'device', undefined, headers)).status).toBe(403);
@@ -305,9 +351,11 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     expect((await approval.json()).returnUrl).toBe(alias + '/#device=' + customId);
     const exchangeInput = { requestId: customId, verifier };
     expect((await call(tenant, api + 'device/exchange', exchangeInput)).status).toBe(403);
+    expect((await call(oldAlias, api + 'device/exchange', exchangeInput)).status).toBe(403);
     const custom = await call(alias, api + 'device/exchange', exchangeInput);
     const customHeaders = { cookie: custom.headers.get('set-cookie')!.split(';')[0]! };
     expect((await call(tenant, api + 'device', undefined, customHeaders)).status).toBe(403);
+    expect((await call(oldAlias, api + 'device', undefined, customHeaders)).status).toBe(403);
     const customDevice = { id: 'c'.repeat(64) };
     const { grant: customProof } = await (await call(alias, api + 'device/admit', customDevice, customHeaders)).json();
     const accepted = await call(origin, api + 'validate', { revision, grant: customProof }, native);

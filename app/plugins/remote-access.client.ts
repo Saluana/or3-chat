@@ -1,5 +1,6 @@
 import { createApp, ref } from 'vue';
 import { isRemoteAccess, remotePluginsReady } from '~/utils/remote-access';
+import { trustedWorkspaceSite } from '~~/shared/remote-access/trusted-plugins';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { registerAuthUiAdapter } from '~/core/auth-ui/registry';
 
@@ -55,9 +56,10 @@ export default defineNuxtPlugin({
             gate.mount(root);
             nuxtApp.vueApp.onUnmount(() => { gate.unmount(); root.remove(); });
         });
-        // Only the isolated adapter runs unbundled Mac packages here. The
-        // trusted V2 adapter remains off and bundled sources stay in safe mode.
+        // Legacy hosts never opt in. Bundled sources stay in safe mode.
         config.admin.pluginRuntimeLoaderEnabled = remotePluginsReady();
+        config.admin.pluginRuntimeV2Enabled = remotePluginsReady() && trustedWorkspaceSite(location.origin)
+            && (session.value as SessionPayload & { remoteTrustedPlugins?: boolean }).remoteTrustedPlugins === true;
         awaitingSession = false;
     },
 });

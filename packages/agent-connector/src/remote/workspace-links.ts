@@ -14,6 +14,7 @@ import { Linking, inTime } from './linking.ts';
 import { isSignedBy } from './signed-send.ts';
 
 interface Owner {
+    workspaceOrigin: string;
     deviceId: string;
     activity(): void;
     signal: AbortSignal;
@@ -174,7 +175,7 @@ export class WorkspaceLinks {
                 },
             };
             await serve(gated, {
-                deviceId, signal: stop.signal,
+                deviceId, workspaceOrigin: site, signal: stop.signal,
                 activity: () => { if (allowed()) this.#lock.extend(deviceId); },
             });
         } finally {

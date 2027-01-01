@@ -5,6 +5,7 @@ import { workspaceChannel, type Dispatch } from '../../shared/remote-access/work
 import { hasSharingSpace, remoteAdmin } from '../admin/remote-registration';
 import { localSession } from './loopback';
 import { allowed, canRegisterMember, checkIdentity, invitation, MemberInvitationRequired, startOwner, type Identity, type WorkspaceAccess } from './identity';
+import { allowRemoteTrustedPlugins } from '../admin/remote-plugins';
 import { fileHandles, jsonOperation } from './operations';
 
 type Client = {
@@ -99,6 +100,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
         if (!confirmed) { access.authenticated(); confirmed = true; }
         return Response.json({
             session: { ...payload.session, deploymentAdmin: false }, appAccessAllowed: true,
+            remoteTrustedPlugins: allowRemoteTrustedPlugins(access, checked.providerId),
             secretStoreEnabled: payload.secretStoreEnabled, workspaceItemCapability: payload.workspaceItemCapability,
             explorerCapability: payload.explorerCapability, supportsChatLimits: true, supportsWorkspaceModels: true, supportsRemotePlugins: true,
         });
@@ -210,6 +212,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             const res = await local.call(operation, async event => {
                 await guard();
                 await checkIdentity(event, access, identity);
+                if (op.startsWith('plugins.')) event.context.remoteTrustedPlugins = allowRemoteTrustedPlugins(access, identity.providerId);
                 if (access.role === 'member') event.context.remoteMember = true;
                 if (op === 'chat.stream') access.activity?.();
             }, signal);
@@ -230,7 +233,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
 
 export async function serveWorkspace(pipe: MessagePipe, access: WorkspaceAccess): Promise<void> {
     if (!allowed(access) || !access.deviceId || !Number.isSafeInteger(access.revision)) return pipe.close();
-    const key = JSON.stringify([access.origin, access.revision, access.role, access.deviceId,
+    const key = JSON.stringify([access.origin, access.workspaceOrigin, access.revision, access.role, access.deviceId,
         access.role === 'member' ? access.sharingGeneration : null]);
     const now = Date.now();
     for (const [name, record] of clients) {

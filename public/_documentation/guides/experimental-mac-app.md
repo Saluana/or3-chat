@@ -83,6 +83,8 @@ OR3 generates your address automatically. To choose a name, open **Settings → 
 
 Enter 3–32 letters or digits, with optional single hyphens between them. Check the full address and choose **Claim address**. Each account gets one name. Use **Copy link** for the active custom address or the copy button beside the original address. Both addresses open the same workspace. **Use automatic address** turns the custom link off and keeps the name reserved for you. You can turn it back on later. Staging and production have separate names.
 
+Updated Macs can share workspace links on **or3.net**. You still manage your account on **or3.chat**. Existing or3.chat links keep working.
+
 The custom address stays in the browser while you work. Each address has its own sign-in and device pairing. Pair once on the new address or use your original link to keep using an existing pairing. Turning off the custom address leaves the original address and its pairings in place. Older Mac builds forward to the original address until updated. Once connected, you can copy the new link immediately on the web. The Mac’s QR code, **Copy remote link** and new invitation links update within two minutes while connected.
 
 If two devices have the same name, **Your devices** shows the address under each name. Check the address before removing a pairing. Removing one pairing leaves the other in place.
@@ -97,7 +99,7 @@ Use the Mac app itself to open local agents. Changes to unrelated AI preferences
 
 Both copy actions show **Copied** when the clipboard is ready. **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
 
-You can use **My plugins** and change workspace model settings remotely with an updated Mac app. Portable plugins run in isolation with the permissions granted on your Mac. Use the Mac for administrator installation and plugins that require trusted access to the app.
+You can use **My plugins** and change workspace model settings remotely with an updated Mac app. Portable plugins run in isolation with the permissions granted on your Mac. On an **or3.net** workspace, the Mac owner can also use trusted V2 plugins. Open **Admin → Plugins → Whole site → Remote access** on your Mac to change who can use them. Installation and grant review stay on the Mac.
 
 Remote access opens your original personal workspace. If another workspace is active or someone else belongs to that workspace, remote access is unavailable. Return to your original personal workspace on the Mac and choose **Try again** on your device once you’re its only member. Preferences and plugin permissions stay on each device.
 

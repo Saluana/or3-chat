@@ -1,3 +1,5 @@
+import { trustedWorkspaceSite } from '../remote-access/trusted-plugins';
+
 /**
  * What an OR3 page may load and connect to. The OR3 server sends this for its own pages, because it
  * knows the one relay linked devices use. Caddy (`packages/or3-cloud/assets/Caddyfile`) has the same
@@ -20,7 +22,7 @@ export function appContentPolicy(connect: readonly string[] = [], remoteOrigin?:
             ...allowed.filter(url => url.startsWith('wss://')).flatMap(url => [url, 'https://' + url.slice(6) + '/ping'])];
     }
     return "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; " +
-        "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+        `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${trustedWorkspaceSite(remoteOrigin) ? ' blob:' : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; ` +
         `font-src 'self' data:; connect-src ${sources.join(' ')}; media-src 'self' blob:; ` +
         "worker-src 'self' blob:; frame-src 'self'; upgrade-insecure-requests";
 }

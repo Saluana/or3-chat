@@ -52,7 +52,7 @@ a port or trailing slash. Use a single Node process, authenticated OR3 relay
 and a trusted HTTPS edge. Preserve Host and overwrite forwarded host, protocol
 and client address. Serve generated and custom subdomains only through this edge. Route
 the relay and existing service names first and keep cloud cookies host-only.
-Use wildcard TLS and DNS. Reserve any new service names in `validRemoteName`
+Use wildcard TLS and DNS. Reserve any new service names in `claimableRemoteName`
 before routing them. The directory rejects unknown names and resolves an enabled custom name to the
 same permanent binding as the generated address. Pairing, passkeys, browser
 sessions and guest connections stay specific to the requested origin. Older Macs
@@ -60,6 +60,21 @@ that renew without `x-or3-custom-origin: 1` retain the page redirect until updat
 The directory saves this capability with each binding so restarts keep the same
 routing. Existing registrations keep forwarding until the first renewal from an
 updated Mac.
+
+For separate workspace hosting, keep the Cloud directory and billing on
+`https://staging.or3.chat` and set `NUXT_PUBLIC_REMOTE_WORKSPACE_ORIGIN` to
+`https://staging.or3.net` (build default `OR3_REMOTE_WORKSPACE_ORIGIN`).
+The production pair is `https://or3.chat` and `https://or3.net`. Only route
+the matching workspace wildcard to this service, with a certificate for
+that wildcard. Leave the static site, www, mail and other explicit hosts
+untouched. Keep the old workspace wildcard routed during the transition.
+
+Macs that send both `x-or3-custom-origin: 1` and `x-or3-workspace-site: 1`
+on renewal advertise the new site. Older builds retain their existing
+addresses. The directory keeps the same binding and account name for both
+sites. Signing in on the new address requires a separate device pairing.
+Clearing the workspace setting returns new links to the directory site
+after renewal.
 
 A paid account can reserve one name in Account settings, even before enrollment.
 The billing database stores it in `remote_mac_addresses` against the permanent

@@ -16,6 +16,7 @@ import { $fetch } from 'ofetch';
 import { pluginFetch, pluginApi } from '../../../app/utils/remote-plugin-api';
 import { MemoryNetwork } from '../../../packages/agent-link/test-kit/memory';
 import { workspaceChannel } from '../../../shared/remote-access/workspace';
+import { allowRemoteTrustedPlugins, saveRemotePluginPolicy } from '../../admin/remote-plugins';
 import { configureRemoteAdmin } from '../../admin/remote-registration';
 import middleware from '../../middleware/00.remote-workspace';
 import { serveWorkspace } from '../host';
@@ -158,7 +159,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
             return 'export default {}';
         }
         if (event.path === '/api/shop/library') return { plugins: ['notes'] };
-        if (event.path === '/api/plugins/runtime-manifest?scope=enabled') return { enabled: true };
+        if (event.path === '/api/plugins/runtime-manifest?scope=enabled') return { enabled: true, trusted: event.context.remoteTrustedPlugins };
         if (event.path === '/api/plugins/isolation/activation' && getHeader(event, 'x-or3-plugin-intent') === 'plugin')
             return { method: event.method, ...await readBody(event) };
         if (event.method === 'GET' && event.path === '/api/workspaces/models?workspaceId=workspace-owner')
@@ -217,7 +218,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
             close: () => { controller.abort(); server.close(); },
         }, {
             role, deviceId: role, revision, sharingGeneration: generation, sharedSince,
-            origin, storageDirectory, signal: controller.signal, authenticated: vi.fn(),
+            origin, workspaceOrigin: 'https://demo.staging.or3.net', storageDirectory, signal: controller.signal, authenticated: vi.fn(),
             loopbackOrigin: 'https://127.0.0.1:' + (listener.address() as AddressInfo).port,
             certificate: cert, ownerEmail: 'owner@example.test',
         });
@@ -225,6 +226,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
     }
     try {
         mkdirSync(join(storageDirectory, 'admin'));
+        vi.stubEnv('OR3_ADMIN_DATA_DIR', join(storageDirectory, 'admin'));
         using db = new DatabaseSync(join(storageDirectory, 'auth.sqlite'));
         db.exec("CREATE TABLE basic_auth_accounts (id TEXT, email TEXT); INSERT INTO basic_auth_accounts VALUES ('owner','owner@example.test')");
         using sync = new DatabaseSync(join(storageDirectory, 'sync.sqlite'));
@@ -244,7 +246,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         expect(await asset.text()).toBe('export default {}');
         const api = pluginApi($fetch);
         expect(await api('/api/shop/library')).toEqual({ plugins: ['notes'] });
-        expect(await api('/api/plugins/runtime-manifest')).toEqual({ enabled: true });
+        expect(await api('/api/plugins/runtime-manifest')).toEqual({ enabled: true, trusted: true });
         expect(await api('/api/plugins/isolation/activation', { method: 'POST', body: JSON.stringify({ pluginId: 'notes' }) }))
             .toEqual({ method: 'POST', pluginId: 'notes' });
         expect(await api('/api/plugins/isolation/activation', { method: 'DELETE', body: JSON.stringify({ activationId: 'test' }) }))
@@ -311,7 +313,21 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         expect((await member.client.request('auth.signup', credentials)).status).toBe(409);
         db.exec("DELETE FROM basic_auth_accounts WHERE id = '0'");
         const signup = await member.client.request('auth.signup', credentials);
-        expect(await signup.json()).toMatchObject({ session: { user: { id: 'guest' }, workspace: { id: 'workspace-guest' } } });
+        expect(await signup.json()).toMatchObject({ remoteTrustedPlugins: false, session: { user: { id: 'guest' }, workspace: { id: 'workspace-guest' } } });
+        const memberManifest = async () => (await member.client.request('plugins.manifest', {})).json();
+        saveRemotePluginPolicy({ mode: 'selected', selected: ['other'] });
+        expect(await memberManifest()).toMatchObject({ trusted: false });
+        saveRemotePluginPolicy({ mode: 'selected', selected: ['guest'] });
+        expect(await memberManifest()).toMatchObject({ trusted: true });
+        saveRemotePluginPolicy({ mode: 'everyone', selected: [] });
+        expect(await memberManifest()).toMatchObject({ trusted: true });
+        for (const workspaceOrigin of [undefined, 'https://demo.or3.chat', 'https://or3.net', 'https://demo.or3.net.example']) {
+            expect(allowRemoteTrustedPlugins({ role: 'owner', workspaceOrigin }, 'owner')).toBe(false);
+        }
+        saveRemotePluginPolicy({ mode: 'disabled', selected: [] });
+        expect(await api('/api/plugins/runtime-manifest')).toEqual({ enabled: true, trusted: false });
+        writeFileSync(join(storageDirectory, 'admin', 'remote-plugins.json'), '{');
+        expect(await owner.read()).toMatchObject({ remoteTrustedPlugins: false });
         expect(signup.headers.has('set-cookie')).toBe(false);
         member.controller.abort('disconnected');
         await member.done;

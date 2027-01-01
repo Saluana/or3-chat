@@ -364,6 +364,7 @@ export default defineNuxtConfig({
             // Empty: whatever was set up in Admin, Features. `development` uses iroh's free public relays.
             agentRelayUrl: '',
             remoteAccessOrigin: process.env.OR3_REMOTE_ACCESS_ORIGIN || '',
+            remoteWorkspaceOrigin: process.env.OR3_REMOTE_WORKSPACE_ORIGIN || '',
             clearWorkspaceOnLogout: false,
             gzipRequests: true,
             syncFairLimits: false,

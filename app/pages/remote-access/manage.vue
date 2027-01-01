@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import PlainCard from '~/components/desktop/PlainCard.vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { directory, DirectoryError } from '~/features/remote-access/directory';
-import { validRemoteName, type RemoteSettings } from '~~/shared/remote-access/hosted';
+import { claimableRemoteName, type RemoteSettings } from '~~/shared/remote-access/hosted';
 
 definePageMeta({ layout: false, lockPageProtected: true, lockPageSignInRequired: true });
 const session = useSessionContext({ autoLoad: false });
@@ -16,7 +16,10 @@ const problem = ref(false);
 const binding = ref<RemoteSettings>();
 const owner = ref('');
 const email = ref('');
-const suffix = ref('');
+const suffix = computed(() => {
+    const site = binding.value?.workspaceSite;
+    return site ? '.' + new URL(site).hostname : import.meta.client ? '.' + location.hostname : '';
+});
 const input = ref('');
 const name = computed(() => input.value.trim().toLowerCase());
 const address = computed(() => binding.value?.address);
@@ -47,7 +50,6 @@ async function update(revoke = false) {
     finally { busy.value = false; }
 }
 onMounted(() => {
-    suffix.value = '.' + location.hostname;
     void update();
 });
 
@@ -63,7 +65,7 @@ watch([name, retry], ([value], _, cleanup) => {
     available.value = hint.value = '';
     canRetry.value = false;
     if (!value || address.value) return;
-    if (!validRemoteName(value)) {
+    if (!claimableRemoteName(value)) {
         hint.value = 'Use 3–32 letters or numbers with single hyphens between them. Some names are reserved.';
         return;
     }

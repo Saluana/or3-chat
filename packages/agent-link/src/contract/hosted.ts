@@ -18,7 +18,26 @@ export function validRemoteName(name: string) {
         !name.startsWith('m-') && !reserved.has(name);
 }
 
+// Existing .chat reservations remain valid. Never route those names to
+// infrastructure on .net or let another owner claim them.
+const infrastructure = new Set((
+    'vps vpn ssh ftp sftp dns ns1 ns2 ns3 ns4 smtp imap pop pop3 mx1 mx2 ' +
+    'webmail autodiscover autoconfig postmaster dmarc mta-sts'
+).split(' '));
+export function claimableRemoteName(name: string) {
+    return validRemoteName(name) && !infrastructure.has(name);
+}
+
+// The desktop trusts a fixed directory and its paired workspace site. A lease
+// cannot nominate another domain or cross the staging/production boundary.
+export function workspaceSite(directory: string) {
+    if (directory === 'https://staging.or3.chat') return 'https://staging.or3.net';
+    if (directory === 'https://or3.chat') return 'https://or3.net';
+    return '';
+}
+
 export interface RemoteSettings {
+    workspaceSite?: string;
     origin: string | null;
     revision: number | null;
     paid: boolean;
@@ -47,6 +66,13 @@ export function admittedOrigin(binding: string, supplied: unknown): string | und
     if (supplied === undefined) return binding;
     if (typeof supplied !== 'string') return;
     const suffix = binding.slice(binding.indexOf('.', 'https://'.length));
+    const site = workspaceSite('https://' + suffix.slice(1));
+    if (site) {
+        const splitSuffix = '.' + new URL(site).hostname;
+        const label = supplied.slice('https://'.length, -splitSuffix.length);
+        if (supplied === 'https://' + label + splitSuffix &&
+            (claimableRemoteName(label) || binding === 'https://' + label + suffix)) return supplied;
+    }
     const name = supplied.slice('https://'.length, -suffix.length);
     if (validRemoteName(name) && supplied === 'https://' + name + suffix) return supplied;
 }
@@ -60,6 +86,7 @@ export interface ApprovalRequest { requestId: string; authorizeUrl: string; expi
 export type ApprovalPreview = { kind: 'mac'; installationId: string } | { kind: 'device'; origin: string };
 export interface ApprovalResult { approved: true; returnUrl?: string }
 export interface HostLease {
+    workspaceSite?: string;
     addressName?: string;
     expiredSessions?: string[];
     origin: string;

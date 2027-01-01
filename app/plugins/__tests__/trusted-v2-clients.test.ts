@@ -30,6 +30,8 @@ function loadHostPlugin(hooks: ReturnType<typeof createTypedHookEngine>, dispose
         '~/composables/plugins/workspace-plugin-coordinator': { getWorkspacePluginCoordinator: () => ({ register: () => () => {} }) },
         '~~/shared/plugins/host-esm-facade-runtime': { createProductionModuleV2Loader: () => ({}) },
         '~~/shared/plugins/module-v2-loader': { buildPluginPackageAssetUrl: () => '' },
+        '~/utils/remote-access': { isRemoteAccess: () => false },
+        '~/utils/remote-plugin-api': { pluginFetch: (...args: Parameters<typeof fetch>) => fetch(...args) },
         '~/plugins/00-host-esm-facade.client': { ensureHostEsmAbi: async () => undefined },
     };
     Object.assign(modules, overrides);
@@ -148,7 +150,9 @@ describe('trusted runtime loading', () => {
         const onError = vi.spyOn(console, 'error').mockImplementation(() => {});
         try {
             const setup = loadHostPlugin(hooks, hotDisposers, {
-                '~/plugins/00-host-esm-facade.client': { ensureHostEsmAbi },
+                '~/utils/remote-access': { isRemoteAccess: () => false },
+        '~/utils/remote-plugin-api': { pluginFetch: (...args: Parameters<typeof fetch>) => fetch(...args) },
+        '~/plugins/00-host-esm-facade.client': { ensureHostEsmAbi },
                 '~~/shared/plugins/host-esm-facade-runtime': { TRUSTED_HOST_FEATURES: [], createProductionModuleV2Loader: () => ({ resolve: () => blocked }) },
                 '~/composables/plugins/workspace-plugin-coordinator': { getWorkspacePluginCoordinator: () => ({
                     register: (adapter: typeof adapters[number]) => { adapters.push(adapter); return async () => {}; },

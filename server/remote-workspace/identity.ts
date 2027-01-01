@@ -15,7 +15,7 @@ import { requireCan } from '../auth/can';
 import type { Listener } from './loopback';
 
 export type WorkspaceAccess = Listener & {
-    role: 'owner' | 'member'; origin: string; deviceId: string;
+    role: 'owner' | 'member'; origin: string; workspaceOrigin?: string; deviceId: string;
     revision: number; sharingGeneration: number; sharedSince?: number;
     storageDirectory: string; ownerEmail: string;
     signal: AbortSignal; authenticated(): void; activity?(): void;
@@ -54,6 +54,14 @@ export function canRegisterMember(access: WorkspaceAccess, pending: number) {
     try {
         const row = db.prepare('SELECT COUNT(*) AS members FROM basic_auth_accounts WHERE email <> ?').get(access.ownerEmail);
         return typeof row?.members === 'number' && row.members + pending < 32;
+    } finally { db.close(); }
+}
+
+export function remotePluginUsers() {
+    const db = new DatabaseSync(process.env.OR3_BASIC_AUTH_DB_PATH!, { readOnly: true });
+    try {
+        return db.prepare('SELECT id, email FROM basic_auth_accounts WHERE email <> ? ORDER BY email LIMIT 32')
+            .all(process.env.NUXT_AUTH_BOOTSTRAP_EMAIL!) as { id: string; email: string }[];
     } finally { db.close(); }
 }
 

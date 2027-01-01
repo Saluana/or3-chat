@@ -4,6 +4,7 @@ import type { RemoteDirectory } from './directory';
 import { getProxyRequestHost, getProxyRequestProtocol, normalizeProxyTrustConfig } from '../utils/net/request-identity';
 import { remoteDirectory } from './runtime';
 import { missing } from './directory';
+import { workspaceSite } from '../../shared/remote-access/hosted';
 
 function checkedHost(event: H3Event) {
     const proxy = normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy);
@@ -32,6 +33,7 @@ export function tenantPath(path: string, method: string) {
     if (method !== 'GET' && method !== 'HEAD') return;
     if (path === '/' || path === '/openrouter-callback' || /^\/(?:chat|docs)(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(path)) return 'shell';
     if (path.includes('..')) return;
+    if (/^\/_plugins\/host-(?:sdk|vue|render-proof)\.mjs$/.test(path)) return 'asset';
     // Nuxt joins shared chunk names with ~. Keep the wider alphabet scoped to built assets.
     if (path === '/manifest.webmanifest' || /^\/_nuxt\/[a-zA-Z0-9_.~\/-]+$/.test(path)) return 'asset';
     if (!/^\/[a-zA-Z0-9_.\/-]+$/.test(path)) return;
@@ -40,12 +42,16 @@ export function tenantPath(path: string, method: string) {
         (path.indexOf('/', 1) === -1 && image.test(path))) return 'asset';
 }
 
-export function guardTenant(origin: string) {
-    const suffix = '.' + new URL(origin).hostname;
+export function guardTenant(origin: string, workspaceOrigin = '') {
+    // A stale DNS record after a rollback must never expose the Cloud app
+    // on a workspace hostname. Without an active site resolveHost returns 404.
+    const suffixes = [origin, workspaceOrigin || workspaceSite(origin)]
+        .filter(Boolean).map(base => '.' + new URL(base).hostname);
+    const tenant = (host?: string) => suffixes.some(suffix => host?.endsWith(suffix));
     return defineEventHandler(event => {
         const host = getHeader(event, 'host')?.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
         const forwarded = getHeader(event, 'x-forwarded-host')?.split(',')[0]?.trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
-        if (!host?.endsWith(suffix) && !forwarded?.endsWith(suffix)) return;
+        if (!tenant(host) && !tenant(forwarded)) return;
         const path = event.node.req.url?.split('?')[0] ?? '';
         const purpose = tenantPath(path, event.method);
         // The remote profile has no ambient cloud session, including on its error page.
@@ -58,7 +64,7 @@ export function guardTenant(origin: string) {
         if (purpose !== 'asset') setResponseHeader(event, 'Cache-Control', 'private, no-store');
         const hostname = checkedHost(event);
         const directory = remoteDirectory();
-        if (!purpose || !hostname.endsWith(suffix) || !directory || directory.cloudOrigin !== origin) throw missing();
+        if (!purpose || !tenant(hostname) || !directory || directory.cloudOrigin !== origin || directory.workspaceOrigin !== workspaceOrigin) throw missing();
         const target = directory.resolveHost(hostname, Date.now());
         if (!target) throw missing();
         if (target.legacy) {

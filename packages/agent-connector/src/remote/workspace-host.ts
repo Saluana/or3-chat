@@ -6,7 +6,7 @@ import type {
     MessagePipe, RemoteAccessAction, RemoteAccessStatus, RunningHost,
 } from '../../../agent-link/src/contract/index.ts';
 import {
-    REMOTE_API, remoteSlug, validRemoteName, type ApprovalRequest, type EnrollmentResult, type HostLease, type RenewRequest,
+    REMOTE_API, remoteSlug, validRemoteName, workspaceSite, type ApprovalRequest, type EnrollmentResult, type HostLease, type RenewRequest,
 } from '../../../agent-link/src/contract/hosted.ts';
 import { createIrohHostProvider } from '../../../agent-link/src/providers/iroh/host.ts';
 import { relayAddress } from '../../../agent-link/src/providers/iroh/route.ts';
@@ -41,7 +41,7 @@ export interface HostOptions {
         origin: string; inviteOrigin(): string; sharedSince: number; mode: RegistrationMode; saveMode(mode: RegistrationMode): Promise<void>;
     } | null): void;
     serve(pipe: MessagePipe, access: {
-        origin: string; role: 'owner' | 'member'; revision: number; sharingGeneration: number;
+        origin: string; workspaceOrigin: string; role: 'owner' | 'member'; revision: number; sharingGeneration: number;
         sharedSince?: number; signal: AbortSignal; authenticated(): void; deviceId: string; activity?(): void;
     }): Promise<void>;
 }
@@ -126,7 +126,7 @@ export class WorkspaceHost {
     private async post<T>(action: 'start' | 'exchange' | 'admit' | 'validate' | 'renew' | 'disconnect', body: unknown, token?: string) {
         const response = await fetch(this.#options.directory + REMOTE_API + '/' + action, {
             method: 'POST', body: JSON.stringify(body), credentials: 'omit', redirect: 'error',
-            headers: { 'content-type': 'application/json', ...(action === 'renew' && { 'x-or3-custom-origin': '1' }), ...(token && { authorization: 'Bearer ' + token }) },
+            headers: { 'content-type': 'application/json', ...(action === 'renew' && { 'x-or3-custom-origin': '1', 'x-or3-workspace-site': '1' }), ...(token && { authorization: 'Bearer ' + token }) },
             signal: AbortSignal.timeout(10_000),
         });
         // A missing directory route during a rollout says nothing about the
@@ -416,8 +416,11 @@ export class WorkspaceHost {
     // The binding identifies the workspace. Links follow the latest lease, even while sharing stays on.
     private linkOrigin(binding: Binding) {
         const name = this.#lease?.addressName;
-        return name && validRemoteName(name)
-            ? 'https://' + name + '.' + new URL(this.#options.directory).hostname : binding.origin;
+        const site = this.#lease?.workspaceSite;
+        const directory = this.#options.directory;
+        const suffix = site && site === workspaceSite(directory) ? site : directory;
+        const label = name && validRemoteName(name) ? name : remoteSlug(new URL(binding.origin).hostname, directory);
+        return label ? 'https://' + label + '.' + new URL(suffix).hostname : binding.origin;
     }
     async request(action: RemoteAccessAction | 'sleep' | 'wake', id?: string): Promise<RemoteAccessStatus & { authorizeUrl?: string }> {
         if (this.#closed || (this.#status === 'unavailable' && action !== 'status' && action !== 'disable')) throw Error('Stopped');

@@ -8,6 +8,7 @@
  * - Aggregates installed plugins and their enabled status for the current workspace
  * - Reduces round-trips for initial page load
  */
+import { readRemotePluginPolicy } from '../../admin/remote-plugins';
 import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3';
 import { requireAdminApiContext } from '../../admin/api';
 import { listInstalledExtensions } from '../../admin/extensions/extension-manager';
@@ -176,6 +177,9 @@ export default defineEventHandler(async (event) => {
     return {
         plugins: extensions.filter(i => i.kind === 'plugin'),
         role: isSuperAdmin(context) ? 'owner' : context.session?.role,
+        ...(canManageSitePlugins && !workspaceId && process.env.OR3_MAC_MANAGED_LOCAL === 'true' && {
+            remotePlugins: { ...readRemotePluginPolicy(), users: (await import('../../remote-workspace/identity')).remotePluginUsers() },
+        }),
         canManageSitePlugins,
         workspaceId,
         workspaceName: workspace?.name ?? null,

@@ -176,6 +176,10 @@ export async function authorizeHostActivation(
             'The selected plugin package is unreadable.'
         );
     }
+    if (input.event?.context?.remoteWorkspace === true && manifest.trust === 'trusted-host' && input.event.context.remoteTrustedPlugins !== true) {
+        revokeHostActivation(input.activationId, 'plugin-disabled');
+        return refusal(403, 'plugin-disabled', 'Trusted plugins are unavailable for this connection.');
+    }
     const runtimeRefusal = checkPluginRuntimePolicy({
         workspaceId: input.workspaceId,
         packageDigest: input.packageDigest,

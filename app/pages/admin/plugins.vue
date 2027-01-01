@@ -43,6 +43,11 @@
             </UButton>
         </div>
 
+        <RemotePluginAccess
+            v-if="canManageSitePlugins && !workspaceScope && pageData?.remotePlugins"
+            :initial="pageData.remotePlugins"
+            @saved="pageData.remotePlugins = $event"
+        />
         <AdminInviteEmail v-if="canManageSitePlugins && !workspaceScope" />
 
         <section v-if="canManageSitePlugins && !workspaceScope" id="site-plugin-catalog" class="min-w-0 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">
@@ -487,6 +492,8 @@
 
 <script setup lang="ts">
 import SiteReleaseReview from '~/components/admin/SiteReleaseReview.vue';
+import type { RemotePluginSettings } from '~~/shared/remote-access/trusted-plugins';
+import RemotePluginAccess from '~/components/admin/RemotePluginAccess.vue';
 import AdminInviteEmail from '~/components/admin/AdminInviteEmail.vue';
 import { motionScrollBehavior } from '~/utils/motion';
 import { describePluginGrant } from '~~/shared/plugins/grant-description';
@@ -573,6 +580,7 @@ const {
 } = useFetch<{
     plugins: ExtensionItem[];
     role?: string;
+    remotePlugins?: RemotePluginSettings;
     canManageSitePlugins: boolean;
     workspaceId: string | null;
     workspaceName?: string | null;

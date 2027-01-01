@@ -12,11 +12,10 @@ import { memoryStore, until } from './linked-fixture.ts';
 import { WorkspaceHost, type HostOptions } from '../../src/remote/workspace-host.ts';
 import { join } from 'node:path';
 
-async function macFixture(t: TestContext, sharedAvailable = false) {
+async function macFixture(t: TestContext, sharedAvailable = false, directory = 'https://or3.example') {
     const { dataDir } = fixture(t);
     const network = new MemoryNetwork();
-    const directory = 'https://or3.example';
-    const remote = 'https://m-0123456789ab.or3.example';
+    const remote = 'https://m-0123456789ab.' + new URL(directory).hostname;
     const calls: string[] = [];
     let publish!: () => void, resume!: (lease: Response) => void;
     const first = new Promise<void>(resolve => { publish = resolve; });
@@ -43,6 +42,7 @@ async function macFixture(t: TestContext, sharedAvailable = false) {
         assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + credential);
         if (action === 'admit') return Response.json({ relayUrl: 'https://relay.example/' });
         if (action === 'renew') {
+            assert.equal(new Headers(init.headers).get('x-or3-workspace-site'), '1');
             if (!sharedAvailable && calls.length > 4) return unavailable;
             publish();
         }
@@ -81,13 +81,13 @@ test('a missing renewal route retries the same Mac binding, but a refused renewa
 });
 
 test('copy and QR follow the paid name on renewal without changing the enrolled origin', async t => {
-    const { host, resume, lease } = await macFixture(t);
+    const { host, resume, lease } = await macFixture(t, false, 'https://staging.or3.chat');
     t.mock.timers.tick(120_000);
-    resume(Response.json({ ...lease, addressName: 'my-mac' }));
+    resume(Response.json({ ...lease, addressName: 'my-mac', workspaceSite: 'https://staging.or3.net' }));
     await new Promise(resolve => setImmediate(resolve));
     const ready = await host.request('copy');
-    assert.equal(ready.origin, 'https://my-mac.or3.example');
-    assert.equal(ready.manageUrl, 'https://or3.example/remote-access/manage');
+    assert.equal(ready.origin, 'https://my-mac.staging.or3.net');
+    assert.equal(ready.manageUrl, 'https://staging.or3.chat/remote-access/manage');
 });
 
 test('Mac never publishes before admission, ends a stale lease, and cannot restore a previous binding', async t => {

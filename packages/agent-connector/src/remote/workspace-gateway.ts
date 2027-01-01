@@ -15,7 +15,7 @@ interface Options {
     active(): boolean;
     lost(): void;
     serve(pipe: MessagePipe, member: {
-        signal: AbortSignal; deviceId: string; authenticated(): void;
+        workspaceOrigin: string; signal: AbortSignal; deviceId: string; authenticated(): void;
     }): Promise<void>;
 }
 const MAX_BUFFER = 2 * 1024 * 1024;
@@ -108,7 +108,7 @@ export class WorkspaceGateway {
             const visitor = await answer(raw, { provider: 'workspace-wss', key, now: Date.now });
             if (!active() || !this.online || visitor.purpose !== 'link' || visitor.origin !== origin) return;
             await serve(visitor.pipe, {
-                signal: controller.signal,
+                workspaceOrigin: origin, signal: controller.signal,
                 deviceId: 'guest-' + toBase64Url(visitor.peerKey),
                 authenticated: () => {
                     if (!active() || !this.online || controller.signal.aborted || this.#pairs.get(handle) !== raw) return raw.close();
