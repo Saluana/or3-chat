@@ -751,6 +751,7 @@ jobs:
           (cd "$adopted" && OR3_SMOKE_URL=http://127.0.0.1:3017 node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" verify)
       - name: Exercise public Caddy overlay
         run: |
+          set -euo pipefail
           smoke="$RUNNER_TEMP/or3-cloud-public"
           version="$(node -p "require('./package.json').version")"
           image="ghcr.io/saluana/or3-chat:$version"
@@ -758,6 +759,16 @@ jobs:
           cp packages/or3-cloud/assets/compose.yaml "$smoke/compose.yaml"
           cp packages/or3-cloud/assets/compose.public.yaml "$smoke/compose.public.yaml"
           cp packages/or3-cloud/assets/Caddyfile "$smoke/Caddyfile"
+          # Keep the shipped proxy and its container ports intact, but let
+          # Docker allocate loopback host ports for this disposable CI project.
+          cat > "$smoke/compose.ci.yaml" <<'EOF'
+          services:
+            caddy:
+              ports: !override
+                - "127.0.0.1::80"
+                - "127.0.0.1::443"
+                - "127.0.0.1::443/udp"
+          EOF
           # The base Compose requires the same non-secret settings file as a managed install.
           printf '%s\n' '{"schemaVersion":1}' > "$smoke/or3.config.json"
           chmod 644 "$smoke/or3.config.json"
@@ -798,21 +809,38 @@ jobs:
           grep -E '^OR3_(BASIC_AUTH_BOOTSTRAP_(EMAIL|PASSWORD)|ADMIN_(USERNAME|PASSWORD))=' \
             "$smoke/.env" > "$smoke/.or3-initial-credentials"
           chmod 600 "$smoke/.env" "$smoke/.or3-initial-credentials"
-          docker compose --profile or3-vault --project-directory "$smoke" --env-file "$smoke/.env" -f "$smoke/compose.yaml" -f "$smoke/compose.public.yaml" up -d --wait --wait-timeout 180
+          compose=(docker compose --profile or3-vault --project-directory "$smoke" --env-file "$smoke/.env"
+            -f "$smoke/compose.yaml" -f "$smoke/compose.public.yaml")
+          # Still check the real public port contract before remapping it for CI.
+          "${compose[@]}" config --format json | node -e '
+            const { services } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            const actual = services.caddy.ports.map(p => `${p.published}:${p.target}/${p.protocol}`).sort();
+            const expected = ["80:80/tcp", "443:443/tcp", "443:443/udp"].sort();
+            if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("Unexpected public Caddy ports");
+          '
+          compose+=(-f "$smoke/compose.ci.yaml")
+          "${compose[@]}" up -d --wait --wait-timeout 180
+          https_address="$("${compose[@]}" port --protocol tcp caddy 443)"
+          https_port="${https_address##*:}"
+          [[ "$https_address" == 127.0.0.1:* && "$https_port" =~ ^[0-9]+$ ]]
+          smoke_url="https://localhost:$https_port"
+          # The allocated host port is part of the browser origin. Apply it
+          # before writing any fixture, without relaxing the origin allowlist.
+          sed -i "s|^OR3_ALLOWED_ORIGINS=.*|OR3_ALLOWED_ORIGINS=$smoke_url|" "$smoke/.env"
+          "${compose[@]}" up -d --wait --wait-timeout 180 or3
           for attempt in $(seq 1 30); do
-            curl --insecure --fail --silent "https://localhost/api/health?deep=true" && break
+            curl --insecure --fail --silent "$smoke_url/api/health?deep=true" && break
             sleep 1
           done
-          curl --insecure --fail "https://localhost/api/health?deep=true"
-          (cd "$smoke" && OR3_SMOKE_URL=https://localhost NODE_TLS_REJECT_UNAUTHORIZED=0 \
+          curl --insecure --fail "$smoke_url/api/health?deep=true"
+          (cd "$smoke" && OR3_SMOKE_URL="$smoke_url" NODE_TLS_REJECT_UNAUTHORIZED=0 \
             node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" write)
-          docker compose --profile or3-vault --project-directory "$smoke" --env-file "$smoke/.env" \
-            -f "$smoke/compose.yaml" -f "$smoke/compose.public.yaml" restart or3
+          "${compose[@]}" restart or3
           for attempt in $(seq 1 60); do
-            curl --insecure --fail --silent "https://localhost/api/health?deep=true" && break
+            curl --insecure --fail --silent "$smoke_url/api/health?deep=true" && break
             sleep 1
           done
-          (cd "$smoke" && OR3_SMOKE_URL=https://localhost NODE_TLS_REJECT_UNAUTHORIZED=0 \
+          (cd "$smoke" && OR3_SMOKE_URL="$smoke_url" NODE_TLS_REJECT_UNAUTHORIZED=0 \
             node "$GITHUB_WORKSPACE/scripts/release/smoke-create-docker.mjs" verify)
       - if: always()
         run: |
@@ -823,7 +851,7 @@ jobs:
             docker compose --profile or3-vault --project-directory "$managed" --env-file "$managed/.env" -f "$managed/compose.yaml" down --volumes 2>/dev/null || true
           fi
           if [ -d "$public" ]; then
-            docker compose --profile or3-vault --project-directory "$public" --env-file "$public/.env" -f "$public/compose.yaml" -f "$public/compose.public.yaml" down --volumes 2>/dev/null || true
+            docker compose --profile or3-vault --project-directory "$public" --env-file "$public/.env" -f "$public/compose.yaml" -f "$public/compose.public.yaml" -f "$public/compose.ci.yaml" down --volumes 2>/dev/null || true
           fi
           if [ -d "$adopted" ]; then
             docker compose --profile or3-vault --project-directory "$adopted" --env-file "$adopted/.env" -f "$adopted/compose.yaml" down --volumes 2>/dev/null || true
