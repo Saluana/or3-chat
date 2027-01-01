@@ -78,9 +78,9 @@ it('refreshes only OpenRouter metadata after the Mac reconnects with a completed
         await vi.waitFor(() => expect(connectionStatus.value).toBe('disconnected'));
         // The Mac stored a key but its response was lost. The browser stayed online.
         fixture.status = { connected: true, persisted: true };
-        const onReconnect = listeners.mock.calls.find(([name]) => name === 'or3:remote-workspace-reconnected')?.[1];
+        const onReconnect = listeners.mock.calls.find(([name]) => String(name) === 'or3:remote-workspace-reconnected')?.[1];
         expect(onReconnect).toBeTypeOf('function');
-        if (typeof onReconnect === 'function') onReconnect(new Event('or3:remote-workspace-reconnected'));
+        if (typeof onReconnect === 'function') Reflect.apply(onReconnect, window, [new Event('or3:remote-workspace-reconnected')]);
         await vi.waitFor(() => expect(connectionStatus.value).toBe('connected'));
         expect(fixture.requests).toEqual([{ operation: 'status' }, { operation: 'status' }]);
     } finally {

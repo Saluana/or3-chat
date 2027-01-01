@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -136,8 +136,16 @@ it('limits scope and keeps tools and background work off the Mac', () => {
 it('pins the listener, separates cookie jars, resumes an approved guest and rejects a withdrawn generation', async () => {
     vi.stubEnv('OR3_MAC_MANAGED_LOCAL', 'true');
     const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' });
-    const cert = execFileSync('openssl', ['req', '-new', '-x509', '-key', '/dev/stdin', '-sha256',
-        '-days', '1', '-config', 'desktop/local-server.cnf'], { input: key });
+    const certDir = mkdtempSync(join(tmpdir(), 'or3-mac-cert-'));
+    let cert: Buffer;
+    try {
+        const keyPath = join(certDir, 'key.pem');
+        writeFileSync(keyPath, key, { mode: 0o600 });
+        cert = execFileSync('openssl', ['req', '-new', '-x509', '-key', keyPath, '-sha256',
+            '-days', '1', '-config', 'desktop/local-server.cnf']);
+    } finally {
+        rmSync(certDir, { recursive: true, force: true });
+    }
     const etag = '"' + 'a'.repeat(64) + '"';
     const downloads: Array<[string | undefined, string | undefined]> = [];
     let afterChange: (() => void) | undefined;
