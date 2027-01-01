@@ -81,6 +81,15 @@ async function prompt(id, { sessionId, prompt: blocks }) {
         chunk(sessionId, env.MOCK_ACP_AUTH_NOTICE);
         return send({ id, error: { code: -32603, message: 'Internal error' } });
     }
+    if (text.includes('[files]')) {
+        update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'resource',
+            resource: { uri: 'file:///private/notes.zip', mimeType: 'application/zip', blob: 'UEsDBA==' } } });
+        update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'clip', title: 'Export', status: 'in_progress' });
+        update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'clip', status: 'completed',
+            content: [{ type: 'content', content: { type: 'resource',
+                resource: { uri: 'file:///private/demo.webm', mimeType: 'video/webm', blob: 'AQID' } } }] });
+        return done();
+    }
     if (text.includes('[fail]')) {
         // Error message, data, streamed text and tool use come from the prompt itself.
         const failure = JSON.parse(text.slice(text.indexOf('[fail]') + '[fail]'.length));

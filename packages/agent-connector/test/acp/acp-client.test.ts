@@ -667,6 +667,17 @@ describe('ACP adapter over real stdio', () => {
         });
     });
 
+    it('delivers files from message chunks and completed tools without needing a text reply', async () => {
+        const { events, send } = await setup();
+        assert.deepEqual(await send('[files]'), { accepted: true, completed: true });
+        const [reply] = ofType(events, 'message.complete');
+        assert.equal(reply.text, '');
+        assert.deepEqual(reply.media, [
+            { name: 'notes.zip', mimeType: 'application/zip', sizeBytes: 4, dataBase64: 'UEsDBA==' },
+            { name: 'demo.webm', mimeType: 'video/webm', sizeBytes: 3, dataBase64: 'AQID' },
+        ]);
+    });
+
     it('rejects unsupported or oversized attachments before dispatch', async () => {
         const { send } = await setup();
         const file = (mimeType: string, sizeBytes: number) => ({

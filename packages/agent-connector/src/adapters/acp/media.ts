@@ -1,15 +1,24 @@
 import { constants, closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRecord } from '../../contracts/index.ts';
+import { replyExtension, replyMime, validReplyName } from '../../contracts/reply-files.ts';
 import type { MediaFile } from '../types.ts';
 
 const limit = 10 * 1024 * 1024;
-const extensions = new Map(Object.entries({
-    'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
-    'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a',
-    'video/mp4': 'mp4', 'video/webm': 'webm', 'application/pdf': 'pdf',
-    'text/plain': 'txt', 'text/csv': 'csv', 'text/markdown': 'md', 'application/json': 'json',
-}));
+function filename(source: Record<string, unknown>, block: Record<string, unknown>) {
+    const parameter = typeof source.mimeType === 'string'
+        ? /;\s*(?:file)?name\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(source.mimeType) : null;
+    let leaf: string | undefined;
+    if (typeof source.uri === 'string' && !/^data:/i.test(source.uri)) {
+        try {
+            const path = new URL(source.uri).pathname;
+            if (path.includes('/')) leaf = decodeURIComponent(path.split('/').at(-1)!);
+        } catch { /* A malformed URI is never needed to read embedded bytes. */ }
+    }
+    for (const candidate of [source.name, block.name, parameter?.[1], parameter?.[2], leaf]) {
+        if (typeof candidate === 'string' && validReplyName(candidate.trim())) return candidate.trim();
+    }
+}
 
 /** Accept embedded bytes only. A URI in agent output is never permission to fetch it. */
 export function collectMedia(files: MediaFile[], block: unknown) {
@@ -17,21 +26,18 @@ export function collectMedia(files: MediaFile[], block: unknown) {
     const resource = block.type === 'resource' && isRecord(block.resource) ? block.resource : undefined;
     if (!resource && block.type !== 'image' && block.type !== 'audio' && block.type !== 'video') return;
     const source = resource ?? block;
-    const mimeType = typeof source.mimeType === 'string' ? source.mimeType.split(';')[0].trim().toLowerCase() : '';
-    const extension = extensions.get(mimeType);
-    if (!extension) return;
+    const supplied = filename(source, block);
+    const mimeType = replyMime(supplied ?? '', typeof source.mimeType === 'string' ? source.mimeType : undefined);
+    const kind = mimeType.startsWith('image/') ? 'image' : 'attachment';
+    const name = supplied ?? `${kind}-${files.length + 1}.${replyExtension(mimeType)}`;
     const data = resource ? resource.blob ?? (typeof resource.text === 'string'
         ? Buffer.from(resource.text).toString('base64') : undefined) : block.data;
     if (typeof data !== 'string' || !data || data.length > Math.ceil(limit / 3) * 4) return;
-    if (files.some(file => file.dataBase64 === data)) return;
+    if (files.some(file => file.dataBase64 === data && (!supplied || file.name === supplied))) return;
     const bytes = Buffer.from(data, 'base64');
     if (bytes.length + files.reduce((total, file) => total + file.sizeBytes, 0) > limit ||
         bytes.toString('base64') !== data) return;
-    const kind = mimeType.startsWith('image/') ? 'image' : 'attachment';
-    files.push({
-        name: `${kind}-${files.length + 1}.${extension}`,
-        mimeType, sizeBytes: bytes.length, dataBase64: data,
-    });
+    files.push({ name, mimeType, sizeBytes: bytes.length, dataBase64: data });
 }
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';

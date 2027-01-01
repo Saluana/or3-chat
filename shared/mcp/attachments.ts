@@ -1,3 +1,4 @@
+import { validReplyName } from '../../packages/agent-connector/src/contracts/reply-files';
 import { z } from 'zod';
 
 export const MAX_FILES = 4;
@@ -36,3 +37,17 @@ export function attachmentDelivery(files: CloudAttachment[]) {
 }
 export const attachments = z.array(attachment).min(1).max(MAX_FILES).refine(files =>
     attachmentDelivery(files).reduce((sum, entry) => entry.inlineText ? sum : sum + entry.size, 0) <= MAX_DOWNLOAD_BYTES);
+
+// Agent replies are independent of the user's image and extracted-text budget.
+// Binary files always travel as base64, even when they contain a text document.
+export const MAX_REPLY_BYTES = 2 * 1024 * 1024;
+export const replyFile = z.strictObject({
+    name: name.refine(validReplyName, 'Use a filename without a path or special characters.'),
+    mimeType: z.string().min(1).max(160),
+    dataBase64: z.string().min(4).max(Math.ceil(MAX_REPLY_BYTES / 3) * 4),
+});
+export type ReplyFile = z.infer<typeof replyFile>;
+export const replyInfo = attachmentInfo.extend({
+    id: z.string().regex(/^reply-\d+$/),
+    name: replyFile.shape.name, mimeType: replyFile.shape.mimeType,
+});

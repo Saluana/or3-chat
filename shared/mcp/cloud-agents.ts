@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { toolReview } from './agent-tools';
-import { attachmentInfo, attachments, MAX_FILES } from './attachments';
+import { attachmentInfo, attachments, MAX_FILES, replyInfo } from './attachments';
 
 export const CLOUD_TEXT_BYTES = 16 * 1024;
 export const CLOUD_PAGE_SIZE = 25;
@@ -107,7 +107,10 @@ export const cloudTurn = z.strictObject({
     readAt: z.number().int().positive().optional(),
     /** Stable order in the chat. Not the same as the change cursor. */
     order: z.number().int(),
-    reply: z.strictObject({ text: z.string(), at: z.number(), late: z.boolean() }).optional(),
+    reply: z.strictObject({
+        text: z.string(), at: z.number(), late: z.boolean(),
+        attachments: z.array(replyInfo).max(MAX_FILES).optional(),
+    }).optional(),
 });
 export type CloudTurn = z.infer<typeof cloudTurn>;
 

@@ -100,7 +100,7 @@ Use the **paperclip** to choose files, drop them on the composer, or paste a scr
 
 Agents that accept images can receive up to 5 MB in total per message in the formats shown by the picker. The connector stores new uploads and supported files returned by the agent encrypted on this computer. Select an image in chat to enlarge it, or use the download link below a file. Earlier uploads show only their filenames. The agent and its provider may keep their own copies. Small TXT, Markdown, CSV, JSON and log files are included as ordinary message text and count toward the 64,000-character message limit. OpenClaw receives them as files instead.
 
-ACP replies can include images, playable audio and video, and downloadable documents (up to 16 files and 10 MB combined per reply). OR3 can also recover earlier Codex images when the original PNG is still in the matching session folder. A path or URL in a reply does not give OR3 permission to open it.
+ACP agents can attach up to 16 files totaling 10 MB per reply. Select an image to enlarge it or play supported audio and video in chat. Select the filename below a preview or the file row for a ZIP, document or other download. If playback fails, you can still download the file. The agent needs to embed the file contents. OR3 can also recover earlier Codex images when the original PNG is still in the matching session folder. A path or URL in a reply does not give OR3 permission to open it.
 
 Choose **Copy** below a message to copy its text. **Edit as new message** puts your earlier text in the composer. Reattach any images you want to send again.
 
@@ -186,6 +186,12 @@ In a connected agent’s details, **Open ChatGPT** or **Open Muse** opens the se
 > Cloud agents are an opt-in trial. The server needs an inbox-enabled SQLite or [Convex provider](/documentation/cloud/provider-convex#cloud-agent-inboxes). [Server settings](/documentation/cloud/environment-reference#cloud-agents-trial) determine what appears under **Add agent**. The ChatGPT Dot flow has been tested with a connected Dot. Muse supports optional automatic replies. Grok Bot can check on request or through a polling routine.
 
 A cloud agent runs in its provider’s service. It gets one private chat and the messages and attachments you send there. You can give it access to individual tools in this workspace.
+
+### Get files from a cloud agent
+
+Ask the agent to attach the finished file in its reply. For example, ask it to “Make a CSV of these results and attach it here.” Select the filename to download it. Images open in a larger view and supported audio and video play in chat. ZIPs, documents and other files appear with their name and size. Files stay with the conversation after you disconnect.
+
+An MCP agent can include up to four files totaling 2 MB in one reply. Some services have smaller limits or can only send text. If your agent sees an older version of `inbox_reply` without `attachments`, refresh the connector’s tool list. A path on the agent’s computer or an external link won’t create an attachment.
 
 ### Choose agent tools
 

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { z } from 'zod';
+import { attachmentIdPattern } from '../../shared/mcp/inbox';
 import { fileSize, type CloudAttachment } from '../../shared/mcp/attachments';
 import type { CloudTurn } from '../../shared/mcp/cloud-agents';
 import type { recordCipher } from './adapter';
@@ -13,15 +13,9 @@ const current = 'AttachmentCurrent';
 const ticket = 'AttachmentDownload';
 const resume = 'AttachmentResume';
 const lifetime = 24 * 60 * 60 * 1000;
-const idPattern = /^([\w-]{1,128})\.([\w-]{1,128})\.(\d)$/;
-export const attachmentRequest = z.strictObject({ attachmentId: z.string().regex(idPattern) });
-export const downloadInfo = z.strictObject({
-    attachmentId: attachmentRequest.shape.attachmentId, name: z.string(), mimeType: z.string(),
-    sizeBytes: z.number().int().positive(), downloadUrl: z.url(), expiresAt: z.iso.datetime(),
-});
 
 async function resolveFile(store: InboxStore, grant: Grant, attachmentId: string) {
-    const match = idPattern.exec(attachmentId);
+    const match = attachmentIdPattern.exec(attachmentId);
     const turn = match && await store.status(grant.id, match[1]!);
     if (!turn || turn.requestId !== match[2] || turn.reply?.late || !['fetched', 'replied'].includes(turn.state)) throw Error('Unavailable');
     const file = unpackQuestion(turn.text).files?.[Number(match[3])];

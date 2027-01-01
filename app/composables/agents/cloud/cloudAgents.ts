@@ -7,7 +7,7 @@
 import { toolCatalog, toolResponse, type ToolAction } from '~~/shared/mcp/agent-tools';
 import { reactive, watch } from 'vue';
 import { backupOnly, INBOX_TOOL_RULE } from './museDelivery';
-import { attachment, attachments, type CloudAttachment } from '~~/shared/mcp/attachments';
+import { attachment, attachments, replyFile, type CloudAttachment } from '~~/shared/mcp/attachments';
 import {
     CLOUD_TEXT_BYTES, cloudAgent, cloudAgentsState, cloudError, cloudInvitation, cloudTurn, cloudTurnsPage, isCloudText,
     type CloudAgent, type CloudAgentsState, type CloudError, type CloudInvitation, type CloudProvider, type CloudTurn, type CloudTurnsPage,
@@ -477,7 +477,7 @@ export function createCloudAgents(options: CloudAgentsOptions) {
         if (file) return file;
         const result = await call('GET', at(id, `/turns/${encodeURIComponent(client)}?attachment=${encodeURIComponent(index)}`));
         if (started !== epoch) throw Error('Workspace changed');
-        return attachment.parse(result);
+        return index.startsWith('reply-') ? replyFile.parse(result) : attachment.parse(result);
     }
 
     function setDraft(id: string, text: string) {
