@@ -3,7 +3,13 @@ import { statfsSync } from 'node:fs';
 import { createError } from 'h3';
 
 type Mode = 'disabled' | 'invite_only' | 'open';
-type RemoteAdmin = { origin: string; sharedSince: number; mode: Mode; saveMode?: (mode: Mode) => Promise<void> };
+type RemoteAdmin = {
+    origin: string;
+    inviteOrigin?: () => string;
+    sharedSince: number;
+    mode: Mode;
+    saveMode?: (mode: Mode) => Promise<void>;
+};
 let current: (RemoteAdmin & { revision: string }) | null = null;
 
 // Keep room for local work and SQLite journals on a shared Mac.

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { pluginApi } from '~/utils/remote-plugin-api';
+
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
@@ -125,13 +127,13 @@ const draftPending = computed(() => {
 });
 async function fetchCatalog(query: ReturnType<typeof filters> & { page?: number }, signal: AbortSignal): Promise<ShopCatalogPage> {
     if (query.shelf) {
-        const result = await $fetch<ShopShelfPage, `/api/shop/shelves/${string}`>(`/api/shop/shelves/${encodeURIComponent(query.shelf)}`, {
+        const result = await pluginApi($fetch)<ShopShelfPage, `/api/shop/shelves/${string}`>(`/api/shop/shelves/${encodeURIComponent(query.shelf)}`, {
             query: { page: query.page }, signal,
         });
         if (!signal.aborted) shelfTitle.value = result.title;
         return { ...result, kinds: catalog.value?.kinds ?? [], categories: [], featured: [], categoryPreviews: [], storefront: null };
     }
-    const page = await $fetch<ShopCatalogResponse, '/api/shop/catalog'>('/api/shop/catalog', { query: {
+    const page = await pluginApi($fetch)<ShopCatalogResponse, '/api/shop/catalog'>('/api/shop/catalog', { query: {
         search: query.search || undefined, category: query.category || undefined, kind: query.kind || undefined, page: query.page,
     }, signal });
     const byId = new Map([...page.items, ...page.cards].map(card => [card.pluginId, card]));
@@ -158,7 +160,7 @@ async function load(): Promise<void> {
 
     try {
         if (loadingLibrary) {
-            const answer = await $fetch<PluginLibrary, '/api/shop/library'>('/api/shop/library', { signal });
+            const answer = await pluginApi($fetch)<PluginLibrary, '/api/shop/library'>('/api/shop/library', { signal });
             if (!signal.aborted && revision === libraryRevision) {
                 clearDetailsCache();
                 library.value = answer;
@@ -273,7 +275,7 @@ function clearFilters(): void {
 }
 
 function fetchDetails(id: string, signal: AbortSignal, listing = false, media = false) {
-    return $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, {
+    return pluginApi($fetch)<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, {
         signal, query: { listing: listing ? '1' : undefined, media: media ? '1' : undefined },
     });
 }

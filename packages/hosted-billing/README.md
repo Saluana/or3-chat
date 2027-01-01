@@ -57,6 +57,9 @@ before routing them. The directory rejects unknown names and resolves an enabled
 same permanent binding as the generated address. Pairing, passkeys, browser
 sessions and guest connections stay specific to the requested origin. Older Macs
 that renew without `x-or3-custom-origin: 1` retain the page redirect until updated.
+The directory saves this capability with each binding so restarts keep the same
+routing. Existing registrations keep forwarding until the first renewal from an
+updated Mac.
 
 A paid account can reserve one name in Account settings, even before enrollment.
 The billing database stores it in `remote_mac_addresses` against the permanent

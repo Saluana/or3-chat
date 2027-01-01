@@ -1,3 +1,4 @@
+import { fetchWorkspaceModels } from '~/utils/chat/workspace-models';
 import { ref, onScopeDispose } from 'vue';
 import { useRuntimeConfig } from '#imports';
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
@@ -34,9 +35,7 @@ export function useWorkspaceModels() {
         if (pending && !options.force) return pending;
         if (!options.force && loadedAt && Date.now() - loadedAt < MAX_AGE_MS) return;
         const owner = generation;
-        const request = $fetch<unknown, '/api/workspaces/models'>('/api/workspaces/models', {
-            query: { workspaceId: session.workspace?.id },
-        }).then(result => {
+        const request = fetchWorkspaceModels(session.workspace?.id).then(result => {
             if (pending === request && generation === owner && getWorkspaceGeneration() === owner) {
                 policy.value = WorkspaceModelsSchema.parse(result);
                 loadedAt = Date.now();

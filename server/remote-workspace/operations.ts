@@ -1,9 +1,12 @@
+import { pluginRoutes, type PluginOperation } from '../../shared/remote-access/plugins';
+import { pluginOperation } from './plugins';
 import { randomUUID } from 'node:crypto';
 import { remoteSyncTables, type WorkspaceHints, type WorkspaceOp } from '../../shared/remote-access/workspace';
 import type { LocalOperation } from './loopback';
 import type { Identity } from './identity';
 
 const routes: Partial<Record<WorkspaceOp, string>> = {
+    'workspace.saveModels': '/api/workspaces/models',
     'sync.pull': '/api/sync/pull', 'sync.push': '/api/sync/push',
     'sync.snapshot': '/api/sync/snapshot', 'sync.ack': '/api/sync/update-cursor',
     'chat.stream': '/api/openrouter/stream',
@@ -20,11 +23,14 @@ function record(value: unknown): value is Record<string, unknown> {
 export function jsonOperation(op: WorkspaceOp, data: unknown, hints: WorkspaceHints, identity: Identity): LocalOperation | undefined {
     const { user, workspace } = identity;
     if (!record(data) || (hints.user !== undefined && hints.user !== user)) return;
-    if (op === 'file.policy' || op === 'chat.limits') {
+    if (op === 'workspace.saveModels' && data.workspaceId !== workspace) return;
+    if (op === 'file.policy' || op === 'chat.limits' || op === 'workspace.models') {
         if (data.workspaceId !== workspace) return;
-        const path = op === 'file.policy' ? '/api/storage/policy' : '/api/chat/limits';
+        const path = op === 'file.policy' ? '/api/storage/policy'
+            : op === 'workspace.models' ? '/api/workspaces/models' : '/api/chat/limits';
         return { method: 'GET', path: path + '?workspaceId=' + encodeURIComponent(workspace) };
     }
+    if (Object.hasOwn(pluginRoutes, op)) return pluginOperation(op as PluginOperation, data, workspace);
     const path = routes[op];
     if (!path) return;
     const headers: Record<string, string> = { 'x-or3-account-id': user };

@@ -1,5 +1,6 @@
 import { DELEGATE_CHAT_TIMEOUT_MS, DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import { isModelHidden, WorkspaceModelsSchema } from '~~/shared/ai/workspace-models';
+import { fetchWorkspaceModels } from './workspace-models';
 import { getCachedWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { isChatModel } from '~/utils/modelCatalog';
 import type { OpenRouterModelVariant } from '~~/shared/openrouter/model-variants';
@@ -71,9 +72,7 @@ async function delegationPolicy(scope: ReturnType<typeof captureWorkspaceOperati
     const key = scope.generation;
     let pending = pendingPolicies.get(key);
     if (!pending) {
-        pending = $fetch<unknown, '/api/workspaces/models'>('/api/workspaces/models', {
-            query: { workspaceId: scope.workspaceId },
-        }).then(value => WorkspaceModelsSchema.parse(value))
+        pending = fetchWorkspaceModels(scope.workspaceId).then(value => WorkspaceModelsSchema.parse(value))
             .catch(() => { throw new Error('Workspace model settings are unavailable.'); })
             .finally(() => pendingPolicies.delete(key));
         pendingPolicies.set(key, pending);

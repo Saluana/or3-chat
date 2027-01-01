@@ -49,8 +49,6 @@ export class RemoteDirectory {
     private readonly sessions = new Map<string, Session>();
     private readonly relay = new Map<string, RelayEntry>();
     private readonly offers = new Map<string, LinkOffer>();
-    // Older Mac builds bind passkeys exclusively to the generated hostname.
-    private readonly legacyHosts = new Set<string>();
     onDisableAddress?: (slug: string) => void;
     onWithdraw?: (slug: string) => void;
 
@@ -66,12 +64,17 @@ export class RemoteDirectory {
             hostKey TEXT UNIQUE, credentialHash TEXT UNIQUE, revision INTEGER NOT NULL,
             mode TEXT NOT NULL DEFAULT 'private' CHECK (mode IN ('private','shared')),
             sharingGeneration INTEGER NOT NULL DEFAULT 0, expiresAt INTEGER NOT NULL DEFAULT 0,
-            planEnd INTEGER NOT NULL DEFAULT 0, endpoint TEXT UNIQUE
+            planEnd INTEGER NOT NULL DEFAULT 0, endpoint TEXT UNIQUE,
+            customOrigin INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS remote_mac_addresses (
             name TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE REFERENCES remote_mac_bindings(slug),
             enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
         )`);
+        // Old builds can only pair at the generated address. Keep forwarding until a capable Mac renews.
+        const columns = db.pragma('table_info(remote_mac_bindings)') as { name: string }[];
+        if (!columns.some(column => column.name === 'customOrigin'))
+            db.exec('ALTER TABLE remote_mac_bindings ADD COLUMN customOrigin INTEGER NOT NULL DEFAULT 0');
     }
 
     origin(slug: string) { return 'https://' + slug + '.' + new URL(this.cloudOrigin).hostname; }
@@ -147,17 +150,16 @@ export class RemoteDirectory {
         const name = remoteLabel(host, this.cloudOrigin);
         if (!name) return;
         if (name.startsWith('m-')) return this.reserved(name) ? { slug: name } : undefined;
-        const slug = this.addressTarget(name, now);
-        if (slug) return { slug, alias: name, legacy: this.legacyHosts.has(slug) };
+        return this.addressTarget(name, now);
     }
     addressTarget(name: string, now: number) {
         if (!validRemoteName(name)) return;
-        const row = this.db.prepare(`SELECT b.slug, b.owner FROM remote_mac_addresses a JOIN remote_mac_bindings b USING(slug)
+        const row = this.db.prepare(`SELECT b.slug, b.owner, b.customOrigin FROM remote_mac_addresses a JOIN remote_mac_bindings b USING(slug)
             WHERE a.name=? AND a.enabled=1 AND b.credentialHash IS NOT NULL AND b.owner IS NOT NULL AND b.planEnd>?`)
-            .get(name, now) as Pick<Binding, 'slug' | 'owner'> | undefined;
+            .get(name, now) as { slug: string; owner: string; customOrigin: number } | undefined;
         if (!row) return;
         const end = this.paidUntil(row.owner, now);
-        if (Number.isSafeInteger(end) && end > now) return row.slug;
+        if (Number.isSafeInteger(end) && end > now) return { slug: row.slug, alias: name, legacy: !row.customOrigin };
     }
     private requirePaid(owner: string, now: number) {
         const end = this.paidUntil(owner, now);
@@ -170,7 +172,7 @@ export class RemoteDirectory {
     }
 
     start(input: EnrollmentRequest | { slug: string; alias?: string; verifierHash: string }, now: number) {
-        if ('slug' in input && input.alias && this.addressTarget(input.alias, now) !== input.slug) throw denied();
+        if ('slug' in input && input.alias && this.addressTarget(input.alias, now)?.slug !== input.slug) throw denied();
         prune(this.approvals, now);
         const expiresAt = now + APPROVAL;
         const requestId = secret();
@@ -193,7 +195,7 @@ export class RemoteDirectory {
         if (item.kind === 'device') {
             const host = this.active(item.slug, now);
             if (host.owner !== owner || host.revision !== item.revision ||
-                (item.alias && this.addressTarget(item.alias, now) !== item.slug)) throw denied();
+                (item.alias && this.addressTarget(item.alias, now)?.slug !== item.slug)) throw denied();
             return { kind: item.kind, origin: this.origin(item.alias ?? item.slug) };
         }
         const old = this.byOwner(owner);
@@ -232,7 +234,7 @@ export class RemoteDirectory {
             if (collision) throw conflict();
             if (!old) this.reserveBinding(owner);
             this.db.prepare(`UPDATE remote_mac_bindings SET installationId=?, hostKey=?, credentialHash=?,
-                mode='private', revision=revision+1, sharingGeneration=0, endpoint=NULL, expiresAt=0, planEnd=? WHERE owner=?`)
+                mode='private', revision=revision+1, sharingGeneration=0, customOrigin=0, endpoint=NULL, expiresAt=0, planEnd=? WHERE owner=?`)
                 .run(item.installationId, item.hostKey, digest(credential), planEnd, owner);
             const row = this.byOwner(owner);
             if (!row) throw conflict();
@@ -245,7 +247,6 @@ export class RemoteDirectory {
     private drop(slug: string) {
         for (const [id, reg] of this.relay) if (reg.slug === slug) this.relay.delete(id);
         for (const [id, session] of this.sessions) if (session.slug === slug) this.sessions.delete(id);
-        this.legacyHosts.delete(slug);
         this.offers.delete(slug);
         this.onWithdraw?.(slug);
     }
@@ -335,11 +336,9 @@ export class RemoteDirectory {
         this.admit(row, endpoint, 'host', now);
         const expiresAt = Math.min(now + LEASE, row.planEnd);
         const result = this.db.prepare(`UPDATE remote_mac_bindings SET mode=?, sharingGeneration=?, endpoint=?,
-            planEnd=?, expiresAt=? WHERE slug=? AND revision=? AND sharingGeneration=? AND mode=?`)
-            .run(request.mode, request.sharingGeneration, endpoint, row.planEnd, expiresAt, row.slug, row.revision, row.sharingGeneration, row.mode);
+            planEnd=?, expiresAt=?, customOrigin=? WHERE slug=? AND revision=? AND sharingGeneration=? AND mode=?`)
+            .run(request.mode, request.sharingGeneration, endpoint, row.planEnd, expiresAt, Number(nativeAddress), row.slug, row.revision, row.sharingGeneration, row.mode);
         if (!result.changes) throw conflict();
-        if (nativeAddress) this.legacyHosts.delete(row.slug);
-        else this.legacyHosts.add(row.slug);
         if (request.mode !== row.mode || request.sharingGeneration !== row.sharingGeneration) this.onWithdraw?.(row.slug);
         if (request.offer && request.offer.endsAt > now) this.offers.set(row.slug, request.offer);
         else this.offers.delete(row.slug);

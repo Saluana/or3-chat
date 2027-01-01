@@ -38,7 +38,7 @@ export interface HostOptions {
     restored: boolean;
     startHost?: typeof startIroh;
     configureRemoteAdmin(info: {
-        origin: string; sharedSince: number; mode: RegistrationMode; saveMode(mode: RegistrationMode): Promise<void>;
+        origin: string; inviteOrigin(): string; sharedSince: number; mode: RegistrationMode; saveMode(mode: RegistrationMode): Promise<void>;
     } | null): void;
     serve(pipe: MessagePipe, access: {
         origin: string; role: 'owner' | 'member'; revision: number; sharingGeneration: number;
@@ -293,7 +293,8 @@ export class WorkspaceHost {
             // close it so the next renewal must retry the local configuration.
             try {
                 this.#options.configureRemoteAdmin({
-                    origin: binding.origin, sharedSince, mode: this.#state.registrationMode ?? 'invite_only',
+                    origin: binding.origin, inviteOrigin: () => this.linkOrigin(binding),
+                    sharedSince, mode: this.#state.registrationMode ?? 'invite_only',
                     saveMode: async mode => {
                         if (!this.active() || guest !== this.#gateway || !guest.online ||
                             !['invite_only', 'disabled', 'open'].includes(mode)) throw Error('Sharing unavailable');
@@ -412,6 +413,12 @@ export class WorkspaceHost {
             this.failed(epoch, error);
         }
     }
+    // The binding identifies the workspace. Links follow the latest lease, even while sharing stays on.
+    private linkOrigin(binding: Binding) {
+        const name = this.#lease?.addressName;
+        return name && validRemoteName(name)
+            ? 'https://' + name + '.' + new URL(this.#options.directory).hostname : binding.origin;
+    }
     async request(action: RemoteAccessAction | 'sleep' | 'wake', id?: string): Promise<RemoteAccessStatus & { authorizeUrl?: string }> {
         if (this.#closed || (this.#status === 'unavailable' && action !== 'status' && action !== 'disable')) throw Error('Stopped');
         let authorizeUrl: string | undefined;
@@ -456,17 +463,15 @@ export class WorkspaceHost {
         }
         const { binding, sharedSince, keepAwake } = this.#state;
         const ready = this.active() && (!sharedSince || this.#gateway?.online);
-        // The lease stays bound to the generated host. Each browser pairs at its own origin.
-        const name = this.#lease?.addressName;
-        const origin = name && validRemoteName(name)
-            ? 'https://' + name + '.' + new URL(this.#options.directory).hostname : binding?.origin;
         return {
             manageUrl: this.#options.directory + '/remote-access/manage',
             mode: !binding ? 'off' : sharedSince ? 'shared' : 'private',
             state: this.#status === 'ready' && !ready ? 'connecting' : this.#status,
-            ...(ready && { origin }),
+            ...(ready && binding && { origin: this.linkOrigin(binding) }),
             ...(authorizeUrl && { authorizeUrl }),
-            devices: this.#store.linkedDevices().map(device => ({ id: device.deviceId, name: device.name })),
+            devices: this.#store.linkedDevices().map(device => ({
+                id: device.deviceId, name: device.name, hostname: new URL(device.origin).hostname,
+            })),
             pairing: !!this.#links?.pending || !!this.#links?.approval,
             approval: this.#links?.approval, sharedAvailable: !!this.#lease?.sharedAvailable, keepAwake,
             problem: this.#status === 'unavailable' ? failure : this.#problem,

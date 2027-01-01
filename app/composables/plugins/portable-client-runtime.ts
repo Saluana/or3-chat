@@ -1,3 +1,4 @@
+import { pluginApi, pluginFetch } from '~/utils/remote-plugin-api';
 import { registerPortableRuntimeStopper } from '~/utils/plugins/portable-runtime-cleanup';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 /**
@@ -284,7 +285,7 @@ export function createPortableSettingsServices(
         const url: string = `/api/plugins/${pluginId}/setup-plan?slot=current`;
         // The route answers `{ settings: { values }, ... }`; reading a top-level
         // `values` made every saved setting look unset.
-        const plan = (await ($fetch as unknown as (input: string) => Promise<unknown>)(
+        const plan = (await (pluginApi($fetch) as unknown as (input: string) => Promise<unknown>)(
             url
         )) as { settings?: { values?: Record<string, unknown> } };
         return plan.settings?.values ?? {};
@@ -345,7 +346,7 @@ export function createPortableSettingsServices(
         const url: string = `/api/plugins/${pluginId}/setup-values?slot=current`;
         try {
             // Bind the write to the package and the live activation that opened the editor.
-            const response = await ($fetch as unknown as (
+            const response = await (pluginApi($fetch) as unknown as (
                 url: string, options: Record<string, unknown>
             ) => Promise<unknown>)(url, {
                 method: 'POST',
@@ -575,7 +576,7 @@ export async function mintHostActivation(
     | { readonly ok: false; readonly message: string; readonly code: string }
 > {
     try {
-        const response = await requestPluginStartup(() => fetch('/api/plugins/isolation/activation', {
+        const response = await requestPluginStartup(() => pluginFetch('/api/plugins/isolation/activation', {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
@@ -639,7 +640,7 @@ export async function mintHostActivation(
 export async function revokeHostActivationHandle(activationId: string): Promise<boolean> {
     if (!activationId) return true;
     try {
-        const response = await fetch('/api/plugins/isolation/activation', {
+        const response = await pluginFetch('/api/plugins/isolation/activation', {
             method: 'DELETE',
             credentials: 'same-origin',
             keepalive: true,
@@ -873,7 +874,7 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number, 
         engine: detectBrowserEngine(),
         workspaceId,
         loadServedBytes: async (url: string) => {
-            const response = await fetch(url, { credentials: 'same-origin', signal });
+            const response = await pluginFetch(url, { credentials: 'same-origin', signal });
             if (!response.ok) throw new Error(`Package entry request failed (${response.status})`);
             return { bytes: await response.arrayBuffer(), contentType: response.headers.get('content-type') ?? undefined };
         },
@@ -927,7 +928,7 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number, 
     activations.set(pluginId, base);
 
     const grants = readGrants(descriptor);
-    const postCapability = createHttpCapabilityTransport();
+    const postCapability = createHttpCapabilityTransport({ fetchImpl: pluginFetch });
     // The activation handle is host-minted and page-side only; the sandbox
     // cannot name a plugin, generation or grant list of its own.
     const activationId = minted.activationId;
@@ -1169,7 +1170,7 @@ export async function restartPortableClient(pluginId: string): Promise<PortableA
     const source = clientSources.get(pluginId);
     if (!source) throw new Error('This plugin is unavailable in the current workspace.');
     const response = await requestPluginStartup(
-        () => fetch('/api/plugins/runtime-manifest?scope=enabled', { credentials: 'same-origin', cache: 'no-store' }),
+        () => pluginFetch('/api/plugins/runtime-manifest?scope=enabled', { credentials: 'same-origin', cache: 'no-store' }),
         source.workspaceId,
         () => clientSources.get(pluginId) === source
     );

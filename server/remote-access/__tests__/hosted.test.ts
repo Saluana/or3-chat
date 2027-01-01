@@ -39,7 +39,8 @@ function fixture(shared = false) {
     const db = new Database(':memory:');
     connections.push(db);
     const paid = new Set(['alice', 'bob']);
-    const directory = new RemoteDirectory(db, origin, shared, id => paid.has(id) ? now + 86400000 : 0);
+    const restart = () => new RemoteDirectory(db, origin, shared, id => paid.has(id) ? now + 86400000 : 0);
+    const directory = restart();
     function enroll(owner: string) {
         const verifier = secret();
         const input = { installationId: randomUUID(), hostKey: secret(), verifierHash: digest(verifier) };
@@ -51,11 +52,11 @@ function fixture(shared = false) {
         const auth = { credential: result.credential, revision, sharingGeneration: 1 };
         const endpoint = owner === 'alice' ? 'a'.repeat(64) : 'b'.repeat(64);
         const route = makeRoute(endpoint, relay);
-        const renew = (mode: 'shared' | 'private', sharingGeneration = 1) =>
-            directory.renew(directory.host(auth.credential, revision, now), { mode, sharingGeneration, revision, route }, relay, now, true);
+        const renew = (mode: 'shared' | 'private', sharingGeneration = 1, customOrigin = true) =>
+            directory.renew(directory.host(auth.credential, revision, now), { mode, sharingGeneration, revision, route }, relay, now, customOrigin);
         return { auth, endpoint, renew, slug, requestId, verifier, input };
     }
-    return { directory, paid, enroll };
+    return { db, directory, paid, enroll, restart };
 }
 
 describe('hosted remote access', () => {
@@ -73,7 +74,7 @@ describe('hosted remote access', () => {
         const mac = enroll('alice');
         const target = directory.origin(mac.slug);
         expect(mac.renew('shared')).toMatchObject({ origin: target, addressName: 'my-mac' });
-        expect(directory.addressTarget('my-mac', now + 600_000)).toBe(mac.slug);
+        expect(directory.addressTarget('my-mac', now + 600_000)?.slug).toBe(mac.slug);
         set('alice', 'my-mac', false);
         expect(mac.renew('private', 2).addressName).toBeUndefined();
         expect(directory.addressTarget('my-mac', now)).toBeUndefined();
@@ -86,6 +87,24 @@ describe('hosted remote access', () => {
         expect(directory.addressTarget('my-mac', now)).toBeUndefined();
         directory.withdraw(directory.byOwner('alice')!, true);
         expect(() => set('bob')).toThrow();
+    });
+
+    it('keeps the last Mac routing capability across restarts and upgrades existing registrations', () => {
+        const { directory, enroll, restart, db } = fixture();
+        const mac = enroll('alice');
+        directory.setAddress('alice', 'my-mac', true, now);
+        mac.renew('private');
+        const host = 'my-mac.or3.test';
+        expect(restart().resolveHost(host, now)).toMatchObject({ slug: mac.slug, legacy: false });
+
+        mac.renew('private', 1, false);
+        expect(restart().resolveHost(host, now)?.legacy).toBe(true);
+
+        // Simulate a populated directory from before the capability was persisted.
+        db.exec('ALTER TABLE remote_mac_bindings DROP COLUMN customOrigin');
+        expect(restart().resolveHost(host, now)).toMatchObject({ slug: mac.slug, legacy: true });
+        mac.renew('private');
+        expect(restart().resolveHost(host, now)?.legacy).toBe(false);
     });
 
     it('requires paid approval, binds each grant to its verifier and origin and withdraws on lost entitlement', () => {
@@ -204,7 +223,7 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     mac.renew('private');
     const tenant = directory.origin(mac.slug);
     const handle = toWebHandler(createApp().use(guardTenant(origin)).use(defineEventHandler(event => {
-        if (event.path.startsWith('/themes/')) return 'stylesheet';
+        if (event.path.startsWith('/themes/') || event.path.startsWith('/_nuxt/') || event.path === '/manifest.webmanifest') return 'asset';
         if (!event.context.remoteAccessShell) return handler(event);
         return { cookie: event.node.req.headers.cookie, ssrDisabled: event.context.nuxt?.noSSR };
     })));
@@ -220,13 +239,14 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     };
     for (const path of ['/', '/openrouter-callback?code=sample&state=test', '/chat', '/chat/example-12', '/docs/example_12'])
         expect(await (await call(tenant, path, undefined, { cookie: 'cloud=session' })).json()).toEqual({ ssrDisabled: true });
-    for (const path of ['/themes/blank.BR_jNc-k.css', '/themes/liquid-glass.css', '/themes/selectors/retro.css?v=1'])
-        expect(await (await call(tenant, path)).text()).toBe('stylesheet');
-    for (const path of ['/admin', '/api/openrouter/oauth', '/openrouter-callback/extra', '/chat/a/b', '/docs/a%2fb', '/themes/blank.js', '/themes/uploads/other.css'])
+    for (const path of ['/manifest.webmanifest', '/_nuxt/feature-chat~ModelSelect.Ab_c-1.css', '/themes/blank.BR_jNc-k.css', '/themes/liquid-glass.css', '/themes/selectors/retro.css?v=1'])
+        expect(await (await call(tenant, path)).text()).toBe('asset');
+    for (const path of ['/_nuxt/..%2Fsecret', '/_nuxt/../other.css', '/themes/other~name.css', '/admin', '/api/openrouter/oauth', '/openrouter-callback/extra', '/chat/a/b', '/docs/a%2fb', '/themes/blank.js', '/themes/uploads/other.css'])
         expect((await call(tenant, path)).status).toBe(404);
     expect((await call(tenant, '/themes/blank.css', {})).status).toBe(404);
     const policy = appContentPolicy(['wss://relay.test'], tenant);
     expect(policy).toContain(`connect-src ${tenant}/_nuxt/ ${tenant}/api/remote-access/ wss://${mac.slug}.or3.test/remote-access/guest`);
+    expect(policy).toContain('wss://relay.test https://relay.test/ping;');
     expect(policy).not.toContain('openrouter.ai');
     expect((await call(tenant, '/api/auth/session')).status).toBe(404);
     expect((await call(tenant, '/', undefined, { 'x-forwarded-host': 'or3.test' })).status).toBe(404);

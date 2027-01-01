@@ -12,6 +12,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { createApp, createError, defineEventHandler, getCookie, getHeader, readBody, setCookie, setResponseHeader, setResponseStatus, toNodeListener } from 'h3';
 import { afterEach, expect, it, vi } from 'vitest';
 import { remoteRequest, setRemoteTransport, workspaceFetch } from '../../../app/utils/remote-access';
+import { $fetch } from 'ofetch';
+import { pluginFetch, pluginApi } from '../../../app/utils/remote-plugin-api';
 import { MemoryNetwork } from '../../../packages/agent-link/test-kit/memory';
 import { workspaceChannel } from '../../../shared/remote-access/workspace';
 import { configureRemoteAdmin } from '../../admin/remote-registration';
@@ -151,6 +153,18 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
     let afterChange: (() => void) | undefined;
     const app = createApp().use(middleware).use(defineEventHandler(async event => {
         if (!event.context.remoteWorkspace) return { error: true };
+        if (event.path === '/api/plugins/packages/notes/sha256-' + 'a'.repeat(64) + '/dist/client.mjs') {
+            setResponseHeader(event, 'content-type', 'text/javascript');
+            return 'export default {}';
+        }
+        if (event.path === '/api/shop/library') return { plugins: ['notes'] };
+        if (event.path === '/api/plugins/runtime-manifest?scope=enabled') return { enabled: true };
+        if (event.path === '/api/plugins/isolation/activation' && getHeader(event, 'x-or3-plugin-intent') === 'plugin')
+            return { method: event.method, ...await readBody(event) };
+        if (event.method === 'GET' && event.path === '/api/workspaces/models?workspaceId=workspace-owner')
+            return { defaultModel: 'test/example' };
+        if (event.method === 'POST' && event.path === '/api/workspaces/models')
+            return { saved: (await readBody(event)).models };
         if (event.method === 'GET' && event.path === '/api/chat/limits?workspaceId=workspace-owner') {
             return { toolIterations: 4, generatedImages: 2 };
         }
@@ -225,9 +239,30 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         const member = await connect('member');
         expect(await owner.read()).toMatchObject({ session: { user: { id: 'owner' }, deploymentAdmin: false } });
         owner.confirm?.();
+        const asset = await pluginFetch('/api/plugins/packages/notes/sha256-' + 'a'.repeat(64) + '/dist/client.mjs');
+        expect(asset.headers.get('content-type')).toContain('text/javascript');
+        expect(await asset.text()).toBe('export default {}');
+        const api = pluginApi($fetch);
+        expect(await api('/api/shop/library')).toEqual({ plugins: ['notes'] });
+        expect(await api('/api/plugins/runtime-manifest')).toEqual({ enabled: true });
+        expect(await api('/api/plugins/isolation/activation', { method: 'POST', body: JSON.stringify({ pluginId: 'notes' }) }))
+            .toEqual({ method: 'POST', pluginId: 'notes' });
+        expect(await api('/api/plugins/isolation/activation', { method: 'DELETE', body: JSON.stringify({ activationId: 'test' }) }))
+            .toEqual({ method: 'DELETE', activationId: 'test' });
+        await expect(pluginFetch('/api/admin/auth/marketplace')).rejects.toThrow('Unavailable');
+        expect((await owner.client.request('plugins.enable', { id: 'notes', body: { workspaceId: 'workspace-guest' } })).status).toBe(403);
+        expect((await owner.client.request('plugins.asset', { id: 'notes', digest: 'sha256-' + 'a'.repeat(64), entry: '../invalid' })).status).toBe(403);
         const limits = await workspaceFetch('/api/chat/limits?workspaceId=workspace-owner');
         expect(await limits.json()).toEqual({ toolIterations: 4, generatedImages: 2 });
         expect((await workspaceFetch('/api/chat/limits?workspaceId=workspace-guest')).status).toBe(403);
+        const models = '/api/workspaces/models';
+        expect(await (await workspaceFetch(models + '?workspaceId=workspace-owner')).json()).toEqual({ defaultModel: 'test/example' });
+        expect((await workspaceFetch(models + '?workspaceId=other')).status).toBe(403);
+        const save = (workspaceId: string) => workspaceFetch(models, {
+            method: 'POST', body: JSON.stringify({ workspaceId, models: { pinned: [] } }),
+        });
+        expect(await (await save('workspace-owner')).json()).toEqual({ saved: { pinned: [] } });
+        expect((await save('other')).status).toBe(403);
         const grant = async () => {
             const response = await owner.client.request('file.presignDownload', { workspace_id: 'workspace-owner' });
             const { url } = await response.json() as { url: string };

@@ -18,7 +18,11 @@ type Client = {
 const clients = new Map<string, Client>();
 const inactiveMs = 30 * 60 * 1000;
 let pendingSignups = 0;
-const memberWrites = new Set(['auth.signup', 'sync.push', 'file.presignUpload', 'file.upload', 'router.credentials', 'openai.credentials']);
+const memberWrites = new Set([
+    'workspace.saveModels', 'plugins.connect', 'plugins.testConnection', 'plugins.get', 'plugins.enable', 'plugins.disable', 'plugins.hide',
+    'plugins.values', 'plugins.capability', 'plugins.firstAction', 'auth.signup', 'sync.push',
+    'file.presignUpload', 'file.upload', 'router.credentials', 'openai.credentials',
+]);
 
 function forget(key: string, client: Client) {
     if (clients.get(key) === client) clients.delete(key);
@@ -96,7 +100,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
         return Response.json({
             session: { ...payload.session, deploymentAdmin: false }, appAccessAllowed: true,
             secretStoreEnabled: payload.secretStoreEnabled, workspaceItemCapability: payload.workspaceItemCapability,
-            explorerCapability: payload.explorerCapability, supportsChatLimits: true,
+            explorerCapability: payload.explorerCapability, supportsChatLimits: true, supportsWorkspaceModels: true, supportsRemotePlugins: true,
         });
     };
     const resolveInvitation = async (code: unknown, signal: AbortSignal) => {

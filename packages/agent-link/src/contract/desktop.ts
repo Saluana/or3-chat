@@ -109,7 +109,7 @@ export interface RemoteAccessStatus {
     mode: 'off' | 'private' | 'shared';
     state: 'off' | 'authorizing' | 'connecting' | 'ready' | 'unavailable' | 'expired';
     origin?: string;
-    devices: { id: string; name: string }[];
+    devices: { id: string; name: string; hostname?: string }[];
     sharedAvailable: boolean;
     keepAwake: boolean;
     pairing: boolean;

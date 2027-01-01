@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { pluginApi } from '~/utils/remote-plugin-api';
+
 /**
  * The one next step for a Shop plugin, shared by every screen that shows one.
  * Callers show the terms, outside costs and permissions beside it.
@@ -175,7 +177,7 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
     let saved = false;
     try {
         if (step === 'get') {
-            const { canManage } = await $fetch<{ canManage: boolean }, `/api/shop/plugins/${string}/get`>(`${path}/get`, {
+            const { canManage } = await pluginApi($fetch)<{ canManage: boolean }, `/api/shop/plugins/${string}/get`>(`${path}/get`, {
                 method: 'POST', headers,
                 body: { workspaceId: workspace, offerRevision: plugin.offerRevision, requestId, claimOnly: true },
             });
@@ -188,7 +190,7 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
             });
             if (!canManage) return 'ask-owner';
         }
-        const result = await $fetch<ShopSetupResult, `/api/shop/plugins/${string}/enable`>(`${path}/enable`, {
+        const result = await pluginApi($fetch)<ShopSetupResult, `/api/shop/plugins/${string}/enable`>(`${path}/enable`, {
             method: 'POST', headers, body: { workspaceId: workspace },
         });
         if (!sameSession()) return null;

@@ -78,6 +78,7 @@ function configure(directory, key, initialized) {
         OR3_EXTENSIONS_ROOT: join(directory, 'extensions'), OR3_ADMIN_DATA_DIR: join(directory, 'admin'),
         NUXT_ADMIN_AUTH_USERNAME: adminUsername, OR3_ADMIN_USERNAME: adminUsername,
         OR3_ADMIN_PASSWORD: adminPassword, OR3_ADMIN_JWT_SECRET: derive(key, 'admin-jwt'),
+        OR3_PLUGIN_MODULE_LOADER_V2_ENABLED: 'true', NUXT_ADMIN_PLUGIN_MODULE_LOADER_V2_ENABLED: 'true',
         OR3_PLUGIN_CONNECTION_SECRET: derive(key, 'plugins'), OR3_LIBRARY_LINK_SECRET: derive(key, 'library'),
         OR3_BACKGROUND_ENCRYPTION_KEY: derive(key, 'jobs'), OR3_WEBHOOKS_ENCRYPTION_KEY: derive(key, 'webhooks'),
         OR3_CONNECT_ENCRYPTION_KEY: derive(key, 'connect'),

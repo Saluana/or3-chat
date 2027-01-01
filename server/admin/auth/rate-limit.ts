@@ -88,6 +88,18 @@ export function clearRateLimit(ip: string, username: string): void {
 }
 
 /**
+ * Wrong current passwords on a signed-in password change. One budget per account,
+ * so another session or address does not buy more guesses.
+ */
+export function checkPasswordChangeRateLimit(username: string) {
+    return reserveAdminAttempt(`admin-password-change:${username}`, MAX_ATTEMPTS, WINDOW_MS);
+}
+
+export function clearPasswordChangeRateLimit(username: string): void {
+    rateLimitStore.delete(`admin-password-change:${username}`);
+}
+
+/**
  * Get client IP from H3 event.
  * Falls back to 'unknown' if cannot be determined.
  */

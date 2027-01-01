@@ -1,3 +1,4 @@
+import { pluginApi } from '~/utils/remote-plugin-api';
 import type { PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
 import { watch } from 'vue';
 import { useOfflineWorkspace } from '~/composables/auth/offline-workspace';
@@ -12,7 +13,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     const session = useSessionContext();
     const offline = useOfflineWorkspace();
     const requestManifest = (signal?: AbortSignal) =>
-        $fetch<PluginRuntimeManifestResponse, '/api/plugins/runtime-manifest'>('/api/plugins/runtime-manifest', { cache: 'no-store', query: { scope: 'enabled' }, signal });
+        pluginApi($fetch)<PluginRuntimeManifestResponse, '/api/plugins/runtime-manifest'>('/api/plugins/runtime-manifest', { cache: 'no-store', query: { scope: 'enabled' }, signal });
     // A hydrating workspace page already knows its verified session. Request
     // the first manifest now, while the remaining plugins load. Reconciliation
     // still starts at app:mounted, after every adapter has registered.
@@ -105,6 +106,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     });
     window.addEventListener('focus', resume);
     window.addEventListener('online', invalidate);
+    window.addEventListener('or3:remote-workspace-reconnected', invalidate);
     window.addEventListener('pageshow', show);
     window.addEventListener('pagehide', stop);
     window.addEventListener(WORKSPACE_PLUGIN_RECONCILE_EVENT, invalidate);
@@ -117,6 +119,7 @@ export default defineNuxtPlugin((nuxtApp) => {
         stopWatcher();
         window.removeEventListener('focus', resume);
         window.removeEventListener('online', invalidate);
+        window.removeEventListener('or3:remote-workspace-reconnected', invalidate);
         window.removeEventListener('pageshow', show);
         window.removeEventListener('pagehide', stop);
         window.removeEventListener(WORKSPACE_PLUGIN_RECONCILE_EVENT, invalidate);

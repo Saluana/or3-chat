@@ -23,6 +23,7 @@
  * - No package bytes are fetched before the descriptor is verified.
  */
 
+import { isRemoteAccess } from '~/utils/remote-access';
 import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
 import { PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
 import { defineAsyncComponent, h, watch, type Component } from 'vue';
@@ -45,7 +46,7 @@ import { registerSidebarPage } from "~/composables/sidebar/registerSidebarPage";
 const DASHBOARD_PLUGIN_PREFIX = 'portable:';
 
 export function packageIconUrl(descriptor: PackageV2PluginDescriptor): string | undefined {
-    if (!descriptor.icon) return undefined;
+    if (!descriptor.icon || isRemoteAccess()) return undefined;
     return buildPluginPackageAssetUrl({
         pluginId: descriptor.id,
         packageDigest: descriptor.artifact.packageDigest,

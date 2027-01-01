@@ -31,8 +31,11 @@ export function tenantPath(path: string, method: string) {
     if (tenantApi.test(path)) return 'api';
     if (method !== 'GET' && method !== 'HEAD') return;
     if (path === '/' || path === '/openrouter-callback' || /^\/(?:chat|docs)(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(path)) return 'shell';
-    if (path.includes('..') || !/^\/[a-zA-Z0-9_.\/-]+$/.test(path)) return;
-    if (path.startsWith('/_nuxt/') || themeSheet.test(path) ||
+    if (path.includes('..')) return;
+    // Nuxt joins shared chunk names with ~. Keep the wider alphabet scoped to built assets.
+    if (path === '/manifest.webmanifest' || /^\/_nuxt\/[a-zA-Z0-9_.~\/-]+$/.test(path)) return 'asset';
+    if (!/^\/[a-zA-Z0-9_.\/-]+$/.test(path)) return;
+    if (themeSheet.test(path) ||
         (/^\/(?:themes|logos|agent-birds|agent-harnesses|chat-artwork|fonts|liquid-glass)\//.test(path) && image.test(path)) ||
         (path.indexOf('/', 1) === -1 && image.test(path))) return 'asset';
 }

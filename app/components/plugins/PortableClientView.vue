@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { pluginApi } from '~/utils/remote-plugin-api';
+
 import AppModal from '~/components/ui/AppModal.vue';
 /**
  * Host surface for one contained portable plugin.
@@ -392,7 +394,7 @@ async function loadFirstAction(): Promise<void> {
         const query = selectedDocumentId.value
             ? `?slot=current&documentId=${encodeURIComponent(selectedDocumentId.value)}`
             : '?slot=current';
-        const plan = await $fetch<{
+        const plan = await pluginApi($fetch)<{
             firstAction?: {
                 label?: string;
                 ready?: boolean;
@@ -455,7 +457,7 @@ async function runFirstAction(): Promise<void> {
         let title = action.label;
         let content: string | null = null;
         if (action.contextKind === 'sample') {
-            const sample = await $fetch<{ content?: string; label?: string }, `/api/plugins/${string}/sample`>(
+            const sample = await pluginApi($fetch)<{ content?: string; label?: string }, `/api/plugins/${string}/sample`>(
                 `/api/plugins/${encodeURIComponent(props.pluginId)}/sample`
             );
             if (!stillExpected()) return;
@@ -470,7 +472,7 @@ async function runFirstAction(): Promise<void> {
                 });
                 return;
             }
-            const resolved = await $fetch<{
+            const resolved = await pluginApi($fetch)<{
                 status: string;
                 reason?: string;
                 handle?: { handleId: string; kind: string; generation: number; contextId: string };

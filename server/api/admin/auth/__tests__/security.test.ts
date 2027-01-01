@@ -11,9 +11,11 @@ import logout from '../logout.post';
 import changePassword from '../change-password.post';
 import restartStatus from '../../system/restart-status.get';
 import * as workspaceSession from '../../../../auth/session';
+import * as passwordHash from '../../../../admin/auth/hash';
+import { clearPasswordChangeRateLimit } from '../../../../admin/auth/rate-limit';
 
 // Transport-level contracts missing from the primitive suites: admission before
-// bcrypt, bounded parsing, host gating, and session revocation after rotation.
+// bcrypt, bounded parsing, host gating, same-origin writes, and session revocation after rotation.
 describe('admin authentication HTTP security', () => {
     let dir: string;
     let request: ReturnType<typeof toWebHandler>;
@@ -23,6 +25,8 @@ describe('admin authentication HTTP security', () => {
         dir = await mkdtemp(`${tmpdir()}/or3-auth-security-`);
         vi.stubEnv('OR3_ADMIN_DATA_DIR', dir);
         vi.stubEnv('DISABLE_RATE_LIMIT', '0');
+        // Counted per account, so unlike the login budgets a new address does not reset it.
+        clearPasswordChangeRateLimit('admin');
         vi.stubGlobal('useRuntimeConfig', () => testRuntimeConfig.value);
         testRuntimeConfig.value.admin = {
             basePath: '/admin', allowedHosts: ['admin.example.test'],
@@ -39,8 +43,9 @@ describe('admin authentication HTTP security', () => {
     });
     afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); await rm(dir, { recursive: true, force: true }); });
     const post = (path: string, body: unknown, host = 'admin.example.test', cookie = '') => request(new Request(`http://${host}/api/admin/auth/${path}`, {
-        method: 'POST', headers: { 'content-type': 'application/json', host, cookie }, body: JSON.stringify(body),
+        method: 'POST', headers: { 'content-type': 'application/json', host, cookie, origin: `http://${host}`, 'x-or3-admin-intent': 'admin' }, body: JSON.stringify(body),
     }));
+    const signIn = async () => (await post('login', { username: 'admin', password })).headers.get('set-cookie')!.split(';')[0]!;
 
     it('hides login on a host outside the allowlist', async () => {
         expect((await post('login', { username: 'admin', password }, 'public.example.test')).status).toBe(404);
@@ -102,6 +107,36 @@ describe('admin authentication HTTP security', () => {
         expect((await post('change-password', { currentPassword: 'ReplacementPassword456', newPassword: 'ThirdPassword789' }, 'admin.example.test', cookie)).status).toBe(401);
         const renewed = rotated.headers.get('set-cookie')!.split(';')[0]!;
         expect((await post('change-password', { currentPassword: 'ReplacementPassword456', newPassword: 'ThirdPassword789' }, 'admin.example.test', renewed)).status).toBe(200);
+    });
+    it('refuses a password change that is not same-origin admin JSON before checking the password', async () => {
+        const cookie = await signIn();
+        const verify = vi.spyOn(passwordHash, 'verifyPassword');
+        const attempt = async (headers: Record<string, string>) => (await request(new Request('http://admin.example.test/api/admin/auth/change-password', {
+            method: 'POST', headers: { host: 'admin.example.test', cookie, ...headers },
+            body: JSON.stringify({ currentPassword: password, newPassword: 'ReplacementPassword456' }),
+        }))).status;
+        const sameOrigin = { origin: 'http://admin.example.test', 'content-type': 'application/json', 'x-or3-admin-intent': 'admin' };
+        // What a sibling subdomain can send with the cookie and without a preflight.
+        expect(await attempt({ origin: 'http://sibling.example.test', 'content-type': 'text/plain' })).toBe(403);
+        expect(await attempt({ ...sameOrigin, origin: 'http://sibling.example.test' })).toBe(403);
+        expect(await attempt({ origin: sameOrigin.origin, 'content-type': sameOrigin['content-type'] })).toBe(403);
+        expect(await attempt({ ...sameOrigin, 'content-type': 'text/plain' })).toBe(415);
+        expect(verify).not.toHaveBeenCalled();
+    });
+    it('admits only five wrong current passwords per account', async () => {
+        let cookie = await signIn();
+        const change = (currentPassword: string) => post('change-password', { currentPassword, newPassword: 'ReplacementPassword456' }, 'admin.example.test', cookie);
+        for (let n = 0; n < 4; n++) expect((await change('wrong')).status).toBe(401);
+        const rotated = await change(password);
+        expect(rotated.status).toBe(200);
+        // A correct password starts a fresh budget.
+        cookie = rotated.headers.get('set-cookie')!.split(';')[0]!;
+        const responses = await Promise.all(Array.from({ length: 8 }, () => change('wrong')));
+        expect(responses.filter(r => r.status === 401)).toHaveLength(5);
+        expect(responses.filter(r => r.status === 429)).toHaveLength(3);
+        const locked = await change('ReplacementPassword456');
+        expect(locked.status).toBe(429);
+        expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(0);
     });
     it('rejects new passwords over bcrypt’s UTF-8 byte limit', async () => {
         const signedIn = await post('login', { username: 'admin', password });

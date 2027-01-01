@@ -18,6 +18,15 @@ const loadingIcon = useIcon('ui.loading');
 const origin = computed(() => ready.value ? status.value?.origin : undefined);
 const qr = computed(() => origin.value ? publicLinkImage(origin.value, '') : undefined);
 const approval = computed(() => status.value?.approval);
+const devices = computed(() => {
+    const paired = status.value?.devices ?? [];
+    return paired.map(device => {
+        const duplicate = paired.some(other => other.id !== device.id && other.name === device.name);
+        const address = duplicate ? device.hostname : undefined;
+        const removeLabel = address ? `Remove ${device.name} from ${address}` : `Remove ${device.name}`;
+        return { ...device, address, removeLabel };
+    });
+});
 const sharing = ref(false);
 const inviteFailed = ref(false);
 const approving = ref('');
@@ -101,11 +110,11 @@ async function share() {
                 <DashboardListRow v-else-if="qr" icon-token="glyph.smartphone" label="Pair a device"
                     :description="pending === 'pair' ? 'Preparing QR code…' : linking?.delayed ? 'Pairing hasn’t finished. Check the other device or try again.' : 'Show a QR code'"
                     :disabled="busy" @click="act('pair')" />
-                <DashboardListRow v-for="device in status?.devices" :key="device.id" static :label="device.name">
+                <DashboardListRow v-for="device in devices" :key="device.id" static :label="device.name" :description="device.address">
                     <template #trailing>
-                        <UButton v-if="approving !== device.id" color="neutral" variant="ghost" :disabled="busy" :aria-label="'Remove ' + device.name" @click="approving = device.id">Remove</UButton>
+                        <UButton v-if="approving !== device.id" color="neutral" variant="ghost" :disabled="busy" :aria-label="device.removeLabel" @click="approving = device.id">Remove</UButton>
                         <div v-else class="flex flex-wrap justify-end gap-1">
-                            <UButton color="error" variant="soft" :loading="pending === 'revoke'" :disabled="busy" @click="act('revoke', device.id)">Remove device</UButton>
+                            <UButton color="error" variant="soft" :loading="pending === 'revoke'" :disabled="busy" :aria-label="device.removeLabel" @click="act('revoke', device.id)">Remove device</UButton>
                             <UButton color="neutral" variant="ghost" :disabled="busy" @click="approving = ''">Cancel</UButton>
                         </div>
                     </template>

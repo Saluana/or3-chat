@@ -16,7 +16,8 @@ export function appContentPolicy(connect: readonly string[] = [], remoteOrigin?:
         if (!/^https:\/\/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.[a-z0-9.-]+$/.test(remoteOrigin)) throw new Error('Invalid workspace origin');
         const guest = remoteOrigin.replace(/^https:/, 'wss:') + '/remote-access/guest';
         sources = [remoteOrigin + '/_nuxt/', remoteOrigin + '/api/remote-access/', guest, 'blob:', 'data:',
-            ...allowed.filter(url => url.startsWith('wss://'))];
+            // iroh probes the active relay over HTTPS before opening its WebSocket.
+            ...allowed.filter(url => url.startsWith('wss://')).flatMap(url => [url, 'https://' + url.slice(6) + '/ping'])];
     }
     return "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; " +
         "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +

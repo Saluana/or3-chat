@@ -49,6 +49,7 @@ async function compiledRenderMatchesHost(): Promise<boolean> {
  */
 export default defineNuxtPlugin((nuxtApp) => {
     const config = useRuntimeConfig();
+    if (config.public.authProvider === 'mac-remote') return;
     // Runtime adapters are disabled in local-only builds. Development previews
     // still need the host proof even without a managed workspace session.
     if (config.public.ssrAuthEnabled !== true && config.public.pluginDevelopment !== true) return;

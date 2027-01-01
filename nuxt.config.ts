@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { operator } from './shared/config/source-env';
 // https://nuxt.com/docs/api/configuration/nuxt-config
-import { useNuxt, useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
+import { addTemplate, useNuxt, useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
 import type { Plugin } from 'vite';
 import { writeFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
@@ -957,6 +957,22 @@ export default defineNuxtConfig({
         // StreamSaver must see fetch events before Workbox registers its routes.
         'modules:done'() {
             const nuxt = useNuxt();
+            // The provider's UI adapter already checks authProvider, but the SDK's
+            // own plugin injects scripts unconditionally. Keep its position in
+            // Nuxt's plugin order and skip installation on the Mac-only shell.
+            for (const plugin of nuxt.options.plugins) {
+                if (typeof plugin === 'string' || !plugin.src.endsWith('/@clerk/nuxt/dist/runtime/plugin.js')) continue;
+                const src = plugin.src;
+                plugin.src = addTemplate({
+                    filename: 'or3-clerk-runtime.mjs',
+                    getContents: () => `import { defineNuxtPlugin } from 'nuxt/app';
+import installClerk from ${JSON.stringify(src)};
+export default defineNuxtPlugin(app => {
+    if (import.meta.client && app.$config.public.authProvider === 'mac-remote') return;
+    return installClerk(app);
+});`,
+                }).dst;
+            }
             if (nuxt.options.dev) return;
             nuxt.hook('nitro:build:public-assets', (nitro) => {
                 const worker = join(nitro.options.output.publicDir, 'sw.js');

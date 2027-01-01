@@ -1,3 +1,4 @@
+import { pluginApi } from '~/utils/remote-plugin-api';
 import { reactive } from 'vue';
 import { $fetch } from 'ofetch';
 import { useRuntimeConfig } from '#imports';
@@ -125,7 +126,7 @@ function hydrateServerDecision(pluginId: string): void {
         if (queuedBatch === batch) queuedBatch = null;
         if (state.scopeKey !== requestScopeKey) return;
         try {
-            const result = await $fetch<{ decisions: Record<string, PluginGateDecision> }>('/api/plugins/access', {
+            const result = await pluginApi($fetch)<{ decisions: Record<string, PluginGateDecision> }>('/api/plugins/access', {
                 query: { pluginIds: batch.pluginIds },
                 cache: 'no-store',
                 retry: 0,

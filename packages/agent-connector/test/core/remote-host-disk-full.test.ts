@@ -31,7 +31,7 @@ async function macFixture(t: TestContext, sharedAvailable = false) {
             return network.host().start();
         },
     };
-    const lease = { expiresAt: now + 300_000, revision: 1, origin: remote, sharedAvailable };
+    const lease = { expiresAt: now + 300_000, revision: 1, origin: remote, sharedAvailable, addressName: undefined as string | undefined };
     const credential = 'a'.repeat(43);
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
         const action = url.split('/').at(-1)!;
@@ -104,7 +104,7 @@ test('Mac never publishes before admission, ends a stale lease, and cannot resto
 });
 
 test('Shared resumes only after registration recovers and stays private when switched offline', async t => {
-    const { host, options } = await macFixture(t, true);
+    const { host, options, lease } = await macFixture(t, true);
     const native = globalThis.WebSocket;
     t.after(() => { globalThis.WebSocket = native; });
     let sockets = 0;
@@ -119,11 +119,21 @@ test('Shared resumes only after registration recovers and stays private when swi
         close() { if (this.readyState === 1) sockets--; this.readyState = 3; }
     } as unknown as typeof WebSocket;
     let full = false, configured = false;
+    let inviteOrigin!: () => string;
     options.configureRemoteAdmin = state => {
         if (state && full) throw Error('No space');
+        if (state) inviteOrigin = state.inviteOrigin;
         configured = !!state;
     };
     assert.equal((await host.request('shared')).mode, 'shared');
+    const currentInvite = inviteOrigin;
+    assert.equal(currentInvite(), lease.origin);
+    lease.addressName = 'studio';
+    await host.request('pair');
+    assert.equal(currentInvite(), 'https://studio.or3.example');
+    lease.addressName = undefined;
+    await host.request('pair');
+    assert.equal(currentInvite(), lease.origin);
     await host.request('sleep');
     full = true;
     await host.request('wake');

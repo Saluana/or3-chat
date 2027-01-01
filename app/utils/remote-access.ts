@@ -8,7 +8,12 @@ let current: ReturnType<typeof workspaceChannel> | undefined;
 let authenticated = false;
 let workspaceReady = false;
 let supportsChatLimits = false;
+let supportsWorkspaceModels = false;
 let remote = false;
+let supportsRemotePlugins = false;
+export function remotePluginsReady() {
+    return workspaceReady && authenticated && supportsRemotePlugins && !!current;
+}
 
 export function isRemoteAccess(): boolean {
     if (typeof window === 'undefined') return false;
@@ -26,7 +31,9 @@ export function isRemoteWorkspacePaused() {
 
 export function setRemoteTransport(pipe: MessagePipe | null) {
     workspaceReady = false;
+    supportsRemotePlugins = false;
     supportsChatLimits = false;
+    supportsWorkspaceModels = false;
     const last = current;
     current = pipe ? workspaceChannel(pipe) : undefined;
     last?.close();
@@ -49,10 +56,12 @@ export async function remoteRequest(op: WorkspaceOp, input: unknown, signal?: Ab
     }
     if (op === 'session.read' || op === 'auth.signin' || op === 'auth.signup') {
         if (res.ok) {
-            const result = await res.clone().json() as { session?: { authenticated?: boolean }; supportsChatLimits?: boolean };
+            const result = await res.clone().json() as { session?: { authenticated?: boolean }; supportsRemotePlugins?: boolean; supportsWorkspaceModels?: boolean; supportsChatLimits?: boolean };
             if (channel !== current) throw new TypeError('The Mac connection changed.');
             authenticated = !!result.session?.authenticated;
+            supportsRemotePlugins = result.supportsRemotePlugins === true;
             supportsChatLimits = result.supportsChatLimits === true;
+            supportsWorkspaceModels = result.supportsWorkspaceModels === true;
         }
     }
     if ((authenticated && res.status === 401 && op === 'session.read') || op === 'session.end') {
@@ -79,12 +88,17 @@ export async function workspaceFetch(input: RequestInfo | URL, init: RequestInit
     if (!isRemoteAccess()) return fetch(input, init);
     if (!workspaceReady) throw new TypeError('The Mac is unavailable.');
     const url = new URL(String(input), location.origin);
-    const op = routes[url.pathname];
+    const op = url.pathname === '/api/workspaces/models'
+        ? (init.method === 'POST' ? 'workspace.saveModels' : 'workspace.models')
+        : routes[url.pathname];
     if (!op || url.origin !== location.origin) throw new TypeError('Unavailable on a remote workspace.');
     // Older hosts close the entire pipe on unknown operations. Allow a single
     // text turn without saving generated images until the Mac is updated.
     if (op === 'chat.limits' && !supportsChatLimits) {
         return Response.json({ toolIterations: 1, generatedImages: 0 });
+    }
+    if ((op === 'workspace.models' || op === 'workspace.saveModels') && !supportsWorkspaceModels) {
+        return Response.json({ statusMessage: 'Update OR3 on the Mac to manage workspace models.' }, { status: 501 });
     }
     const headers = new Headers(init.headers);
     const hints: WorkspaceHints = {
@@ -95,7 +109,7 @@ export async function workspaceFetch(input: RequestInfo | URL, init: RequestInit
     if (op === 'file.upload' || op === 'file.download') hints.file = url.searchParams.get('handle') ?? '';
     const payload: unknown = op === 'file.download'
         ? { ranges: true, range: headers.get('range'), validator: headers.get('if-range') }
-        : op === 'file.policy' || op === 'chat.limits' ? { workspaceId: url.searchParams.get('workspaceId') }
+        : op === 'file.policy' || op === 'chat.limits' || op === 'workspace.models' ? { workspaceId: url.searchParams.get('workspaceId') }
         : typeof init.body === 'string' ? JSON.parse(init.body) : init.body ?? {};
     if (op === 'file.upload' && !(payload instanceof Blob)) throw new TypeError('Invalid file.');
     return remoteRequest(op, payload, init.signal ?? undefined, hints);

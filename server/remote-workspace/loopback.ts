@@ -8,7 +8,7 @@ import { CLOUD_MUTATION_INTENT } from '../../shared/sync/types';
 export interface Listener { loopbackOrigin: string; certificate: string | Buffer }
 export interface LocalOperation {
     path: string;
-    method: 'GET' | 'POST' | 'PUT';
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE';
     body?: Buffer | ReadableStream<Uint8Array>;
     mime?: string;
     downloadRanges?: boolean;

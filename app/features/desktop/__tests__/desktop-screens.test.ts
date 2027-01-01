@@ -785,7 +785,7 @@ describe('Mac app settings', () => {
         bridge.manageLocalServer = async () => 'ok';
         let state = 'off', mode = 'off';
         let approval: { id: string; name: string; code: string } | undefined;
-        const devices: { id: string; name: string }[] = [];
+        const devices: { id: string; name: string; hostname: string }[] = [];
         const remote = vi.fn(async (action: string) => {
             if (action === 'enable') state = 'authorizing';
             if (action === 'approve') approval = undefined;
@@ -833,10 +833,19 @@ describe('Mac app settings', () => {
         const list = wrapper.get('[aria-label="Your devices"]');
         expect(list.get('[role=status]').text()).toContain('Pairing Safari on iPhone');
         expect(list.text()).not.toContain('Pair a device');
-        devices.push({ id: 'paired', name: 'Safari on iPhone' });
+        devices.push({ id: 'paired', name: 'Safari on iPhone', hostname: 'm-0123456789ab.or3.chat' });
         await vi.advanceTimersByTimeAsync(500);
         expect(list.text()).not.toContain('Pairing');
         expect(list.get('[aria-label="Remove Safari on iPhone"]').isVisible()).toBe(true);
+        devices.push({ id: 'custom', name: 'Safari on iPhone', hostname: 'studio.or3.chat' });
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(list.text()).toContain('m-0123456789ab.or3.chat');
+        expect(list.text()).toContain('studio.or3.chat');
+        const remove = '[aria-label="Remove Safari on iPhone from studio.or3.chat"]';
+        await list.get(remove).trigger('click');
+        await list.get(remove).trigger('click');
+        await flushPromises();
+        expect(remote).toHaveBeenCalledWith('revoke', 'custom');
         await wrapper.get('[data-remote-invite]').trigger('click');
         expect(wrapper.text()).toContain('Enable sharing');
         expect(remote.mock.calls.map(([action]) => action)).not.toContain('shared');

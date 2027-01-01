@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { pluginApi } from '~/utils/remote-plugin-api';
+
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import type { ShopPlugin } from '~~/shared/shop/view';
@@ -55,7 +57,7 @@ async function turnOff() {
     try {
         failure.value = '';
         lastChange.value = null;
-        const updated = await $fetch<ShopPlugin, `/api/shop/plugins/${string}/disable`>(`/api/shop/plugins/${encodeURIComponent(plugin.pluginId)}/disable`, {
+        const updated = await pluginApi($fetch)<ShopPlugin, `/api/shop/plugins/${string}/disable`>(`/api/shop/plugins/${encodeURIComponent(plugin.pluginId)}/disable`, {
             method: 'POST', headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: { workspaceId: workspace },
         });
@@ -104,7 +106,7 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
     failure.value = '';
     emit('dirty');
     try {
-        await $fetch<void, `/api/shop/plugins/${string}/hide`>(`/api/shop/plugins/${encodeURIComponent(pluginId)}/hide`, {
+        await pluginApi($fetch)<void, `/api/shop/plugins/${string}/hide`>(`/api/shop/plugins/${encodeURIComponent(pluginId)}/hide`, {
             method: 'POST',
             headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: { workspaceId: workspace, hidden: value },

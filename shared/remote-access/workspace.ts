@@ -2,6 +2,7 @@
  * The wire carries operation names, never an HTTP URL, method or arbitrary headers.
  * Each reader grants credit by pulling chunks, so a slow tab cannot buffer an entire download.
  */
+import { pluginOperations } from './plugins.ts';
 import type { MessagePipe } from '../../packages/agent-link/src/contract/provider.ts';
 import { MAX_FRAME_BYTES, MAX_OPEN_REQUESTS, MAX_RESPONSE_BYTES } from '../../packages/agent-link/src/contract/limits.ts';
 import { MAX_UPLOAD_BYTES } from '../storage/file-policy.ts';
@@ -11,8 +12,10 @@ import { MAX_UPLOAD_BYTES } from '../storage/file-policy.ts';
 export const remoteSyncTables = ['threads', 'messages', 'projects', 'posts', 'file_meta', 'notifications'] as const;
 
 export const operations = [
+    ...pluginOperations,
     'session.read', 'session.end', 'auth.signin', 'auth.signup', 'auth.invite',
     'sync.pull', 'sync.push', 'sync.snapshot', 'sync.ack',
+    'workspace.models', 'workspace.saveModels',
     'chat.limits', 'chat.stream', 'router.models', 'router.credentials', 'openai.models', 'openai.credentials',
     'file.policy', 'file.chatReferences', 'file.presignUpload', 'file.presignDownload', 'file.commit', 'file.delete', 'file.upload', 'file.download',
 ] as const;
