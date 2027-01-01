@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { generateProviderHostContract } from '../generate-provider-host-contracts';
 import { resolveQualificationProvider } from '../test/workspace-cloud-providers';
 
 // Qualification must not substitute a sibling for installed bytes, accept a

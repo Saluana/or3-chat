@@ -55,11 +55,14 @@ export function requireAdminRequest(event: H3Event): void {
  * 2. Requires `x-or3-admin-intent: admin` header.
  * 3. Enforces that the `Origin` (or `Referer`) exactly matches the effective
  *    request scheme, host, and port.
+ * 4. With `requireJson`, requires an `application/json` body.
  * 
  * @throws 403 if CSRF or intent checks fail.
+ * @throws 415 if `requireJson` is set and the body is not JSON.
  */
-export function requireAdminMutation(event: H3Event): void {
+export function requireAdminMutation(event: H3Event, options: { requireJson?: boolean } = {}): void {
     requireSameOriginMutation(event, {
+        ...options,
         intentHeader: 'x-or3-admin-intent',
         intentValue: 'admin',
     });

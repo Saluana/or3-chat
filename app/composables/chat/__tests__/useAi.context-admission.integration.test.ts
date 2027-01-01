@@ -106,6 +106,42 @@ afterEach(async () => {
 });
 function chat(threadId?: string) { scope = effectScope(); return scope.run(() => useChat([], threadId))!; }
 
+it('requires every attached file before accepting a turn and injects its text only once', async () => {
+    const db = getDb();
+    const thread = await createThreadInDb(db, { title: 'Attached text' });
+    const owner = chat(thread.id);
+    // jsdom uses Node's TextEncoder with a different Uint8Array realm.
+    vi.stubGlobal('Uint8Array', new TextEncoder().encode('').constructor);
+    const text = 'Attached quartz evidence';
+    const file = await createOrRefFile(new NodeBlob([text], { type: 'text/plain' }) as unknown as Blob, 'notes.txt');
+    const item = await catalogWorkspaceFile(captureProjectOperation(undefined, thread.id), file.hash, {
+        text: { text, coverage: 'full', indexed_bytes: text.length },
+    });
+    const send = (...ids: string[]) => owner.sendMessage('Read @notes.txt', {
+        model: 'fixture/model',
+        editorDoc: { type: 'doc', content: [{ type: 'paragraph', content: ids.map(id => ({
+            type: 'mention', attrs: { source: 'file', id, label: 'notes.txt' },
+        })) }] },
+    });
+    const rejected = { status: 'rejected', reason: 'unavailable', error: expect.stringContaining('attached file') };
+    expect(await send(item.post.id)).toMatchObject(rejected);
+    const plugin = (await import('~/plugins/mentions.client')).default;
+    let dispose: (() => void) | undefined;
+    await (plugin as unknown as (app: unknown) => Promise<void>)({ vueApp: { onUnmount: (fn: () => void) => { dispose = fn; } } });
+    try {
+        expect(await send(item.post.id, 'missing')).toMatchObject(rejected);
+        const remove = useHooks().on('ai.chat.send:filter:prepare', payload => ({ ...payload,
+            delegation: { pluginId: 'fixture', generation: 1, intent: 'intent' } }));
+        try { expect(await send(item.post.id)).toMatchObject({ ...rejected, error: expect.stringContaining('workflow') }); }
+        finally { remove(); }
+        expect(await db.messages.count()).toBe(0);
+        expect(external.bodies).toHaveLength(0);
+        expect(await send(item.post.id, item.post.id)).toMatchObject({ status: 'complete' });
+        expect(external.bodies).toHaveLength(1);
+        expect(JSON.stringify(external.bodies[0]?.messages).split(text)).toHaveLength(2);
+    } finally { dispose?.(); }
+});
+
 it.each([false, true])('resends an empty failed turn only on explicit Retry (background=%s)', async background => {
     external.background = background;
     const thread = await createThreadInDb(getDb(), { title: 'Failed send' });

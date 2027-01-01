@@ -385,26 +385,75 @@ function declaredNames(masked: string): Set<string> {
         // declarations (which would hide genuine auto-import uses).
         /\bfunction\b[^(]*\(([^()]*)\)/g,
         /\bcatch\s*\(([^()]*)\)/g,
-        /\b([A-Za-z_$][\w$]*)\s*=>/g,
-        /\(\s*[A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*\s*,?\s*\)\s*=>/g,
     ];
     for (const pattern of patterns) {
         for (const match of masked.matchAll(pattern)) addAll(match[0]);
     }
     // Destructured bindings, but only when a binding keyword introduces them.
-    for (const match of masked.matchAll(/\b(?:const|let|var|catch)\b[^{};]*\{[^}]*\}/g)) {
+    for (const match of masked.matchAll(/\b(?:(?:const|let|var)\s*|catch\s*\(\s*)\{[^}]*\}/g)) {
         addAll(match[0]);
     }
     return result;
 }
 
+// An identifier after a completed expression can start a statement without
+// a semicolon. Keep multiline operators, member access and calls in the body.
+function startsStatement(masked: string, newline: number): boolean {
+    const before = masked.slice(masked.lastIndexOf('\n', newline - 1) + 1, newline).trimEnd();
+    return /[\w$)\]}]$/.test(before) && !/\b(?:await|new|typeof|void|delete|instanceof|in)$/.test(before)
+        && /^\s*(?!(?:instanceof|in)\b)[A-Za-z_$]/.test(masked.slice(newline + 1));
+}
+
+// Track simple arrow bindings by source position. A block ends at its matching
+// brace. A concise body ends at the enclosing delimiter or next statement.
+function arrowLocals(masked: string, banned: ReadonlySet<string>): Set<number> {
+    const locals = new Set<number>();
+    if (!masked.includes('=>')) return locals;
+    const scopes: { depth: number; names: Set<string>; block: boolean; ternary: number }[] = [];
+    const tokens = /(?:\(\s*[\w$]+(?:\s*,\s*[\w$]+)*\s*,?\s*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{?|[A-Za-z_$][\w$]*|\?\.|\?\?|[(){}[\],;?:]|\n/g;
+    let depth = 0;
+    for (const match of masked.matchAll(tokens)) {
+        const token = match[0];
+        const closing = ')]}'.includes(token);
+        const boundary = closing || token === ',' || token === ';' ||
+            (token === '\n' && scopes.length > 0 && startsStatement(masked, match.index));
+        while (scopes.length) {
+            const scope = scopes[scopes.length - 1]!;
+            if (scope.depth !== depth) break;
+            const end = scope.block ? token === '}' : boundary || (token === ':' && scope.ternary === 0);
+            if (!end) break;
+            scopes.pop();
+        }
+        if (closing) depth--;
+        else if ('([{'.includes(token)) depth++;
+        else if (token.includes('=>')) {
+            const block = token.endsWith('{');
+            if (block) depth++;
+            const names = new Set<string>();
+            for (const param of token.matchAll(/[A-Za-z_$][\w$]*/g)) {
+                if (!banned.has(param[0])) continue;
+                names.add(param[0]);
+                locals.add(match.index + param.index);
+            }
+            if (names.size) scopes.push({ depth, names, block, ternary: 0 });
+        } else if (banned.has(token) && scopes.some(scope => scope.names.has(token))) {
+            locals.add(match.index);
+        } else if (token === '?' || token === ':') {
+            const scope = scopes.at(-1);
+            if (scope?.depth === depth && !scope.block) scope.ternary += token === '?' ? 1 : -1;
+        }
+    }
+    return locals;
+}
+
 function nuxtAutoImportUses(masked: string, banned: ReadonlySet<string>): string[] {
     const declared = declaredNames(masked);
+    const locals = arrowLocals(masked, banned);
     const found = new Set<string>();
     for (const name of banned) {
-        const pattern = new RegExp(`(?<![\\w$.])${name}(?![\\w$])`, 'g');
+        const pattern = new RegExp(`(?<![\\w$.])${name.replaceAll('$', '\\$')}(?![\\w$])`, 'g');
         for (const match of masked.matchAll(pattern)) {
-            if (declared.has(name)) continue;
+            if (declared.has(name) || locals.has(match.index)) continue;
             const end = match.index + name.length;
             const following = masked.slice(end).match(/^\s*(.)/)?.[1];
             if (following === ':') continue;

@@ -41,7 +41,7 @@ import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput } from '~/utils
 
 import { toRaw, triggerRef, type Ref } from 'vue';
 import { compareMessageOrder, patchMessageInDb } from '~/db/messages';
-import { projectProviderHistory, requestHistoryRows } from '~/utils/chat/transcript';
+import { matchesAdjacentLegacyResult, projectProviderHistory, requestHistoryRows } from '~/utils/chat/transcript';
 import type { ChatMessage, ContentPart } from '~/utils/chat/types';
 import type { UiChatMessage } from '~/utils/chat/uiMessages';
 import { getDb } from '~/db/client';
@@ -318,10 +318,8 @@ export async function continueMessageImpl(
             if (index <= anchor) return true;
             if (row.role !== 'tool') { adjacent = false; return false; }
             if (row.thread_id !== originThreadId) return false;
-            const parent = answerRevisionParentId(row);
-            if (parent !== undefined) return parent === target.id;
-            const callId = (row.data as Record<string, unknown> | undefined)?.tool_call_id;
-            return adjacent && normalizedTarget.toolCalls.some(call => call.id === callId);
+            return answerRevisionParentId(row) === target.id
+                || (adjacent && matchesAdjacentLegacyResult(selected[anchor]!, row));
         });
         if (!ownsThread()) return;
 
