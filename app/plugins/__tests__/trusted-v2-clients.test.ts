@@ -93,6 +93,34 @@ describe('trusted runtime loading', () => {
             hasServerRoutes: false, loadAllowed: true } } : {},
     });
 
+    it('imports only the reviewed Mac entry on a separate workspace site and revokes its object URL', async () => {
+        const { importRemoteTrustedModule } = await import('~/utils/remote-trusted-plugin');
+        const { sha256Identity } = await import('~~/shared/plugins/digest');
+        const api = await import('~/utils/remote-plugin-api');
+        const source = 'export default 42';
+        const entry = structuredClone(descriptor) as Parameters<typeof importRemoteTrustedModule>[1];
+        const reviewed = { ...entry, artifact: { ...entry.artifact,
+            client: { ...entry.artifact.client!, digest: await sha256Identity(source) } } };
+        const load = () => importRemoteTrustedModule('/entry', reviewed, new AbortController().signal, () => true);
+        const fetch = vi.spyOn(api, 'pluginFetch').mockResolvedValueOnce(new Response('changed')).mockResolvedValueOnce(new Response(source));
+        // The node module loader supports data URLs instead of browser blob URLs.
+        const url = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+        const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue(url);
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        try {
+            vi.stubGlobal('location', { origin: 'https://m-0123456789ab.or3.chat' });
+            await expect(load()).rejects.toThrow('unavailable');
+            expect(fetch).not.toHaveBeenCalled();
+            vi.stubGlobal('location', { origin: 'https://m-0123456789ab.or3.net' });
+            await expect(load()).rejects.toThrow('changed');
+            expect(create).not.toHaveBeenCalled();
+            expect((await load() as { default: number }).default).toBe(42);
+            expect(revoke).toHaveBeenCalledWith(url);
+        } finally {
+            fetch.mockRestore(); create.mockRestore(); revoke.mockRestore(); vi.unstubAllGlobals();
+        }
+    });
+
     it('overlaps reviewed downloads and fences setup when authorization changes during the schema read', async () => {
         const hooks = createTypedHookEngine(createHookEngine());
         const hotDisposers: Array<() => void> = [];
