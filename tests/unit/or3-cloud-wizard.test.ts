@@ -143,6 +143,47 @@ describe('or3 cloud wizard validation', () => {
             .issues).toContainEqual(expect.objectContaining({ stepId: 'provider-sync', field: 'postgresDatabaseUrl' }));
     });
 
+    it('defaults blank provider modes and rejects unknown settings at final validation', () => {
+        const prefill = (mode: string) => createDefaultAnswers({
+            instanceDir: '/tmp/or3',
+            existingEnv: {
+                OR3_AUTH_PROVIDER: 'supabase', OR3_SYNC_PROVIDER: 'postgresql',
+                NUXT_PUBLIC_STORAGE_PROVIDER: 'supabase',
+                OR3_POSTGRES_DATABASE_URL: 'postgresql://localhost/workspaces',
+                OR3_SUPABASE_URL: 'http://localhost:54321', OR3_SUPABASE_ANON_KEY: 'anon',
+                OR3_SUPABASE_SERVICE_ROLE_KEY: 'service', OR3_SUPABASE_BUCKET: 'originals',
+                OR3_ADMIN_PASSWORD: 'AdminPassword123',
+                OR3_POSTGRES_CONNECTION: mode, OR3_SUPABASE_CONNECTION: mode,
+                OR3_SUPABASE_STORAGE_TRANSFERS: mode,
+            },
+        });
+        const local = prefill('  ');
+        expect(validateAnswers(local).errors).toEqual([]);
+        expect(local).toMatchObject({
+            postgresConnection: 'local', supabaseConnection: 'local', supabaseStorageTransfers: 'standard',
+        });
+        const errors = validateAnswers(prefill('unknown')).errors.join();
+        for (const key of ['OR3_POSTGRES_DATABASE_URL', 'OR3_SUPABASE_URL', 'OR3_SUPABASE_STORAGE_TRANSFERS']) {
+            expect(errors).toContain(key);
+        }
+    });
+
+    it('routes Supabase Storage without sync back to the provider switch', () => {
+        const answers: WizardAnswers = {
+            ...validRecommendedAnswers(), wizardMode: 'custom', syncProvider: 'postgresql',
+            postgresDatabaseUrl: 'postgresql://localhost/workspaces', syncEnabled: false,
+            storageProvider: 'supabase', supabaseUrl: 'http://localhost:54321',
+            supabaseBucket: 'originals', supabaseServiceRoleKey: 'fixture-service',
+        };
+        const result = validateAnswers(answers);
+        expect(result.ok).toBe(false);
+        expect(result.issues).toContainEqual(expect.objectContaining({
+            field: 'syncEnabled', stepId: 'providers', message: expect.stringContaining('Supabase Storage'),
+        }));
+        expect(validateAnswers({ ...answers, syncEnabled: true }).errors).toEqual([]);
+        expect(validateAnswers({ ...answers, storageEnabled: false }).errors).toEqual([]);
+    });
+
     it('requires explicit, independent TLS selections and keeps provider options scoped', () => {
         const answers: WizardAnswers = {
             ...validRecommendedAnswers(), wizardMode: 'custom', authProvider: 'supabase',
@@ -344,6 +385,32 @@ describe('or3 cloud wizard validation', () => {
                 .not.toContain(`or3-provider-${provider}`);
         }
     );
+
+    it('leaves operator registration and extension policies intact on source updates', async () => {
+        const instanceDir = await mkdtemp(resolve(tmpdir(), 'or3-wizard-policy-'));
+        const policies = [
+            'OR3_AUTH_REGISTRATION_MODE=invite_only',
+            'OR3_AUTH_AUTO_PROVISION=false',
+            'OR3_PLUGIN_ZIP_INSTALL_ENABLED=false',
+            'OR3_ADMIN_ALLOW_REBUILD=false',
+        ];
+        try {
+            const file = resolve(instanceDir, '.env');
+            await writeFile(file, [...policies, 'OR3_SITE_NAME=Old', ''].join('\n'));
+            const result = await applyAnswers({
+                ...validRecommendedAnswers(), instanceDir, wizardMode: 'custom',
+                authProvider: 'supabase', supabaseUrl: 'http://localhost:54321',
+                supabaseAnonKey: 'fixture-anon', or3SiteName: 'Updated',
+            });
+            const updated = (await readFile(file, 'utf8')).split('\n');
+            expect(updated).toContain('OR3_SITE_NAME=Updated');
+            expect(updated).toEqual(expect.arrayContaining(policies));
+            expect(result.envUpdates.OR3_AUTH_REGISTRATION_MODE).toBeUndefined();
+            expect(result.envUpdates.OR3_STORAGE_S3_ENDPOINT).toBeNull();
+        } finally {
+            await rm(instanceDir, { recursive: true, force: true });
+        }
+    });
 
     it('does not include convex backend-only admin jwt env in wizard-owned updates', () => {
         const answers = {
@@ -669,6 +736,38 @@ describe('or3 cloud wizard validation', () => {
         expect(stepIds).not.toContain('advanced-gates');
     });
 
+    it('keeps existing provider locations through prefill and apply without requiring re-entry', async () => {
+        const existing = {
+            OR3_BASIC_AUTH_DB_PATH: '/data/people.sqlite',
+            OR3_SQLITE_DB_PATH: '/data/workspace.sqlite',
+            OR3_STORAGE_FS_ROOT: '/data/originals',
+        };
+        const defaults = validRecommendedAnswers();
+        const env = { ...deriveEnvFromAnswers(defaults).env, ...existing };
+        for (const locations of [existing, {
+            NUXT_PUBLIC_STORAGE_PROVIDER: 's3',
+            OR3_STORAGE_S3_ENDPOINT: 'https://objects.example.test',
+            OR3_STORAGE_S3_BUCKET: 'originals',
+            OR3_STORAGE_S3_KEY_PREFIX: 'tenant/files',
+            OR3_STORAGE_S3_FORCE_PATH_STYLE: 'true',
+            OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id',
+            OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret',
+        }]) {
+            const answers = createDefaultAnswers({
+                instanceDir: defaults.instanceDir, existingEnv: { ...env, ...locations },
+            });
+            const result = await applyAnswers(answers, { dryRun: true });
+            expect(result.envUpdates).toMatchObject(locations);
+        }
+        const fresh = createDefaultAnswers({ instanceDir: defaults.instanceDir });
+        const unchanged = createDefaultAnswers({
+            instanceDir: fresh.instanceDir, existingEnv: deriveEnvFromAnswers(fresh).env,
+        });
+        expect(unchanged).toMatchObject({
+            authAdvancedEnabled: false, syncAdvancedEnabled: false, storageAdvancedEnabled: false,
+        });
+    });
+
     it('shows effective defaults in review output when advanced fields are skipped', () => {
         const summary = buildRedactedSummary({
             ...validRecommendedAnswers(),
@@ -970,6 +1069,36 @@ describe('or3 cloud wizard apply', () => {
 
         expect(result.changed).toBe(false);
         expect((await stat(envPath)).mode & 0o777).toBe(0o600);
+    });
+
+    it.each([true, false])('keeps dedicated Supabase erasure credentials with S3 (intake=%s)', async (intake) => {
+        const dir = await mkdtemp(resolve(tmpdir(), 'or3-wizard-dedicated-'));
+        const envPath = resolve(dir, '.env');
+        const answers: WizardAnswers = {
+            ...validRecommendedAnswers(), instanceDir: dir, wizardMode: 'custom',
+            authProvider: 'supabase', supabaseUrl: 'http://127.0.0.1:58371', supabaseAnonKey: 'fixture-anon',
+            storageProvider: 's3', s3Region: 'us-west-2', s3Bucket: 'fixture-files',
+            s3AccessKeyId: 'fixture-access', s3SecretAccessKey: 'fixture-secret',
+        };
+        try {
+            await writeFile(envPath, [
+                'OR3_SUPABASE_URL=http://127.0.0.1:58371/',
+                'OR3_ACCOUNT_DELETION_DEDICATED_SUPABASE=true',
+                'OR3_ACCOUNT_DELETION_ENABLED=' + intake,
+                'OR3_SUPABASE_SERVICE_ROLE_KEY=dedicated-fixture', '',
+            ].join('\n'));
+            const options = { dryRun: false, createBackup: false };
+            const result = await applyAnswers(answers, options);
+            const updated = await readFile(envPath, 'utf8');
+            expect(updated).toContain('OR3_SUPABASE_SERVICE_ROLE_KEY=dedicated-fixture');
+            expect(result.envUpdates).not.toHaveProperty('OR3_SUPABASE_SERVICE_ROLE_KEY');
+            await expect(applyAnswers({ ...answers, supabaseUrl: 'http://127.0.0.1:58372' }, options))
+                .rejects.toThrow(/dedicated Supabase/);
+            expect(await readFile(envPath, 'utf8')).toBe(updated);
+            await writeFile(envPath, updated.replace('DEDICATED_SUPABASE=true', 'DEDICATED_SUPABASE=false'));
+            await applyAnswers(answers, options);
+            expect(await readFile(envPath, 'utf8')).not.toContain('OR3_SUPABASE_SERVICE_ROLE_KEY=');
+        } finally { await rm(dir, { recursive: true, force: true }); }
     });
 
     // Applying unrelated wizard settings must neither erase an operator's

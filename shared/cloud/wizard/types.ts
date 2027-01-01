@@ -534,6 +534,10 @@ export interface WizardSession {
     answers: Partial<WizardAnswers>;
     /** Session-level flags. */
     metadata: {
+        /** Unique per disk replacement. Absent on older session files. */
+        revision?: string;
+        /** Last committed browser target save, preserved across resume. */
+        lastRequestId?: string;
         /** When true, secrets are persisted to disk (opt-in). */
         includeSecrets: boolean;
     };
@@ -680,8 +684,8 @@ export interface WizardApi {
     ): Promise<WizardSession>;
     /** Get the step definition the session is currently on. */
     getCurrentStep(id: string): Promise<WizardStep>;
-    /** Patch answers and advance to the next step. */
-    submitAnswers(id: string, patch: Partial<WizardAnswers>): Promise<WizardSession>;
+    /** Patch answers and advance once. Repeat a target save with its original UUID to recover the result. */
+    submitAnswers(id: string, patch: Partial<WizardAnswers>, requestId?: string): Promise<WizardSession>;
     /** Run two-tier validation. Strict mode mirrors production behavior. */
     validate(
         id: string,

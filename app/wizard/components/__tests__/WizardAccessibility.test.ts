@@ -1,6 +1,7 @@
 import { defineComponent, h } from "vue";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
+import WizardApp from "../../WizardApp.vue";
 import WizardStepGeneric from "../WizardStepGeneric.vue";
 import WizardStepTarget from "../WizardStepTarget.vue";
 import WizardStepReview from "../WizardStepReview.vue";
@@ -148,4 +149,95 @@ describe("wizard accessibility", () => {
     expect(status.attributes("aria-atomic")).toBe("true");
     expect(status.text()).toContain("Connection failed");
   });
+});
+
+it("announces a failed step save once and clears the notice on retry", async () => {
+  const session = {
+    id: "wizard-test",
+    currentStepId: "target",
+    answers: createDefaultAnswers({ instanceDir: "/opt/or3" }),
+  };
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ session }))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(Response.json({ session }));
+  vi.stubGlobal("fetch", fetchMock);
+  const wrapper = mount(WizardApp, {
+    global: {
+      stubs: {
+        UApp: { template: "<div><slot /></div>" },
+        USkeleton: true,
+        UButton: ButtonStub,
+        WizardStepTarget: true,
+        WizardStepGeneric: true,
+        WizardStepBranding: true,
+      },
+    },
+  });
+  try {
+    await flushPromises();
+    const next = wrapper.get('button[label="Continue"]');
+    await next.trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1);
+    expect(wrapper.get('[role="alert"]').text()).toContain("save");
+    expect(wrapper.text()).toContain("Step 1 of");
+    await next.trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("Step 2 of");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  } finally {
+    wrapper.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("focuses the first invalid provider field after keyboard Continue", async () => {
+  const session = {
+    id: "wizard-validation",
+    currentStepId: "provider-sync",
+    answers: {
+      ...createDefaultAnswers({ instanceDir: "/opt/or3" }),
+      wizardMode: "custom",
+      syncProvider: "postgresql",
+      postgresDatabaseUrl: "postgresql://db.example.test/workspaces",
+    },
+  };
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ session }));
+  vi.stubGlobal("fetch", fetchMock);
+  sessionStorage.clear();
+  const wrapper = mount(WizardApp, {
+    attachTo: document.body,
+    global: {
+      stubs: {
+        UApp: { template: "<div><slot /></div>" },
+        USkeleton: true,
+        UButton: ButtonStub,
+        UCheckbox: true,
+        UInput: { template: "<input />" },
+        USelect: { template: "<select />" },
+      },
+    },
+  });
+  try {
+    await flushPromises();
+    const next = wrapper.get<HTMLButtonElement>('button[label="Continue"]');
+    next.element.focus();
+    await next.trigger("keydown", { key: "Enter" });
+    // jsdom needs the native keyboard activation click dispatched explicitly.
+    await next.trigger("click", { detail: 0 });
+    await flushPromises();
+    const input = wrapper.get("#wizard-field-postgresDatabaseUrl");
+    const message = wrapper.get("#wizard-field-postgresDatabaseUrl-error");
+    expect(message.text()).toContain("OR3_POSTGRES_DATABASE_URL");
+    expect(document.activeElement === input.element).toBe(true);
+    expect(input.attributes("aria-invalid")).toBe("true");
+    expect(input.attributes("aria-describedby")).toContain(message.attributes("id"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally {
+    wrapper.unmount();
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+  }
 });

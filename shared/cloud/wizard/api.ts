@@ -70,6 +70,7 @@ import {
     readSession,
     saveSession,
     saveStoredPreset,
+    withSessionLock,
 } from './store';
 import {
     buildRedactedSummary,
@@ -100,14 +101,20 @@ const WIZARD_SECRET_STORE_KEY = Symbol.for('or3.cloud.wizard.transientSessionSec
  * Backing the map with `globalThis` lets the wizard survive module reloads
  * during local dev without dropping secrets mid-session.
  */
-type WizardSecretStoreGlobal = typeof globalThis & {
-    [WIZARD_SECRET_STORE_KEY]?: Map<string, Partial<WizardAnswers>>;
+type SessionSecrets = {
+    revision: string;
+    path: string;
+    answers: Partial<WizardAnswers>;
 };
 
-function getTransientSessionSecrets(): Map<string, Partial<WizardAnswers>> {
+type WizardSecretStoreGlobal = typeof globalThis & {
+    [WIZARD_SECRET_STORE_KEY]?: Map<string, SessionSecrets>;
+};
+
+function getTransientSessionSecrets(): Map<string, SessionSecrets> {
     const g = globalThis as WizardSecretStoreGlobal;
     if (!g[WIZARD_SECRET_STORE_KEY]) {
-        g[WIZARD_SECRET_STORE_KEY] = new Map<string, Partial<WizardAnswers>>();
+        g[WIZARD_SECRET_STORE_KEY] = new Map<string, SessionSecrets>();
     }
     return g[WIZARD_SECRET_STORE_KEY];
 }
@@ -459,13 +466,22 @@ export function generateSecureSecret(length = 32): string {
     return randomBytes(bytes).toString('base64url').slice(0, safeLength);
 }
 
+// A preset supplies defaults for the selected file. Older presets also
+// recorded the source paths, so filter on import as well as on save.
+function portablePresetAnswers(answers: Partial<WizardAnswers>): Partial<WizardAnswers> {
+    const defaults = sanitizeAnswersForSession(answers, false);
+    delete defaults.instanceDir;
+    delete defaults.envFile;
+    return defaults;
+}
+
 function applyPresetAnswers(
     base: WizardAnswers,
     preset: WizardPreset
 ): WizardAnswers {
     return {
         ...base,
-        ...preset.answers,
+        ...portablePresetAnswers(preset.answers),
     };
 }
 
@@ -489,6 +505,16 @@ function completeAnswers(partial: Partial<WizardAnswers>): WizardAnswers {
         envFile: partial.envFile ?? defaultAnswers.envFile,
     });
     return applySkippedAdvancedDefaults(normalized);
+}
+
+// A session can outlive the source file or be resumed with a different
+// project selected. Never attach an imported key to a different API origin.
+function dropMismatchedServiceKey(source: Partial<WizardAnswers>, target: WizardAnswers) {
+    if (source.supabaseServiceRoleKey?.trim() &&
+        source.supabaseServiceRoleKey.trim() === target.supabaseServiceRoleKey?.trim() &&
+        URL.parse(source.supabaseUrl ?? '')?.origin !== URL.parse(target.supabaseUrl ?? '')?.origin) {
+        delete target.supabaseServiceRoleKey;
+    }
 }
 
 function ensurePresetLocalSecrets(answers: WizardAnswers): WizardAnswers {
@@ -526,10 +552,24 @@ function ensurePresetLocalSecrets(answers: WizardAnswers): WizardAnswers {
     };
 }
 
+function sessionTarget(session: WizardSession): string {
+    return resolve(session.answers.instanceDir ?? process.cwd(), session.answers.envFile ?? '.env');
+}
+
+function sessionSecrets(session: WizardSession, rehydrating = false): Partial<WizardAnswers> {
+    const entry = transientSessionSecrets.get(session.id);
+    if (!entry) return {};
+    if (entry.revision === session.metadata.revision && entry.path === sessionTarget(session)) {
+        return entry.answers;
+    }
+    if (rehydrating) return {};
+    throw new Error('Setup session changed. Resume setup to reload its credentials.');
+}
+
 function getFullAnswersForSession(session: WizardSession): WizardAnswers {
     return completeAnswers({
         ...session.answers,
-        ...transientSessionSecrets.get(session.id),
+        ...sessionSecrets(session),
     });
 }
 
@@ -545,13 +585,17 @@ function prepareSessionForPersistence(session: WizardSession): WizardSession {
 }
 
 async function persistSession(session: WizardSession): Promise<void> {
-    const secretAnswers = pickSecretAnswers(session.answers);
-    if (Object.keys(secretAnswers).length === 0) {
-        transientSessionSecrets.delete(session.id);
-    } else {
-        transientSessionSecrets.set(session.id, secretAnswers);
-    }
-    await saveSession(prepareSessionForPersistence(session));
+    const revision = randomUUID();
+    session.metadata = { ...session.metadata, revision };
+    const path = sessionTarget(session);
+    const answers = pickSecretAnswers(session.answers);
+    await saveSession(prepareSessionForPersistence(session), () => {
+        if (Object.keys(answers).length) {
+            transientSessionSecrets.set(session.id, { revision, path, answers });
+        } else {
+            transientSessionSecrets.delete(session.id);
+        }
+    });
 }
 
 function nextStepId(answers: WizardAnswers, currentStepId: string): string {
@@ -587,7 +631,7 @@ async function resolvePreset(name?: string): Promise<WizardPreset | null> {
  * - `deploy()` runs install + dev/build commands.
  *
  * Constraints:
- * - Not thread-safe. Designed for single-process CLI usage.
+ * - Session mutations hold a per-session filesystem lease.
  * - Secret transient storage is module-scoped; multiple instances
  *   share the same secret map.
  *
@@ -643,15 +687,13 @@ export class Or3CloudWizardApi implements WizardApi {
             }
         }
 
-        let answers = createDefaultAnswers({
+        const source = createDefaultAnswers({
             instanceDir,
             envFile,
             presetName: input.presetName,
             existingEnv,
         });
-        if (preset) {
-            answers = applyPresetAnswers(answers, preset);
-        }
+        let answers = preset ? applyPresetAnswers(source, preset) : source;
         if (input.wizardMode) {
             answers = applyWizardModeDefaults(answers, input.wizardMode);
         }
@@ -674,6 +716,7 @@ export class Or3CloudWizardApi implements WizardApi {
                 : {}),
         };
         answers = ensurePresetLocalSecrets(completeAnswers(answers));
+        dropMismatchedServiceKey(source, answers);
 
         const session: WizardSession = {
             id: randomUUID(),
@@ -701,7 +744,7 @@ export class Or3CloudWizardApi implements WizardApi {
         const answers = includeSecrets
             ? {
                   ...session.answers,
-                  ...transientSessionSecrets.get(session.id),
+                  ...sessionSecrets(session),
               }
             : sanitizeAnswersForSession(session.answers, false);
         return {
@@ -721,6 +764,10 @@ export class Or3CloudWizardApi implements WizardApi {
         id: string,
         options: { existingEnvMap?: Record<string, string> } = {}
     ): Promise<WizardSession> {
+        return withSessionLock(id, () => this.#resumeSession(id, options));
+    }
+
+    async #resumeSession(id: string, options: { existingEnvMap?: Record<string, string> }) {
         const session = await readSession(id);
         let existingEnvMap = options.existingEnvMap;
         if (existingEnvMap === undefined) {
@@ -734,16 +781,15 @@ export class Or3CloudWizardApi implements WizardApi {
                 existingEnvMap = undefined;
             }
         }
-        const envPrefill = existingEnvMap
-            ? pickSecretAnswers(
-                  createDefaultAnswers({
-                      instanceDir: session.answers.instanceDir ?? process.cwd(),
-                      envFile: session.answers.envFile,
-                      existingEnv: existingEnvMap,
-                  })
-              )
+        const source = existingEnvMap
+            ? createDefaultAnswers({
+                  instanceDir: session.answers.instanceDir ?? process.cwd(),
+                  envFile: session.answers.envFile,
+                  existingEnv: existingEnvMap,
+              })
             : {};
-        const livingSecrets = transientSessionSecrets.get(id) ?? {};
+        const envPrefill = pickSecretAnswers(source);
+        const livingSecrets = sessionSecrets(session, true);
         const answers = ensurePresetLocalSecrets(
             completeAnswers({
                 ...session.answers,
@@ -751,6 +797,7 @@ export class Or3CloudWizardApi implements WizardApi {
                 ...livingSecrets,
             })
         );
+        dropMismatchedServiceKey(source, answers);
         await persistSession({
             ...session,
             answers,
@@ -775,12 +822,51 @@ export class Or3CloudWizardApi implements WizardApi {
 
     async submitAnswers(
         id: string,
-        patch: Partial<WizardAnswers>
+        patch: Partial<WizardAnswers>,
+        requestId?: string
     ): Promise<WizardSession> {
-        const session = await readSession(id);
-        let nextAnswers: WizardAnswers = getFullAnswersForSession(session);
+        if (requestId !== undefined && (typeof requestId !== 'string' ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) {
+            throw new Error('Invalid wizard request ID.');
+        }
+        return withSessionLock(id, () => this.#submitAnswers(id, patch, requestId));
+    }
 
-        if (patch.presetName && patch.presetName !== session.answers.presetName) {
+    async #submitAnswers(id: string, patch: Partial<WizardAnswers>, requestId?: string) {
+        const session = await readSession(id);
+        const previous = getFullAnswersForSession(session);
+        // Acknowledgement may have been lost after the target and its inferred
+        // template were committed. Do not apply the patch or advance twice.
+        if (requestId && session.metadata.lastRequestId === requestId) {
+            return { ...session, answers: previous };
+        }
+        const instanceDir = patch.instanceDir ?? previous.instanceDir;
+        const envFile = patch.envFile ?? previous.envFile;
+        let nextAnswers = previous;
+        if (resolve(instanceDir, envFile) !== resolve(previous.instanceDir, previous.envFile)) {
+            // Load endpoints and their credentials together. Mixing either half
+            // of the previous stack with the new file can cross instances.
+            const { map } = await readEnvFile({ instanceDir, envFile });
+            nextAnswers = {
+                ...createDefaultAnswers({ instanceDir, envFile, existingEnv: map }),
+                cloudSetupEntry: previous.cloudSetupEntry,
+                targetAdvancedEnabled: previous.targetAdvancedEnabled,
+                deploymentTarget: previous.deploymentTarget,
+                packageManager: previous.packageManager,
+                dryRun: previous.dryRun,
+                skipWriteBackup: previous.skipWriteBackup,
+            };
+            // Older clients echo the current template and generated secrets.
+            // Browser requests with an ID only include explicit mode edits.
+            patch = { ...patch };
+            for (const key of SECRET_ANSWER_KEYS) delete patch[key];
+            if (!requestId && patch.wizardMode === previous.wizardMode && Object.keys(map).length) delete patch.wizardMode;
+            if (patch.presetName === previous.presetName) delete patch.presetName;
+            nextAnswers.basicAuthInviteTokenSecret ||= generateSecureSecret(48);
+        }
+        const source = nextAnswers;
+
+        if (patch.presetName && patch.presetName !== nextAnswers.presetName) {
             const preset = await resolvePreset(patch.presetName);
             if (preset) {
                 nextAnswers = applyPresetAnswers(nextAnswers, preset);
@@ -816,10 +902,12 @@ export class Or3CloudWizardApi implements WizardApi {
                     : {}),
             });
         }
+        dropMismatchedServiceKey(source, nextAnswers);
         nextAnswers = ensurePresetLocalSecrets(nextAnswers);
 
         const nextSession: WizardSession = {
             ...session,
+            metadata: { ...session.metadata, lastRequestId: requestId },
             updatedAt: nowIso(),
             answers: nextAnswers,
             currentStepId: nextStepId(nextAnswers, session.currentStepId),
@@ -1027,8 +1115,10 @@ export class Or3CloudWizardApi implements WizardApi {
     }
 
     async discardSession(id: string): Promise<void> {
-        await deleteSession(id);
-        transientSessionSecrets.delete(id);
+        await withSessionLock(id, async () => {
+            await deleteSession(id);
+            transientSessionSecrets.delete(id);
+        });
     }
 
     async savePreset(id: string, name: string): Promise<void> {
@@ -1038,7 +1128,7 @@ export class Or3CloudWizardApi implements WizardApi {
         await saveStoredPreset({
             name,
             createdAt: nowIso(),
-            answers: sanitizeAnswersForSession(answers, false),
+            answers: portablePresetAnswers(answers),
         });
     }
 

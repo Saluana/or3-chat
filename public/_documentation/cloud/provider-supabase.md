@@ -42,7 +42,7 @@ The lock page supports email and password, signup, invitation codes, email confi
 
 To show Google and GitHub, enable the desired providers in Supabase Auth. Keep their app secrets there. Register Supabase's callback with the OAuth apps and allow only the corresponding Chat callback in Supabase, for example `https://chat.example.org/api/supabase/callback?state=*`. Set the Chat server's `OR3_SUPABASE_OAUTH_PROVIDERS=google,github`. Omit either provider to hide it. Leave the setting empty to hide both. The browser starts a PKCE flow and the server verifies the callback state before establishing the session.
 
-Self-service erasure requires a dedicated Supabase identity project, fresh password proof and the existing versioned SQLite and S3 deletion service. See the provider's `AUTH.md` before enabling it. The all-Supabase stack has no erasure worker.
+Self-service erasure requires a dedicated Supabase identity project, fresh password proof and the existing versioned SQLite and S3 deletion service. When `OR3_ACCOUNT_DELETION_DEDICATED_SUPABASE=true`, setup keeps the existing service role key for the same Auth project even with S3. Keep this key until pending deletions finish, including after closing intake. Before switching projects or removing Supabase Auth, finish those deletions and disable the dedicated setting. Enter the new project’s service role key when changing Storage origins. See the provider's `AUTH.md` before enabling it. The all-Supabase stack has no erasure worker.
 
 ## PostgreSQL services and upgrades
 
@@ -56,7 +56,7 @@ The PostgreSQL role owns a private `or3` schema. Keep it outside the Data API. O
 
 ## Files and recovery
 
-Use a dedicated private bucket without client access policies. The default gateway verifies SHA-256 originals up to 50 MiB, subject to lower configured limits. Files over 1 MiB use temporary disk space. Set `OR3_SUPABASE_STORAGE_TRANSFERS=direct` only after reviewing the provider's `STORAGE.md`. Eligible uploads go to a temporary signed path and must pass verification before publication. Hard quotas use gateway uploads. Signed attachment links remain usable until expiry. Use the standard mode when immediate revocation matters. Admin status checks and storage usage reporting are available.
+Enable data sync for Supabase Storage so the gateway can verify attachment metadata. For an accounts-only setup you can turn off both file storage and sync. Use a dedicated private bucket without client access policies. The default gateway verifies SHA-256 originals up to 50 MiB, subject to lower configured limits. Files over 1 MiB use temporary disk space. Set `OR3_SUPABASE_STORAGE_TRANSFERS=direct` only after reviewing the provider's `STORAGE.md`. Eligible uploads go to a temporary signed path and must pass verification before publication. Hard quotas use gateway uploads. Signed attachment links remain usable until expiry. Use the standard mode when immediate revocation matters. Admin status checks and storage usage reporting are available.
 
 Workspace exports include verified originals. Offline recovery is a separate, local-only operator procedure in `RECOVERY.md`. Stop writers, preserve Auth subjects separately, and restore into a fresh migrated database and unused private bucket. Settled jobs, disabled webhook registrations, private templates, held writes and retained originals can transfer. Active work and mixed consumed file backends block the archive. Reauthorize external integrations and check permissions before reconnecting clients. History IDs rotate on restore.
 

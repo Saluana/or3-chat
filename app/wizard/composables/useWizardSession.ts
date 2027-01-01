@@ -7,6 +7,8 @@ import {
     normalizeAdvancedToggles,
 } from '~~/shared/cloud/wizard/catalog';
 import { generateAdminPassword } from '~~/shared/cloud/wizard/admin-dashboard';
+import { validateSupabaseProviders } from '~~/shared/cloud/wizard/supabase-validation';
+import { createWizardValidationIssues } from '~~/shared/cloud/wizard/validation-issues';
 import { getWizardSteps } from '~~/shared/cloud/wizard/steps';
 import type {
     WizardAnswers,
@@ -43,6 +45,37 @@ type FieldErrorMap = Partial<Record<keyof WizardAnswers, string>>;
 const STEP_STORAGE_KEY = 'or3:wizard:step-id';
 const SESSION_STORAGE_KEY = 'or3:wizard:session-id';
 const WIZARD_TOKEN_KEY = 'or3:wizard:token';
+const SAVE_TIMEOUT_MS = 15_000;
+const RECONCILE_TIMEOUT_MS = 5_000;
+const SESSION_LOAD_TIMEOUT_MS = 15_000;
+const CONNECTION_TEST_TIMEOUT_MS = 25_000;
+
+class WizardRequestTimeoutError extends Error {
+    constructor() {
+        super('Request timed out.');
+        this.name = 'TimeoutError';
+    }
+}
+
+function isTimeoutError(error: unknown): boolean {
+    return error instanceof Error && (error.name === 'TimeoutError' || error instanceof WizardRequestTimeoutError);
+}
+
+function sameAnswerValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    if (Array.isArray(a) && Array.isArray(b)) {
+        return a.length === b.length && a.every((item, index) => Object.is(item, b[index]));
+    }
+    return false;
+}
+
+function patchMatchesAnswers(
+    patch: Partial<WizardAnswers>,
+    answers: Partial<WizardAnswers>
+): boolean {
+    const keys = Object.keys(patch) as (keyof WizardAnswers)[];
+    return keys.every((key) => sameAnswerValue(answers[key], patch[key]));
+}
 
 function normalizeAnswers(input: Partial<WizardAnswers>): WizardAnswers {
     const defaults = createDefaultAnswers({
@@ -184,32 +217,86 @@ async function wizardFetch<T>(
         body?: unknown;
         query?: Record<string, string>;
         signal?: AbortSignal;
+        timeoutMs?: number;
     } = {}
 ): Promise<T> {
     const url = new URL(path, globalThis.location.origin);
     for (const [key, value] of Object.entries(options.query ?? {})) {
         url.searchParams.set(key, value);
     }
-    const hasBody = options.body !== undefined;
-    const response = await fetch(url, {
-        method: options.method ?? 'GET',
-        headers: {
-            ...options.headers,
-            ...(hasBody ? { 'content-type': 'application/json' } : {}),
-        },
-        body: hasBody ? JSON.stringify(options.body) : undefined,
-        signal: options.signal,
-    });
-    const payload = (await response.json().catch(() => undefined)) as
-        | { message?: string; statusMessage?: string; data?: unknown }
-        | undefined;
-    if (!response.ok) {
-        throw Object.assign(
-            new Error(payload?.message || payload?.statusMessage || `HTTP ${response.status}`),
-            { data: payload?.data, statusCode: response.status }
-        );
+    const controller = new AbortController();
+    const external = options.signal;
+    const onExternalAbort = () => controller.abort(external?.reason);
+    if (external) {
+        if (external.aborted) {
+            controller.abort(external.reason);
+        } else {
+            external.addEventListener('abort', onExternalAbort, { once: true });
+        }
     }
-    return payload as T;
+    const timer =
+        options.timeoutMs !== undefined
+            ? setTimeout(() => {
+                  controller.abort(new WizardRequestTimeoutError());
+              }, options.timeoutMs)
+            : undefined;
+    try {
+        const hasBody = options.body !== undefined;
+        const response = await fetch(url, {
+            method: options.method ?? 'GET',
+            headers: {
+                ...options.headers,
+                ...(hasBody ? { 'content-type': 'application/json' } : {}),
+            },
+            body: hasBody ? JSON.stringify(options.body) : undefined,
+            signal: controller.signal,
+        });
+        let payload: { message?: string; statusMessage?: string; data?: unknown } | undefined;
+        try {
+            payload = (await new Promise((resolveJson, rejectJson) => {
+                if (controller.signal.aborted) {
+                    void response.body?.cancel().catch(() => {});
+                    rejectJson(controller.signal.reason ?? new DOMException('Aborted', 'AbortError'));
+                    return;
+                }
+                const onAbort = () => {
+                    void response.body?.cancel().catch(() => {});
+                    rejectJson(controller.signal.reason ?? new DOMException('Aborted', 'AbortError'));
+                };
+                controller.signal.addEventListener('abort', onAbort, { once: true });
+                response.json().then(
+                    (value) => {
+                        controller.signal.removeEventListener('abort', onAbort);
+                        resolveJson(value);
+                    },
+                    (err) => {
+                        controller.signal.removeEventListener('abort', onAbort);
+                        rejectJson(err);
+                    }
+                );
+            })) as {
+                message?: string;
+                statusMessage?: string;
+                data?: unknown;
+            };
+        } catch (error) {
+            if (isTimeoutError(controller.signal.reason)) throw controller.signal.reason;
+            if (controller.signal.aborted || response.ok) throw error;
+        }
+        if (!response.ok) {
+            throw Object.assign(
+                new Error(payload?.message || payload?.statusMessage || `HTTP ${response.status}`),
+                { data: payload?.data, statusCode: response.status }
+            );
+        }
+        return payload as T;
+    } catch (error) {
+        if (isTimeoutError(controller.signal.reason)) throw controller.signal.reason;
+        throw error;
+    } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        external?.removeEventListener('abort', onExternalAbort);
+    }
 }
 
 function normalizeErrorMessage(error: unknown): string {
@@ -303,6 +390,7 @@ export function useWizardSession() {
     const validationErrors = ref<string[]>([]);
     const validationWarnings = ref<string[]>([]);
     const statusMessage = ref('');
+    const stepSaveMessage = ref('');
     const deployResponse = ref<DeployResponse | null>(null);
     const connectionResult = ref<WizardConnectionTestResult | null>(null);
     const initState = ref<'pending' | 'ready' | 'failed'>('pending');
@@ -311,6 +399,18 @@ export function useWizardSession() {
     const isSaving = ref(false);
     const isDeploying = ref(false);
     const isTestingConnection = ref(false);
+    let connectionCheck: AbortController | undefined;
+    let modeEdited = false;
+    let pendingTarget: { submitted: WizardSession; requestId: string } | undefined;
+
+    function invalidateConnectionCheck() {
+        connectionCheck?.abort();
+        connectionCheck = undefined;
+        connectionResult.value = null;
+        isTestingConnection.value = false;
+    }
+
+    watch(currentStepId, invalidateConnectionCheck, { flush: 'sync' });
 
     const answers = computed<WizardAnswers>(() =>
         normalizeAnswers(session.value?.answers ?? {})
@@ -381,6 +481,10 @@ export function useWizardSession() {
         value: WizardAnswers[TKey]
     ): void {
         if (!session.value) return;
+        if (!Object.is(session.value.answers[key], value)) {
+            invalidateConnectionCheck();
+            if (key === 'wizardMode') modeEdited = true;
+        }
 
         session.value = {
             ...session.value,
@@ -393,6 +497,10 @@ export function useWizardSession() {
 
         const nextErrors = { ...fieldErrors.value };
         delete nextErrors[key];
+        // A connection mode change can make the existing URL valid.
+        if (key === 'supabaseConnection') delete nextErrors.supabaseUrl;
+        if (key === 'postgresConnection') delete nextErrors.postgresDatabaseUrl;
+        if (key === 'storageEnabled' || key === 'storageProvider') delete nextErrors.syncEnabled;
         fieldErrors.value = nextErrors;
 
         const stepId = findStepIdForField(key);
@@ -454,6 +562,7 @@ export function useWizardSession() {
     function buildPatchFromStep(step: WizardStep): Partial<WizardAnswers> {
         const patch: Partial<WizardAnswers> = {};
         for (const field of getVisibleWizardFields(step, answers.value)) {
+            if (field.key === 'wizardMode' && !modeEdited) continue;
             const value = answers.value[field.key];
             if (value !== undefined) {
                 patch[field.key] = value as never;
@@ -462,10 +571,44 @@ export function useWizardSession() {
         return patch;
     }
 
+    function applyServerSession(
+        submitted: WizardSession,
+        nextSession: WizardSession
+    ): boolean {
+        // Inputs remain editable on slow connections. Keep the server's
+        // computed defaults, but never advance past a newer local edit.
+        if (!session.value || session.value.id !== submitted.id) return false;
+        if (pendingTarget?.submitted === submitted) {
+            pendingTarget = undefined;
+            modeEdited = session.value.answers.wizardMode !== submitted.answers.wizardMode;
+        }
+        if (session.value !== submitted) {
+            const current = session.value.answers;
+            const keys = Object.keys(current) as (keyof WizardAnswers)[];
+            const changed = keys.filter(key => !Object.is(current[key], submitted.answers[key]));
+            if (changed.length) {
+                const mergedAnswers = { ...nextSession.answers };
+                for (const key of changed) mergedAnswers[key] = current[key] as never;
+                session.value = { ...nextSession, answers: mergedAnswers };
+                const editNotice = 'You edited this step while it was saving. Select Continue to save your changes.';
+                if (currentStepId.value === 'review') statusMessage.value = editNotice;
+                else stepSaveMessage.value = editNotice;
+                return false;
+            }
+        }
+        session.value = nextSession;
+        setSessionStorageItem(SESSION_STORAGE_KEY, nextSession.id);
+        return true;
+    }
+
     async function persistAnswerPatch(
-        patch: Partial<WizardAnswers>
+        patch: Partial<WizardAnswers>,
+        requestId?: string
     ): Promise<boolean> {
+        if (isSaving.value) return false;
         if (!session.value || Object.keys(patch).length === 0) return true;
+        const submitted = session.value;
+        stepSaveMessage.value = '';
 
         isSaving.value = true;
         try {
@@ -473,15 +616,42 @@ export function useWizardSession() {
                 method: 'PATCH',
                 headers: wizardFetchHeaders(),
                 body: {
-                    sessionId: session.value.id,
+                    sessionId: submitted.id,
+                    requestId,
                     patch,
                 },
+                timeoutMs: SAVE_TIMEOUT_MS,
             });
-            session.value = response.session;
-            setSessionStorageItem(SESSION_STORAGE_KEY, response.session.id);
-            return true;
+            if (!hasSession(response)) throw new Error('Setup session unavailable.');
+            return applyServerSession(submitted, response.session);
         } catch (error) {
-            statusMessage.value = normalizeErrorMessage(error);
+            if (isTimeoutError(error)) {
+                try {
+                    const reconciled = await wizardFetch<SessionResponse>('/api/wizard/session', {
+                        headers: wizardFetchHeaders(),
+                        query: { sessionId: submitted.id },
+                        timeoutMs: RECONCILE_TIMEOUT_MS,
+                    });
+                    if (
+                        hasSession(reconciled) &&
+                        reconciled.session.id === submitted.id &&
+                        (requestId
+                            ? reconciled.session.metadata.lastRequestId === requestId
+                            : patchMatchesAnswers(patch, reconciled.session.answers))
+                    ) {
+                        return applyServerSession(submitted, reconciled.session);
+                    }
+                } catch {
+                    // Fall through to the timeout notice without replaying the write.
+                }
+            }
+            const message = isTimeoutError(error)
+                ? 'Saving timed out. Check your connection and try again.'
+                : error instanceof TypeError
+                  ? 'Couldn’t confirm the save. Check your connection and try again.'
+                  : `Couldn’t save this step. ${normalizeErrorMessage(error)}`;
+            if (currentStepId.value === 'review') statusMessage.value = message;
+            else stepSaveMessage.value = message;
             return false;
         } finally {
             isSaving.value = false;
@@ -489,7 +659,17 @@ export function useWizardSession() {
     }
 
     async function saveStep(step = currentStep.value): Promise<boolean> {
+        if (isSaving.value) return false;
         if (!session.value || !step) return true;
+        if (step.id === 'target') {
+            // Each edit replaces the session object. An unchanged retry keeps
+            // its ID, even when both the PATCH response and the GET were lost.
+            // Only the server knows which credentials belong to this file.
+            if (pendingTarget?.submitted !== session.value) {
+                pendingTarget = { submitted: session.value, requestId: globalThis.crypto.randomUUID() };
+            }
+            return persistAnswerPatch(buildPatchFromStep(step), pendingTarget.requestId);
+        }
         const generated = fillEmptyRequiredSecrets([step]);
         return persistAnswerPatch({
             ...generated,
@@ -499,7 +679,17 @@ export function useWizardSession() {
 
     function validateStepFields(step: WizardStep): boolean {
         const errors: FieldErrorMap = {};
-        for (const field of getVisibleWizardFields(step, answers.value)) {
+        const fields = getVisibleWizardFields(step, answers.value);
+        if (step.id === 'providers' || step.id.startsWith('provider-')) {
+            const messages: string[] = [];
+            validateSupabaseProviders(answers.value, messages);
+            for (const issue of createWizardValidationIssues(messages)) {
+                if (issue.stepId === step.id && issue.field && fields.some(field => field.key === issue.field)) {
+                    errors[issue.field] = issue.message;
+                }
+            }
+        }
+        for (const field of fields) {
             const error = field.validate?.(answers.value[field.key] as never, answers.value);
             if (error) errors[field.key] = error;
         }
@@ -525,6 +715,7 @@ export function useWizardSession() {
     }
 
     function canNavigateToStep(stepId: string): boolean {
+        if (isSaving.value || isDeploying.value) return false;
         const targetIndex = stepIndexMap.value.get(stepId);
         if (targetIndex === undefined) return false;
         if (visitedStepIds.value.includes(stepId)) return true;
@@ -581,13 +772,14 @@ export function useWizardSession() {
 
     async function testConnectionForCurrentStep(): Promise<WizardConnectionTestResult | null> {
         const step = currentStep.value;
-        if (!step) return null;
+        if (!step || isTestingConnection.value || !canTestConnection.value) return null;
+        const saved = await saveStep(step);
+        if (!saved || currentStepId.value !== step.id) return null;
         const request = buildConnectionRequest(step, answers.value);
         if (!request) return null;
 
-        const saved = await saveStep(step);
-        if (!saved) return null;
-
+        const check = new AbortController();
+        connectionCheck = check;
         isTestingConnection.value = true;
         connectionResult.value = null;
         try {
@@ -597,19 +789,28 @@ export function useWizardSession() {
                     method: 'POST',
                     headers: wizardFetchHeaders(),
                     body: request,
+                    signal: check.signal,
+                    timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
                 }
             );
+            if (check.signal.aborted) return null;
             connectionResult.value = response.result;
             return response.result;
         } catch (error) {
-            const message = normalizeErrorMessage(error);
+            if (check.signal.aborted) return null;
+            const message = isTimeoutError(error)
+                ? 'Connection check timed out. Try again.'
+                : normalizeErrorMessage(error);
             connectionResult.value = {
                 success: false,
                 message,
             };
             return connectionResult.value;
         } finally {
-            isTestingConnection.value = false;
+            if (connectionCheck === check) {
+                connectionCheck = undefined;
+                isTestingConnection.value = false;
+            }
         }
     }
 
@@ -741,11 +942,13 @@ export function useWizardSession() {
                     return wizardFetch<SessionResponse>('/api/wizard/session', {
                         headers: wizardFetchHeaders(),
                         query: bootstrapQuery,
+                        timeoutMs: SESSION_LOAD_TIMEOUT_MS,
                     });
                 }
                 return wizardFetch<SessionResponse>('/api/wizard/session', {
                     headers: wizardFetchHeaders(),
                     query: { sessionId },
+                    timeoutMs: SESSION_LOAD_TIMEOUT_MS,
                 });
             };
 
@@ -767,6 +970,8 @@ export function useWizardSession() {
             }
             const response = saved ?? await loadSession();
             if (!hasSession(response)) throw new Error('Setup session unavailable.');
+            pendingTarget = undefined;
+            modeEdited = false;
             session.value = response.session;
             setSessionStorageItem(SESSION_STORAGE_KEY, response.session.id);
             if (response.wizardToken?.trim()) {
@@ -827,6 +1032,7 @@ export function useWizardSession() {
         validationErrors,
         validationWarnings,
         statusMessage,
+        stepSaveMessage,
         deployResponse,
         connectionResult,
         initState,

@@ -959,6 +959,21 @@ export function createDefaultAnswers(
         ...envOverrides,
     };
 
+    // Connect inherits the selected workspace store, even when a different
+    // advanced setting (such as the computer limit) opens that section.
+    const defaults = { ...withModeDefaults, connectProvider: resolveEffectiveConnectProvider(merged) };
+    merged.connectProvider = envOverrides.connectProvider || defaults.connectProvider;
+
+    // Skipped sections reset on first normalization. Keep imported overrides
+    // editable until the operator explicitly turns off the section.
+    for (const section of advancedSections) {
+        merged[`${section}AdvancedEnabled`] = ADVANCED_SECTION_KEYS[section].some(key => {
+            const value = envOverrides[key];
+            if (Array.isArray(value)) return value.length > 0;
+            return value !== undefined && value !== defaults[key];
+        });
+    }
+
     const hasProviderOverride =
         envOverrides.ssrAuthEnabled !== undefined ||
         envOverrides.authProvider !== undefined ||

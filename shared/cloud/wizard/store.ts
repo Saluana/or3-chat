@@ -21,7 +21,7 @@
  *   in the transient in-memory store managed by `api.ts`.
  * - Preset file corruption (invalid JSON) is handled gracefully by
  *   returning an empty array.
- * - Preset mutations share a cross-process filesystem lease.
+ * - Session and preset mutations use cross-process filesystem leases.
  *
  * Non-responsibilities:
  * - Secret management (see api.ts transient store)
@@ -68,13 +68,16 @@ async function ensureSessionsDir(): Promise<void> {
     await chmod(sessionsDir(), 0o700);
 }
 
-async function atomicPrivateWrite(path: string, content: string): Promise<void> {
+async function atomicPrivateWrite(path: string, content: string, onCommit?: () => void): Promise<void> {
     const temporary = `${path}.${randomUUID()}.tmp`;
     try {
         const file = await open(temporary, 'wx', 0o600);
         try { await file.writeFile(content, 'utf8'); await file.sync(); }
         finally { await file.close(); }
         await rename(temporary, path);
+        // The replacement is visible even if directory sync or the later
+        // last-session pointer update fails.
+        onCommit?.();
         if (process.platform !== 'win32') {
             const directory = await open(dirname(path), 'r');
             try { await directory.sync(); } finally { await directory.close(); }
@@ -82,16 +85,21 @@ async function atomicPrivateWrite(path: string, content: string): Promise<void> 
     } finally { await rm(temporary, { force: true }); }
 }
 
-async function withPresetLock(action: () => Promise<void>): Promise<void> {
+async function withWizardLock<T>(name: string, action: () => Promise<T>): Promise<T> {
     await ensureWizardDir();
-    const lease = await new AdvisoryPluginOperationLock(wizardBaseDir()).acquire('presets', { requireDeadOwner: true });
-    try { await action(); } finally { await lease.release(); }
+    const lease = await new AdvisoryPluginOperationLock(wizardBaseDir()).acquire(name, { requireDeadOwner: true });
+    try { return await action(); } finally { await lease.release(); }
+}
+
+/** Serialize the entire read/modify/write cycle, including resume on a timeout GET. */
+export function withSessionLock<T>(id: string, action: () => Promise<T>): Promise<T> {
+    return withWizardLock(`session-${id}`, action);
 }
 
 /** Writes a session to disk and updates the last-session pointer. */
-export async function saveSession(session: WizardSession): Promise<void> {
+export async function saveSession(session: WizardSession, onCommit?: () => void): Promise<void> {
     await ensureSessionsDir();
-    await atomicPrivateWrite(sessionPath(session.id), JSON.stringify(session, null, 2));
+    await atomicPrivateWrite(sessionPath(session.id), JSON.stringify(session, null, 2), onCommit);
     await atomicPrivateWrite(lastSessionPath(), session.id);
 }
 
@@ -156,7 +164,7 @@ export async function listStoredPresets(): Promise<WizardPreset[]> {
  * it is replaced. The presets file is kept sorted by name.
  */
 export async function saveStoredPreset(preset: WizardPreset): Promise<void> {
-    await withPresetLock(async () => {
+    await withWizardLock('presets', async () => {
         const presets = await readPresetsFile();
         const filtered = presets.filter((entry) => entry.name !== preset.name);
         filtered.push(preset);
@@ -173,7 +181,7 @@ export async function loadStoredPreset(name: string): Promise<WizardPreset | nul
 
 /** Removes a preset from disk by name. No-op if the preset does not exist. */
 export async function deleteStoredPreset(name: string): Promise<void> {
-    await withPresetLock(async () => {
+    await withWizardLock('presets', async () => {
         const presets = await readPresetsFile();
         const filtered = presets.filter((preset) => preset.name !== name);
         await writePresetsFile(filtered);

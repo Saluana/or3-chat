@@ -41,6 +41,15 @@ import {
 import { usesConvexProvider, usesSqliteProvider } from './provider-usage';
 import type { WizardAnswers } from './types';
 
+// These policies are set by the managed profile only. Source deployments
+// configure them outside the wizard, so an omitted key must survive Apply.
+const managedPolicies = {
+    OR3_AUTH_REGISTRATION_MODE: 'invite_only',
+    OR3_AUTH_AUTO_PROVISION: 'false',
+    OR3_PLUGIN_ZIP_INSTALL_ENABLED: 'false',
+    OR3_ADMIN_ALLOW_REBUILD: 'false',
+};
+
 function csv(value: string[] | undefined): string | undefined {
     if (!value || value.length === 0) return undefined;
     return value.join(',');
@@ -114,12 +123,7 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
     // install/rebuild in the immutable image. Source targets stay configurable.
     const isManagedDocker =
         answers.deploymentTarget === 'docker' && Boolean(answers.ssrAuthEnabled);
-    if (isManagedDocker) {
-        setEnv(env, 'OR3_AUTH_REGISTRATION_MODE', 'invite_only');
-        setEnv(env, 'OR3_AUTH_AUTO_PROVISION', 'false');
-        setEnv(env, 'OR3_PLUGIN_ZIP_INSTALL_ENABLED', 'false');
-        setEnv(env, 'OR3_ADMIN_ALLOW_REBUILD', 'false');
-    }
+    if (isManagedDocker) Object.assign(env, managedPolicies);
 
     writeWizardEnvGroup(env, 'sync', answers);
     writeWizardEnvGroup(env, 'connectEnabled', answers, { connectEnabled: answers.ssrAuthEnabled && answers.connectEnabled });
@@ -165,7 +169,6 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
         writeWizardEnvGroup(env, 'basicAuth', answers, {
             basicAuthRefreshSecret: answers.basicAuthRefreshSecret || answers.basicAuthJwtSecret,
         });
-        setEnv(env, 'OR3_AUTH_INVITE_TOKEN_SECRET', answers.basicAuthInviteTokenSecret);
     }
     if (answers.authProvider === 'clerk') writeWizardEnvGroup(env, 'clerk', answers);
 
@@ -241,7 +244,7 @@ export function deriveLocalDevConvexEnvLocalUpdates(
 /**
  * Filters a derived env map to only wizard-owned keys.
  * Keys present in `WIZARD_OWNED_ENV_KEYS` but absent from the env map
- * are set to `null`, indicating they should be removed from the env file.
+ * are set to `null` for removal, except for managed-only policies.
  * This ensures non-destructive merge behavior.
  */
 export function deriveWizardOwnedEnvUpdates(
@@ -249,6 +252,7 @@ export function deriveWizardOwnedEnvUpdates(
 ): Record<string, string | null> {
     const updates: Record<string, string | null> = {};
     for (const key of WIZARD_OWNED_ENV_KEYS) {
+        if (Object.hasOwn(managedPolicies, key) && env[key] === undefined) continue;
         updates[key] = env[key] ?? null;
     }
     return updates;

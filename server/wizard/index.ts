@@ -416,11 +416,12 @@ export async function getOrCreateWizardSession(event: H3Event): Promise<WizardSe
 
 export async function patchWizardSession(input: {
     sessionId: string;
+    requestId?: string;
     patch: Partial<WizardAnswers>;
 }): Promise<WizardSession> {
     const api = useWebWizardApi();
     try {
-        return await api.submitAnswers(input.sessionId, input.patch);
+        return await api.submitAnswers(input.sessionId, input.patch, input.requestId);
     } catch (error) {
         throw createError({
             statusCode: 400,

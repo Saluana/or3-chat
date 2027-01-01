@@ -15,6 +15,8 @@ const fields = {
     auth: [
         ['ssrAuthEnabled', 'SSR_AUTH_ENABLED', 'boolean'],
         ['authProvider', ENV_ALIASES.authProvider],
+        // Invitations belong to the instance across authentication providers.
+        ['basicAuthInviteTokenSecret', 'OR3_AUTH_INVITE_TOKEN_SECRET'],
         ['guestAccessEnabled', 'OR3_GUEST_ACCESS_ENABLED', 'boolean'],
     ],
     sync: [
@@ -191,6 +193,9 @@ function readGroup(
         } else if (kind === 'number') {
             const value = Number(raw);
             if (raw !== '' && Number.isFinite(value)) mapped[key] = value;
+        } else if (key === 'postgresConnection' || key === 'supabaseConnection' || key === 'supabaseStorageTransfers') {
+            // Match runtime defaults without accepting unknown nonempty modes.
+            Object.assign(mapped, { [key]: raw.trim() || (key === 'supabaseStorageTransfers' ? 'standard' : 'local') });
         } else {
             // String selections can come from external providers as well as the built-in catalog.
             Object.assign(mapped, { [key]: raw });
