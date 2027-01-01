@@ -1,289 +1,276 @@
 <template>
-    <main
-        class="min-h-screen bg-[var(--md-surface)] text-[var(--md-on-surface)] px-4! py-10! sm:py-16!"
-    >
-        <div class="mx-auto w-full max-w-lg">
-            <NuxtLink to="/" class="mb-10! inline-flex items-center gap-2 text-sm text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]">
-                <UIcon :name="backIcon" class="size-4" />
-                Back to OR3
-            </NuxtLink>
-
-            <section
-                v-if="!connectEnabled"
-                class="rounded-[var(--md-border-radius-large,28px)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-6! shadow-[var(--md-elevation-2)] sm:p-9!"
-            >
-                <div class="mb-7! flex size-14 items-center justify-center rounded-[var(--md-border-radius)] bg-[var(--md-primary-container)]">
-                    <UIcon :name="computerIcon" class="size-7 text-[var(--md-on-primary-container)]" />
-                </div>
-                <h1 class="text-2xl font-semibold">Remote Connect unavailable</h1>
-                <p class="mt-3! leading-6 text-[var(--md-on-surface-variant)]">
-                    This Cloud instance does not offer remote Connect. An
-                    administrator must set up Remote Connect
-                    before it can be enabled. Use a local agent connection through
-                    Agents → Connection settings instead.
-                </p>
-            </section>
-
-            <section
-                v-else
-                class="rounded-[var(--md-border-radius-large,28px)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-6! shadow-[var(--md-elevation-2)] sm:p-9!"
-                :aria-busy="busy || monitoring"
-            >
-                <p class="sr-only" aria-live="polite" aria-atomic="true">
-                    {{ screenReaderStatus }}
-                </p>
-                <div class="mb-7! flex size-14 items-center justify-center rounded-[var(--md-border-radius)] bg-[var(--md-primary-container)]">
-                    <UIcon :name="computerIcon" class="size-7 text-[var(--md-on-primary-container)]" />
-                </div>
-
-                <template v-if="state === 'online'">
-                    <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">Computer online</h1>
-                    <p class="mt-3! text-[var(--md-on-surface-variant)]">
-                        {{ request?.computer.name }} is online and ready to use in OR3.
-                    </p>
-                    <UButton
-                        to="/"
-                        block
-                        size="xl"
-                        class="mt-8!"
-                        @click="refreshCloudComputers"
-                    >
-                        Open OR3
-                    </UButton>
-                </template>
-
-                <template v-else-if="state === 'approved' || state === 'installing'">
-                    <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">
-                        {{
-                            state === 'approved'
-                                ? 'Approved — finish on your computer'
-                                : 'Finishing setup'
-                        }}
-                    </h1>
-                    <p class="mt-3! leading-6 text-[var(--md-on-surface-variant)]">
-                        <template v-if="state === 'approved'">
-                            Return to the terminal that started OR3 Connect. If it asks,
-                            approve the administrator prompt so it can install the
-                            background service.
-                        </template>
-                        <template v-else>
-                            Your computer is setting up its secure connection to OR3.
-                        </template>
-                    </p>
-                    <div class="mt-7! space-y-3! rounded-[var(--md-border-radius)] bg-[var(--md-surface-container)] p-5!">
-                        <div class="flex items-center gap-3">
-                            <UIcon name="i-lucide-circle-check" class="size-5 text-[var(--md-primary)]" />
-                            <span class="text-sm font-medium">Connection approved</span>
-                        </div>
-                        <div class="flex items-center gap-3">
-                            <UIcon
-                                :name="
-                                    state === 'installing'
-                                        ? 'i-lucide-circle-check'
-                                        : 'i-lucide-loader-circle'
-                                "
-                                class="size-5"
-                                :class="
-                                    state === 'approved'
-                                        ? 'animate-spin text-[var(--md-on-surface-variant)]'
-                                        : 'text-[var(--md-primary)]'
-                                "
-                            />
-                            <span class="text-sm font-medium">Starting the connection</span>
-                        </div>
-                        <div class="flex items-center gap-3">
-                            <UIcon
-                                name="i-lucide-loader-circle"
-                                class="size-5 animate-spin text-[var(--md-on-surface-variant)]"
-                            />
-                            <span class="text-sm font-medium">Checking the connection</span>
-                        </div>
-                    </div>
-                    <p class="mt-5! text-center text-sm text-[var(--md-on-surface-variant)]">
-                        This page updates automatically. Keep the terminal open.
-                    </p>
-                </template>
-
-                <template v-else-if="state === 'timed_out'">
-                    <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">Still waiting for your computer</h1>
-                    <p class="mt-3! leading-6 text-[var(--md-on-surface-variant)]">
-                        Approval succeeded, but OR3 could not confirm the connection and find an available agent before the setup window ended.
-                    </p>
-                    <div class="mt-6! rounded-[var(--md-border-radius)] bg-[var(--md-surface-container)] p-5!">
-                        <p class="text-sm font-medium">Check the terminal first.</p>
-                        <p class="mt-2! text-sm leading-5 text-[var(--md-on-surface-variant)]">
-                            Finish any administrator prompt. If setup stopped, run
-                            <code class="font-mono">or3-intern connect status</code>,
-                            then
-                            <code class="font-mono">or3-intern connect doctor</code>
-                            for clear repair guidance.
-                        </p>
-                    </div>
-                    <UButton
-                        block
-                        size="xl"
-                        class="mt-7!"
-                        :loading="monitoring"
-                        @click="monitorComputer"
-                    >
-                        Check again
-                    </UButton>
-                </template>
-
-                <template v-else-if="state === 'expired'">
-                    <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">
-                        This connection code expired
-                    </h1>
-                    <p class="mt-3! leading-6 text-[var(--md-on-surface-variant)]">
-                        Nothing was connected. Generate a fresh code on the computer,
-                        then enter it here.
-                    </p>
-                    <div class="mt-6! rounded-[var(--md-border-radius)] bg-[var(--md-surface-container)] p-5!">
-                        <p class="text-sm font-medium">Run this command again:</p>
-                        <code class="mt-2! block select-all font-mono text-sm">
-                            {{ CONNECT_COMMAND }}
-                        </code>
-                    </div>
-                    <UButton
-                        block
-                        size="xl"
-                        class="mt-7!"
-                        @click="resetForNewCode"
-                    >
-                        Enter a new code
-                    </UButton>
-                </template>
-
-                <template v-else-if="state === 'denied'">
-                    <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">Connection cancelled</h1>
-                    <p class="mt-3! text-[var(--md-on-surface-variant)]">
-                        Nothing was changed on this computer.
-                    </p>
-                </template>
-
-                <template v-else>
-                    <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">Connect a computer</h1>
-                    <p class="mt-2! leading-6 text-[var(--md-on-surface-variant)]">
-                        Confirm that the code below matches the one in your terminal.
-                    </p>
-
-                    <form class="mt-7! space-y-5!" @submit.prevent="loadRequest">
-                        <div>
-                            <label for="connect-code" class="mb-2! block text-sm font-medium">
-                                Connection code
-                            </label>
-                            <UInput
-                                ref="codeInput"
-                                id="connect-code"
-                                v-model="code"
-                                autocomplete="one-time-code"
-                                autofocus
-                                size="xl"
-                                placeholder="BRIGHT-MOON-TREE-042"
-                                class="w-full font-mono tracking-wide"
-                                :disabled="busy || state === 'confirm'"
-                            />
-                        </div>
-                        <UButton
-                            v-if="state !== 'confirm'"
-                            type="submit"
-                            block
-                            size="xl"
-                            :loading="busy"
-                            :disabled="!code.trim()"
-                        >
-                            Continue
-                        </UButton>
-                    </form>
-
-                    <div
-                        v-if="state === 'confirm' && request"
-                        class="mt-7! rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] p-5!"
-                    >
-                        <div class="flex items-start gap-4">
-                            <div class="flex size-11 shrink-0 items-center justify-center rounded-[var(--md-border-radius-small)] bg-[var(--md-surface-container-high)]">
-                                <UIcon :name="computerIcon" class="size-5" />
-                            </div>
-                            <div class="min-w-0">
-                                <p class="truncate font-medium">{{ request.computer.name }}</p>
-                                <p class="mt-1! text-sm capitalize text-[var(--md-on-surface-variant)]">
-                                    {{ request.computer.platform }} · {{ request.computer.architecture }}
-                                </p>
-                            </div>
-                        </div>
-                        <div class="mt-5! rounded-[var(--md-border-radius-small)] bg-[var(--md-surface-container-high)] px-4! py-3! text-center font-mono text-lg font-semibold tracking-wider">
-                            {{ request.code }}
-                        </div>
-                        <p
-                            class="mt-3! text-center text-sm font-medium"
-                            :class="
-                                remainingSeconds <= 60
-                                    ? 'text-[var(--md-error)]'
-                                    : 'text-[var(--md-on-surface-variant)]'
-                            "
-                        >
-                            Code expires in {{ expiryCountdown }}
-                        </p>
-                        <div class="mt-5!">
-                            <label for="computer-name" class="mb-2! block text-sm font-medium">
-                                Computer name
-                            </label>
-                            <UInput
-                                id="computer-name"
-                                v-model="computerName"
-                                size="lg"
-                                class="w-full"
-                                maxlength="80"
-                            />
-                        </div>
-                        <p class="mt-4! text-sm leading-5 text-[var(--md-on-surface-variant)]">
-                            Only approve a code you started yourself. This gives your OR3 account remote access to agents on this computer.
-                        </p>
-                        <div class="mt-6! grid grid-cols-2 gap-3!">
-                            <UButton
-                                color="neutral"
-                                variant="soft"
-                                size="lg"
-                                block
-                                :disabled="busy"
-                                @click="deny"
-                            >
-                                Cancel
-                            </UButton>
-                            <UButton
-                                size="lg"
-                                block
-                                :loading="busy"
-                                @click="approve"
-                            >
-                                Connect
-                            </UButton>
-                        </div>
-                    </div>
-
-                    <UAlert
-                        v-if="error"
-                        class="mt-5!"
-                        color="error"
-                        variant="soft"
-                        :title="error"
-                        role="alert"
-                    />
-                </template>
-            </section>
-
-            <p class="mt-5! text-center text-xs leading-5 text-[var(--md-on-surface-variant)]">
-                {{
-                    connectEnabled
-                        ? 'The computer stays local-first. Remote access can be revoked from either device at any time.'
-                        : 'Local agent connections stay on the computer until you explicitly add one in Connection settings.'
-                }}
+    <PlainCard :busy="connectEnabled && (busy || monitoring)">
+        <template v-if="!connectEnabled">
+            <h1 class="text-2xl font-semibold">Remote Connect unavailable</h1>
+            <p class="mt-3! leading-6 text-[var(--md-on-surface-variant)]">
+                This Cloud instance does not offer remote Connect. An
+                administrator must set up Remote Connect
+                before it can be enabled. Use a local agent connection through
+                Agents → Connection settings instead.
             </p>
-        </div>
-    </main>
+        </template>
+
+        <section
+            v-else
+            class="min-w-0"
+            :aria-busy="busy || monitoring"
+        >
+            <p class="sr-only" aria-live="polite" aria-atomic="true">
+                {{ screenReaderStatus }}
+            </p>
+
+            <template v-if="state === 'online'">
+                <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">Computer online</h1>
+                <p class="mt-3! text-[var(--md-on-surface-variant)]">
+                    {{ request?.computer.name }} is online and ready to use in OR3.
+                </p>
+                <UButton
+                    to="/"
+                    block
+                    size="xl"
+                    class="mt-8!"
+                    @click="refreshCloudComputers"
+                >
+                    Open OR3
+                </UButton>
+            </template>
+
+            <template v-else-if="state === 'approved' || state === 'installing'">
+                <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">
+                    {{
+                        state === 'approved'
+                            ? 'Approved — finish on your computer'
+                            : 'Finishing setup'
+                    }}
+                </h1>
+                <p class="mt-3! leading-6 text-[var(--md-on-surface-variant)]">
+                    <template v-if="state === 'approved'">
+                        Return to the terminal that started OR3 Connect. If it asks,
+                        approve the administrator prompt so it can install the
+                        background service.
+                    </template>
+                    <template v-else>
+                        Your computer is setting up its secure connection to OR3.
+                    </template>
+                </p>
+                <div class="mt-7! space-y-3! rounded-[var(--md-border-radius)] bg-[var(--md-surface-container)] p-5!">
+                    <div class="flex items-center gap-3">
+                        <UIcon name="i-lucide-circle-check" class="size-5 text-[var(--md-primary)]" />
+                        <span class="text-sm font-medium">Connection approved</span>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <UIcon
+                            :name="
+                                state === 'installing'
+                                    ? 'i-lucide-circle-check'
+                                    : 'i-lucide-loader-circle'
+                            "
+                            class="size-5"
+                            :class="
+                                state === 'approved'
+                                    ? 'animate-spin text-[var(--md-on-surface-variant)]'
+                                    : 'text-[var(--md-primary)]'
+                            "
+                        />
+                        <span class="text-sm font-medium">Starting the connection</span>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <UIcon
+                            name="i-lucide-loader-circle"
+                            class="size-5 animate-spin text-[var(--md-on-surface-variant)]"
+                        />
+                        <span class="text-sm font-medium">Checking the connection</span>
+                    </div>
+                </div>
+                <p class="mt-5! text-center text-sm text-[var(--md-on-surface-variant)]">
+                    This page updates automatically. Keep the terminal open.
+                </p>
+            </template>
+
+            <template v-else-if="state === 'timed_out'">
+                <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">Still waiting for your computer</h1>
+                <p class="mt-3! leading-6 text-[var(--md-on-surface-variant)]">
+                    Approval succeeded, but OR3 could not confirm the connection and find an available agent before the setup window ended.
+                </p>
+                <div class="mt-6! rounded-[var(--md-border-radius)] bg-[var(--md-surface-container)] p-5!">
+                    <p class="text-sm font-medium">Check the terminal first.</p>
+                    <p class="mt-2! text-sm leading-5 text-[var(--md-on-surface-variant)]">
+                        Finish any administrator prompt. If setup stopped, run
+                        <code class="font-mono">or3-intern connect status</code>,
+                        then
+                        <code class="font-mono">or3-intern connect doctor</code>
+                        for clear repair guidance.
+                    </p>
+                </div>
+                <UButton
+                    block
+                    size="xl"
+                    class="mt-7!"
+                    :loading="monitoring"
+                    @click="monitorComputer"
+                >
+                    Check again
+                </UButton>
+            </template>
+
+            <template v-else-if="state === 'expired'">
+                <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">
+                    This connection code expired
+                </h1>
+                <p class="mt-3! leading-6 text-[var(--md-on-surface-variant)]">
+                    Nothing was connected. Generate a fresh code on the computer,
+                    then enter it here.
+                </p>
+                <div class="mt-6! rounded-[var(--md-border-radius)] bg-[var(--md-surface-container)] p-5!">
+                    <p class="text-sm font-medium">Run this command again:</p>
+                    <code class="mt-2! block select-all font-mono text-sm">
+                        {{ CONNECT_COMMAND }}
+                    </code>
+                </div>
+                <UButton
+                    block
+                    size="xl"
+                    class="mt-7!"
+                    @click="resetForNewCode"
+                >
+                    Enter a new code
+                </UButton>
+            </template>
+
+            <template v-else-if="state === 'denied'">
+                <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">Connection cancelled</h1>
+                <p class="mt-3! text-[var(--md-on-surface-variant)]">
+                    Nothing was changed on this computer.
+                </p>
+            </template>
+
+            <template v-else>
+                <h1 ref="stateHeading" tabindex="-1" class="text-2xl font-semibold outline-none">Connect a computer</h1>
+                <p class="mt-2! leading-6 text-[var(--md-on-surface-variant)]">
+                    Confirm that the code below matches the one in your terminal.
+                </p>
+
+                <form class="mt-7! space-y-5!" @submit.prevent="loadRequest">
+                    <div>
+                        <label for="connect-code" class="mb-2! block text-sm font-medium">
+                            Connection code
+                        </label>
+                        <UInput
+                            ref="codeInput"
+                            id="connect-code"
+                            v-model="code"
+                            autocomplete="one-time-code"
+                            autofocus
+                            size="xl"
+                            placeholder="BRIGHT-MOON-TREE-042"
+                            class="w-full font-mono tracking-wide"
+                            :disabled="busy || state === 'confirm'"
+                        />
+                    </div>
+                    <UButton
+                        v-if="state !== 'confirm'"
+                        type="submit"
+                        block
+                        size="xl"
+                        :loading="busy"
+                        :disabled="!code.trim()"
+                    >
+                        Continue
+                    </UButton>
+                </form>
+
+                <div
+                    v-if="state === 'confirm' && request"
+                    class="mt-7! rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] p-5!"
+                >
+                    <div class="flex items-start gap-4">
+                        <div class="flex size-11 shrink-0 items-center justify-center rounded-[var(--md-border-radius-small)] bg-[var(--md-surface-container-high)]">
+                            <UIcon :name="computerIcon" class="size-5" />
+                        </div>
+                        <div class="min-w-0">
+                            <p class="truncate font-medium">{{ request.computer.name }}</p>
+                            <p class="mt-1! text-sm capitalize text-[var(--md-on-surface-variant)]">
+                                {{ request.computer.platform }} · {{ request.computer.architecture }}
+                            </p>
+                        </div>
+                    </div>
+                    <div class="mt-5! rounded-[var(--md-border-radius-small)] bg-[var(--md-surface-container-high)] px-4! py-3! text-center font-mono text-lg font-semibold tracking-wider">
+                        {{ request.code }}
+                    </div>
+                    <p
+                        class="mt-3! text-center text-sm font-medium"
+                        :class="
+                            remainingSeconds <= 60
+                                ? 'text-[var(--md-error)]'
+                                : 'text-[var(--md-on-surface-variant)]'
+                        "
+                    >
+                        Code expires in {{ expiryCountdown }}
+                    </p>
+                    <div class="mt-5!">
+                        <label for="computer-name" class="mb-2! block text-sm font-medium">
+                            Computer name
+                        </label>
+                        <UInput
+                            id="computer-name"
+                            v-model="computerName"
+                            size="lg"
+                            class="w-full"
+                            maxlength="80"
+                        />
+                    </div>
+                    <p class="mt-4! text-sm leading-5 text-[var(--md-on-surface-variant)]">
+                        Only approve a code you started yourself. This gives your OR3 account remote access to agents on this computer.
+                    </p>
+                    <div class="mt-6! grid grid-cols-2 gap-3!">
+                        <UButton
+                            color="neutral"
+                            variant="soft"
+                            size="lg"
+                            block
+                            :disabled="busy"
+                            @click="deny"
+                        >
+                            Cancel
+                        </UButton>
+                        <UButton
+                            size="lg"
+                            block
+                            :loading="busy"
+                            @click="approve"
+                        >
+                            Connect
+                        </UButton>
+                    </div>
+                </div>
+
+                <UAlert
+                    v-if="error"
+                    class="mt-5!"
+                    color="error"
+                    variant="soft"
+                    :title="error"
+                    role="alert"
+                />
+            </template>
+        </section>
+
+        <p class="text-xs leading-5 text-[var(--md-on-surface-variant)]">
+            {{
+                connectEnabled
+                    ? 'The computer stays local-first. Remote access can be revoked from either device at any time.'
+                    : 'Local agent connections stay on the computer until you explicitly add one in Connection settings.'
+            }}
+        </p>
+        <NuxtLink to="/" class="inline-flex min-h-11 items-center justify-center gap-2 text-sm hover:underline">
+            <UIcon :name="backIcon" class="size-4" />
+            Back to OR3
+        </NuxtLink>
+    </PlainCard>
 </template>
 
 <script setup lang="ts">
+import PlainCard from '~/components/desktop/PlainCard.vue';
 import {
     waitForConnectOnline,
     type ConnectSetupStatus,

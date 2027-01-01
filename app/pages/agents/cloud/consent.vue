@@ -1,5 +1,5 @@
 <template>
-    <PlainCard :icon="step === 'checked' ? checkIcon : step === 'stopped' ? warningIcon : keyIcon">
+    <PlainCard>
         <p v-if="returning" role="status">Returning to {{ service }}…</p>
         <form v-else-if="step === 'connect'" class="consent" :aria-busy="sending" @submit.prevent="connect">
             <h1 class="consent__title">Connect {{ service }} to OR3?</h1>
@@ -57,9 +57,6 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 definePageMeta({ layout: false, lockPageProtected: true, lockPageSignInRequired: true });
 
 
-const keyIcon = useIcon('ui.lock');
-const checkIcon = useIcon('ui.check');
-const warningIcon = useIcon('ui.warning');
 const route = useRoute();
 const muse = route.query.provider === 'muse';
 const grok = route.query.provider === 'grok';

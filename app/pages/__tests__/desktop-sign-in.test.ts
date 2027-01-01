@@ -122,7 +122,11 @@ it('keeps the request through mandatory sign-in and billing recovery', async () 
     await returned.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
     await flushPromises();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('/api/remote-access/request?id=' + challenge));
-    expect(returned.text()).toContain('Enable remote access?');
+    expect(returned.get('h1').text()).toBe('Enable remote access?');
+    fetch.mockResolvedValueOnce(Response.json({ approved: true }));
+    await returned.get('button').trigger('click');
+    await flushPromises();
+    expect(returned.get('h1').text()).toBe('Your Mac is connected');
     sessionStorage.clear();
 });
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect } from 'vue';
+import PlainCard from '~/components/desktop/PlainCard.vue';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import type { takeFragment } from './directory';
 import { useRemoteGate } from './useRemoteGate';
@@ -11,9 +12,10 @@ const props = defineProps<{
     workspaceReady: () => boolean;
 }>();
 const {
-    page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
+    page, elsewhere, needsPairing, problem, busy, connecting, code, connectedOwner, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
     connect, canCheckSharing, checkSharing, owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
 } = useRemoteGate(props.fragment, props.ready, props.cleanup);
+const hostname = location.host;
 const dialog = ref<HTMLDialogElement>();
 const pinInput = ref<HTMLInputElement>();
 const opening = computed(() => page.value === 'workspace' && !props.workspaceReady());
@@ -35,6 +37,11 @@ watch(opening, (waiting, _, cleanup) => {
     const timer = setTimeout(() => { slow.value = true; }, 12_000);
     cleanup(() => clearTimeout(timer));
 });
+const pose = computed(() => {
+    if (problem.value) return;
+    if (page.value === 'private') return 'private';
+    if (opening.value && connectedOwner.value && !slow.value) return 'paired';
+});
 function reloadWorkspace() { location.reload(); }
 watch(pinInput, input => input?.focus(), { flush: 'post' });
 watchEffect(() => {
@@ -45,26 +52,31 @@ watchEffect(() => {
 
 <template>
     <!-- Mounted independently so no workspace, background sync or account store starts until verified. -->
-    <dialog ref="dialog" :class="{ quiet }" aria-label="OR3 remote access" @cancel.prevent>
+    <dialog ref="dialog" aria-label="OR3 remote access" @cancel.prevent>
         <span v-if="quiet" class="or3-boot-progress" role="progressbar" aria-label="Loading workspace" />
-        <section v-else :aria-busy="busy">
-            <p class="identity">OR3 Chat</p>
+        <PlainCard v-else-if="page !== 'workspace' || opening" :busy="busy" :pose="pose">
+            <h1 v-if="page === 'unavailable'">Connection unavailable</h1>
+            <h1 v-else-if="page === 'private'">Private workspace</h1>
+            <h1 v-else-if="page === 'pair'">Check this code on your Mac</h1>
+            <h1 v-else-if="page === 'unlock' && challenge">{{ challenge.lock.state === 'setup' ? 'Protect this device' : 'Unlock your workspace' }}</h1>
+            <h1 v-else-if="page === 'member'">{{ returning ? 'Restore access' : creating ? 'Create your account' : 'Sign in' }}</h1>
             <p v-if="problem" role="alert">{{ problem }}</p>
             <template v-if="page === 'private'">
-                <h1>Private workspace</h1>
                 <p v-if="!problem">Use the OR3 account connected to this Mac.</p>
-                <button :disabled="busy" @click="owner">Sign in with OR3</button>
+                <button :disabled="busy" @click="owner">Sign in with OR3
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                        <path d="M4 12h16m-7-7 7 7-7 7" />
+                    </svg>
+                </button>
                 <button v-if="canCheckSharing" class="secondary" data-check-sharing :disabled="busy || connecting"
                     :aria-busy="connecting" @click="checkSharing">Check for member access</button>
             </template>
             <template v-else-if="page === 'pair'">
-                <h1>Check this code on your Mac</h1>
-                <strong class="text-3xl tracking-widest tabular-nums">{{ code }}</strong>
+                <strong class="pair-code">{{ code }}</strong>
                 <p>Choose Allow on your Mac only if both codes match.</p>
                 <button class="secondary" @click="end">Cancel</button>
             </template>
             <form v-else-if="page === 'unlock' && challenge" @submit.prevent="unlock">
-                <h1>{{ challenge.lock.state === 'setup' ? 'Protect this device' : 'Unlock your workspace' }}</h1>
                 <template v-if="usePin">
                     <label for="pin">{{ challenge.lock.state === 'setup' ? 'Choose a six-digit PIN' : 'Enter your six-digit PIN' }}</label>
                     <input id="pin" ref="pinInput" v-model="pin" type="password" inputmode="numeric" autocomplete="off" required pattern="[0-9]{6}" maxlength="6" />
@@ -79,7 +91,6 @@ watchEffect(() => {
             </form>
             <template v-else-if="page === 'member'">
                 <form @submit.prevent="submit">
-                    <h1>{{ returning ? 'Restore access' : creating ? 'Create your account' : 'Sign in' }}</h1>
                     <p>Only continue if you trust the Mac hosting this workspace. It processes your chats and API keys.</p>
                     <label for="email">Email</label>
                     <input id="email" v-model="email" :readonly="invited || busy" required type="email" autocomplete="username" />
@@ -106,46 +117,63 @@ watchEffect(() => {
             </template>
             <p v-else-if="page === 'connecting'" role="status">Connecting to the Mac…</p>
             <template v-else-if="opening">
+                <template v-if="pose === 'paired'">
+                    <h1>Device connected</h1>
+                    <p v-if="connectedOwner?.email" class="access-account">{{ connectedOwner.email }}</p>
+                    <span class="font-medium">{{ hostname }}</span>
+                </template>
                 <p role="status">{{ slow ? 'Your workspace is taking longer than expected.' : 'Opening your workspace…' }}</p>
                 <button v-if="slow" @click="reloadWorkspace">Reload workspace</button>
             </template>
-        </section>
+        </PlainCard>
     </dialog>
 </template>
 
 <style scoped>
 dialog {
-    margin: auto;
-    width: min(24rem, calc(100vw - 2rem));
-    background: var(--md-surface-container-low, Canvas);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    overflow: auto;
+    overscroll-behavior: contain;
     color: var(--md-on-surface, CanvasText);
-    border: 1px solid var(--md-outline-variant, GrayText);
-    border-radius: var(--md-border-radius, 16px);
-    padding: 1.5rem;
-    font-size: 0.9375rem;
+    background: var(--md-surface, Canvas);
 }
 dialog::backdrop { background: var(--md-surface, Canvas); }
-dialog.quiet {
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-    padding: 0;
-    overflow: visible;
-}
 dialog:focus { outline: none; }
-section, form { display: grid; gap: 0.875rem; }
-h1 { font-family: inherit !important; font-size: 1.25rem; font-weight: 600; line-height: 1.3; }
-.identity { font-weight: 600; color: var(--md-primary); }
-p { color: var(--md-on-surface-variant); }
+form { display: flex; flex-direction: column; gap: 1rem; }
+.pair-code { font-size: 2rem; font-weight: 600; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+label { font-weight: 500; margin-bottom: -.625rem; }
 input, button {
-    min-width: 0;
     width: 100%;
-    border-radius: var(--md-border-radius, 10px);
-    padding: 0.7rem 0.875rem;
-    line-height: 1.4;
+    min-width: 0;
+    border-radius: var(--md-border-radius);
+    padding: .625rem 1rem;
+    min-height: 3rem;
+    font: inherit;
 }
-input { background: var(--md-surface); border: 1px solid var(--md-outline-variant, GrayText); margin-top: -0.5rem; }
-button { background: var(--md-primary, Highlight); color: var(--md-on-primary, HighlightText); font-weight: 500; cursor: pointer; }
-button.secondary { background: transparent; color: inherit; }
-button:disabled { opacity: 0.55; cursor: wait; }
+input {
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    border: var(--md-border-width, 1px) solid var(--md-outline-variant);
+}
+button {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: .5rem;
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+    font-weight: 500;
+    cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--md-primary-hover, var(--md-primary)); }
+button.secondary { background: transparent; color: inherit; margin-block: -.5rem; min-height: 2.75rem; }
+button.secondary:hover:not(:disabled) { background: var(--md-surface-hover); }
+button:disabled { opacity: .55; cursor: not-allowed; }
+:is(button, input):focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; }
 </style>

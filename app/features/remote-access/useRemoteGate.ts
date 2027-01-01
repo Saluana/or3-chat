@@ -27,6 +27,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     const busy = ref(false);
     const connecting = ref(false);
     const code = ref('');
+    const connectedOwner = ref<{ email?: string | null }>();
     const challenge = shallowRef<Unlock>();
     const pin = ref('');
     const usePin = ref(false);
@@ -145,6 +146,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             // A replacement can become usable well after the browser's online event.
             if (started && !document.hidden) window.dispatchEvent(new Event('or3:remote-workspace-reconnected'));
         }
+        connectedOwner.value = role === 'owner' ? { email: identity.user.email } : undefined;
         page.value = document.hidden ? 'connecting' : 'workspace';
         busy.value = false;
         attempts = 0;
@@ -461,7 +463,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     });
 
     return {
-        page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
+        page, elsewhere, needsPairing, problem, busy, connecting, code, connectedOwner, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
         connect: () => connect(), canCheckSharing, checkSharing: () => connect('manual'),
         owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
     };

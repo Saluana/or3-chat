@@ -81,7 +81,7 @@ Remote access is an opt-in preview. It appears in builds connected to an OR3 rem
 
 OR3 generates your address automatically. To choose a name, open **Settings → Account → Remote access** on the web, or choose **Custom address** in the Mac’s remote access settings. Sign in with the paid account you’ll use on the Mac. You can reserve a name from your phone before connecting the Mac.
 
-Enter 3–32 letters or digits, with optional single hyphens between them. Check the full address and choose **Claim address**. Each account gets one name. **Use automatic address** turns the custom link off and keeps the name reserved for you. You can turn it back on later. Staging and production have separate names.
+Enter 3–32 letters or digits, with optional single hyphens between them. Check the full address and choose **Claim address**. Each account gets one name. Use **Copy link** for the active custom address or the copy button beside the original address. Both addresses open the same workspace. **Use automatic address** turns the custom link off and keeps the name reserved for you. You can turn it back on later. Staging and production have separate names.
 
 The custom link opens your generated address in the browser. Your existing links, paired devices and privacy settings stay the same. Once connected, you can copy the new link immediately on the web. The Mac’s QR code and **Copy remote link** update within two minutes while connected.
 

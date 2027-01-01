@@ -25,6 +25,12 @@ export default defineNuxtPlugin({
                 pluginRuntimeShadowEnabled: false, pluginRuntimeV2Enabled: false,
             },
         });
+        // The gate precedes Nuxt's normal theme activation. Load only the token
+        // sheet in parallel with pairing, without opening the workspace DB.
+        let awaitingSession = true;
+        void import('~/features/remote-access/gateTheme').then(({ applyGateTheme }) =>
+            applyGateTheme(config.branding, () => awaitingSession)
+        ).catch(() => { /* The startup stylesheet still provides the base tokens. */ });
         const session = useState<SessionPayload | null>('auth-session', () => null);
         const { takeFragment } = await import('~/features/remote-access/directory');
         const fragment = takeFragment();
@@ -49,5 +55,6 @@ export default defineNuxtPlugin({
             gate.mount(root);
             nuxtApp.vueApp.onUnmount(() => { gate.unmount(); root.remove(); });
         });
+        awaitingSession = false;
     },
 });

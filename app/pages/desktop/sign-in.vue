@@ -1,10 +1,11 @@
 <template>
-    <PlainCard :icon="state === 'busy' ? loadingIcon : state === 'ask' || state === 'missing' || state === 'handoff' ? macIcon : warningIcon" :busy="state === 'busy'">
-        <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
+    <PlainCard :busy="state === 'busy'">
+        <h1 v-if="state === 'ask'">{{ sentence }}</h1>
+        <p v-else role="status" class="font-medium text-lg leading-snug">{{ sentence }}</p>
         <p v-if="state === 'ask' && account" data-account class="text-sm leading-5 break-all text-[var(--md-on-surface-variant)]">
             Signed in as {{ account }}
         </p>
-        <UButton v-if="action" block size="touch" :color="state === 'ask' ? 'primary' : 'neutral'"
+        <UButton v-if="action" class="access-action" block size="touch" :color="state === 'ask' ? 'primary' : 'neutral'"
             :variant="state === 'ask' ? 'solid' : 'outline'" @click="action.run">
             {{ action.label }}
         </UButton>
@@ -25,10 +26,6 @@ definePageMeta({
     lockPageProtected: true,
     lockPageSignInRequired: true,
 });
-
-const loadingIcon = useIcon('ui.loading');
-const warningIcon = useIcon('ui.warning');
-const macIcon = 'pixelarticons:device-laptop';
 
 const route = useRoute();
 const config = useRuntimeConfig();

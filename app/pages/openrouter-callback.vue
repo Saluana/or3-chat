@@ -1,73 +1,48 @@
 <template>
-    <main
-        class="min-h-[100dvh] flex items-center justify-center bg-[var(--md-surface)] text-[var(--md-on-surface)] px-4! py-10!"
-        data-page="openrouter-callback"
-    >
-        <UCard
-            class="w-full max-w-md"
-            :ui="{ body: 'p-6! sm:p-8!' }"
-            :aria-busy="loading"
-        >
-            <div
-                class="mb-5! flex size-12 items-center justify-center rounded-[var(--md-border-radius)] bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
-                :class="{ 'or3-loading-delay': loading }"
-                aria-hidden="true"
+    <PlainCard data-page="openrouter-callback" :busy="loading">
+        <div aria-live="polite" aria-atomic="true">
+            <h1 class="text-xl font-semibold leading-7">{{ title }}</h1>
+            <p
+                class="mt-3! text-sm leading-6 text-[var(--md-on-surface-variant)]"
             >
-                <UIcon
-                    :name="
-                        errorMessage
-                            ? warningIcon
-                            : ready
-                              ? checkIcon
-                              : loadingIcon
-                    "
-                    class="size-6"
-                    :class="{ 'animate-spin': loading }"
-                />
-            </div>
-            <div aria-live="polite" aria-atomic="true">
-                <h1 class="text-xl font-semibold leading-7">{{ title }}</h1>
-                <p
-                    class="mt-3! text-sm leading-6 text-[var(--md-on-surface-variant)]"
-                >
-                    {{ subtitle }}
-                </p>
-            </div>
-            <div v-if="!loading" class="mt-6! flex flex-col gap-3">
-                <UButton
-                    v-if="ready && !errorMessage"
-                    block
-                    size="touch"
-                    @click="goHome"
-                >
-                    Continue
-                </UButton>
-                <UButton
-                    v-if="errorMessage && retryAction"
-                    block
-                    size="touch"
-                    class="gap-2"
-                    :icon="retryIcon"
-                    @click="retryAction === 'status' ? checkConnection() : startAgain()"
-                >
-                    {{ retryAction === 'status' ? 'Check again' : 'Try again' }}
-                </UButton>
-                <UButton
-                    v-if="errorMessage"
-                    block
-                    size="touch"
-                    color="neutral"
-                    variant="outline"
-                    @click="goHome"
-                >
-                    Back to OR3
-                </UButton>
-            </div>
-        </UCard>
-    </main>
+                {{ subtitle }}
+            </p>
+        </div>
+        <div v-if="!loading" class="flex flex-col gap-3">
+            <UButton
+                v-if="ready && !errorMessage"
+                block
+                size="touch"
+                @click="goHome"
+            >
+                Continue
+            </UButton>
+            <UButton
+                v-if="errorMessage && retryAction"
+                block
+                size="touch"
+                class="gap-2"
+                :icon="retryIcon"
+                @click="retryAction === 'status' ? checkConnection() : startAgain()"
+            >
+                {{ retryAction === 'status' ? 'Check again' : 'Try again' }}
+            </UButton>
+            <UButton
+                v-if="errorMessage"
+                block
+                size="touch"
+                color="neutral"
+                variant="outline"
+                @click="goHome"
+            >
+                Back to OR3
+            </UButton>
+        </div>
+    </PlainCard>
 </template>
 
 <script setup lang="ts">
+import PlainCard from '~/components/desktop/PlainCard.vue';
 import { useToast } from '#imports';
 import { watch } from 'vue';
 import { getCachedSessionContext, refreshCachedSessionContext } from '~/composables/auth/useSessionContext';
@@ -86,9 +61,6 @@ const toast = useToast();
 const route = useRoute();
 const router = useRouter();
 const { startLogin, isLoggingIn } = useOpenRouterAuth();
-const warningIcon = useIcon('ui.warning');
-const checkIcon = useIcon('ui.check');
-const loadingIcon = useIcon('ui.loading');
 const retryIcon = useIcon('ui.refresh');
 
 const loading = ref(true);
