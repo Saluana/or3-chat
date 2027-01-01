@@ -1,3 +1,4 @@
+import { grokClient, isGrok, isMuse, museClient } from './clients';
 import { createHmac } from 'node:crypto';
 import { recordCipher } from '../utils/security/record-cipher';
 export { recordCipher };
@@ -21,7 +22,8 @@ export function issuerAdapter(store: InboxStore, secret: Buffer, issuer: string)
                 // A rotated refresh token gets a fresh lifetime. Match the encrypted OAuth
                 // grant and the inbox to that deadline, including pre-upgrade connections.
                 const binding = payload.grantId;
-                if (kind === 'RefreshToken' && binding?.startsWith('muse:') && payload.clientId === 'or3-muse'
+                if (kind === 'RefreshToken' && binding &&
+                    ((isMuse(binding) && payload.clientId === museClient) || (isGrok(binding) && payload.clientId === grokClient))
                     && payload.accountId && payload.exp && await store.bound(binding)) {
                     const key = index(binding);
                     const row = await store.findIssuer('Grant', key);

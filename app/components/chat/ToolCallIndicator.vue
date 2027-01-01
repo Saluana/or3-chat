@@ -70,21 +70,21 @@
                     <p v-if="isWaitingOtherDevice(call)" class="mb-1">
                         This browser tool can only run on the device that started this chat.
                     </p>
-                    <code v-if="call.name !== toolLabel(call)" class="text-xs opacity-60">{{ call.name }}</code>
                     <pre
-                        v-if="call.args"
+                        v-if="call.status === 'error' && call.error"
+                        class="tool-call-detail-value mt-1 max-h-56 max-w-full overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-5 text-[var(--md-error)]"
+                        >{{ call.error }}</pre
+                    >
+                    <code v-if="call.name !== toolLabel(call)" class="break-all text-xs opacity-60">{{ call.name }}</code>
+                    <pre
+                        v-if="hasArguments(call)"
                         class="tool-call-detail-value ml-5 mt-1 max-h-56 max-w-full overflow-auto whitespace-pre-wrap break-all rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-[var(--md-surface-container-low)] px-2.5 py-2 font-mono text-[11px] leading-5 text-[var(--md-on-surface)]"
                         >{{ formatArgs(call.args) }}</pre
                     >
                     <pre
-                        v-if="call.status === 'complete' && call.result"
+                        v-if="inlineResult(call)"
                         class="tool-call-detail-value ml-5 mt-1 max-h-56 max-w-full overflow-auto whitespace-pre-wrap break-all font-sans text-xs leading-5 text-[var(--md-on-surface-variant)]"
-                        >{{ formatResult(call.result) }}</pre
-                    >
-                    <pre
-                        v-if="call.status === 'error' && call.error"
-                        class="tool-call-detail-value ml-5 mt-1 max-h-56 max-w-full overflow-auto whitespace-pre-wrap break-all font-sans text-xs leading-5 text-[var(--md-error)]"
-                        >{{ call.error }}</pre
+                        >{{ call.result }}</pre
                     >
                 </component>
                 </template>
@@ -203,11 +203,21 @@ function isWaitingOtherDevice(call: ToolCall): boolean {
         (call.status === 'pending' || call.status === 'loading');
 }
 
+function hasArguments(call: ToolCall): call is ToolCall & { args: string } {
+    const args = call.args?.trim();
+    return !!args && args !== '{}';
+}
+
+function inlineResult(call: ToolCall): boolean {
+    return call.status === 'complete' && !!call.result?.trim() &&
+        !call.result.startsWith('or3-tool-result:v1/');
+}
+
 function hasDetails(call: ToolCall): boolean {
     return Boolean(
         isWaitingOtherDevice(call) ||
-        call.args?.trim() ||
-        (call.status === 'complete' && call.result?.trim()) ||
+        hasArguments(call) ||
+        inlineResult(call) ||
         (call.status === 'error' && call.error?.trim())
     );
 }
@@ -351,11 +361,6 @@ function formatArgs(args: string): string {
     } catch {
         return args;
     }
-}
-
-function formatResult(result: string): string {
-    if (result.startsWith('or3-tool-result:v1/')) return 'Result saved separately.';
-    return result;
 }
 
 function iconForCall(call: ToolCall): string {

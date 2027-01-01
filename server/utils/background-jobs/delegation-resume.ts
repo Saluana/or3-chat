@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import { DelegationActivitySchema, DelegationWaitSchema } from '~~/shared/chat/delegation-checkpoint';
+import { toolResultMessage } from '~~/shared/chat/tool-messages';
 import { canonicalToolResult } from '~~/shared/chat/canonical-tool-transcript';
 import { settleNormalizedTool } from '~~/shared/chat/normalized-stream-reducer';
 import { matchesToolResultStorage, parseToolResultArtifact } from '~~/shared/chat/tool-result-artifact';
@@ -137,8 +138,7 @@ export function buildDelegationResume(job: BackgroundJob, input: Pick<Delegation
             { threadId: job.threadId, parentAssistantId: job.messageId, callId: wait.callId }))
             throw new Error('Delegation aggregate artifact is inconsistent');
     }
-    messages.push({ role: 'tool', tool_call_id: wait.callId, name: DELEGATE_CHAT_TOOL,
-        content: [{ type: 'text', text: projected.model }] });
+    messages.push(toolResultMessage(wait.callId, DELEGATE_CHAT_TOOL, projected.model));
     const remaining = pending.slice(1);
     const nextExecution = { ...execution, body: { ...execution.body, messages },
         delegationWait: undefined, delegationBlocked: execution.delegationBlocked || wait.children.some(child => child.settlement?.kind === 'unknown'),

@@ -5,7 +5,7 @@ import { useIcon } from '~/composables/useIcon';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 import MuseDelivery from './MuseDelivery.vue';
 import CloudCopyField from './CloudCopyField.vue';
-import { DOT_REQUEST, deliveryOffline, endsAt, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
+import { CHECK_INBOX, DOT_REQUEST, GROK_POLL, deliveryOffline, endsAt, providerService, type CloudResult } from '~/composables/agents/cloud/cloudAgents';
 import { useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 
 const props = defineProps<{ agentId: string; inChat?: boolean; toolCount?: number }>();
@@ -89,7 +89,7 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
                 </a>
                 <DashboardListRow v-if="agent.lastContactAt && deliveryOffline(agent)" static label="Last check-in"
                     :title="endsAt(agent.lastContactAt)" :value="shortDate(agent.lastContactAt, true)" />
-                <DashboardListRow v-if="agent.accessExpiresAt" static :label="agent.provider === 'muse' ? 'Expires if idle' : 'Access expires'"
+                <DashboardListRow v-if="agent.accessExpiresAt" static :label="agent.provider === 'muse' || agent.delivery.kind === 'manual' ? 'Expires if idle' : 'Access expires'"
                     :title="endsAt(agent.accessExpiresAt)" :value="shortDate(agent.accessExpiresAt)" />
             </div>
             <p class="cloud-details__privacy">{{ ended ? `Disconnecting doesn’t delete messages already sent to ${service}.`
@@ -101,6 +101,17 @@ const save = () => run(() => cloud.setRoutine(props.agentId, url.value, key.valu
         <template v-if="!ended && !asking && agent.delivery.kind === 'events' && !agent.delivery.ready">
             <p>Send this to your Dot in ChatGPT to resume automatic replies.</p>
             <CloudCopyField label="Message to your Dot" prose :value="DOT_REQUEST" />
+        </template>
+        <template v-if="!asking && agent.status === 'active' && agent.provider === 'grok' && agent.delivery.kind === 'manual'">
+            <CloudCopyField label="Check in Grok Bot" prose :value="CHECK_INBOX" />
+            <details>
+                <summary class="cursor-pointer">Set up automatic replies</summary>
+                <div class="cloud-details__form pt-2">
+                    <p>Send this to your Bot to let it check and answer text in this chat. Checks can take 15 minutes or longer.</p>
+                    <CloudCopyField label="Message to Grok Bot" prose :value="GROK_POLL" />
+                    <p>Check, pause or delete the routine in Grok Bot. OR3 can’t see whether it’s running.</p>
+                </div>
+            </details>
         </template>
         <MuseDelivery v-if="!asking && agent.status === 'active' && agent.provider === 'muse'" :agent="agent" />
         <form v-if="changing" :id="formId" class="cloud-details__form" @submit.prevent="save">

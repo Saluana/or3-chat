@@ -59,13 +59,20 @@ describe('OpenAI Responses stream contract', () => {
             { type: 'done', notice, truncated: true, ...(notice === 'provider_refused' ? { refused: true } : {}) }]);
     });
 
+    it('keeps refusal text and marks the completed response as refused', async () => {
+        const wire = responseFrame({ type: 'response.refusal.delta', delta: 'no' }) + responseFrame(completedResponse);
+        expect(await readResponseEvents([new TextEncoder().encode(wire)])).toEqual([
+            { type: 'text', text: 'no' }, { type: 'done', notice: 'provider_refused', refused: true },
+        ]);
+    });
+
     it('ends after a terminal response', async () => {
         expect(await readResponseEvents([new TextEncoder().encode(responseFrame(completedResponse)
             + responseFrame({ type: 'response.output_text.delta', delta: 'late text' }))])).toEqual([{ type: 'done' }]);
     });
 
-    it('rejects an interrupted response without a terminal event', async () => {
-        await expect(readResponseEvents([new TextEncoder().encode(responseFrame({ type: 'response.output_text.delta', delta: 'partial' }))]))
+    it.each(['', 'data: [DONE]\n\n'])('rejects an interrupted response without a terminal event (%#)', async suffix => {
+        await expect(readResponseEvents([new TextEncoder().encode(responseFrame({ type: 'response.output_text.delta', delta: 'partial' }) + suffix)]))
             .rejects.toThrow('ended before completion');
     });
 });

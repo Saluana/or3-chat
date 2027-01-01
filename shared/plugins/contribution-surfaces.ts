@@ -40,3 +40,15 @@ export function normalizePluginContributionSurfaces(
         ).sort()
     );
 }
+
+/** Immutable startup snapshot. The client and Nitro own separate initialization lifetimes. */
+export function createPluginContributionSelection(
+    configured: readonly string[] | null | undefined
+) {
+    const selected = normalizePluginContributionSurfaces(configured);
+    const selectedSet = new Set(selected);
+    return Object.freeze({
+        isSelected: (surface: PluginContributionSurfaceId) => selectedSet.has(surface),
+        listSelected: () => selected,
+    });
+}

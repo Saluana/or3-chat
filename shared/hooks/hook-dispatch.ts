@@ -2,7 +2,7 @@ import type { ActionObserverDispatch, HookEngineOptions, HookFn } from './hook-e
 
 export const DEFAULT_PRIORITY = 10;
 
-interface DispatchEntry {
+export interface DispatchEntry {
     readonly fn: HookFn;
     readonly priority: number;
     readonly acceptedArgs?: number;
@@ -271,7 +271,7 @@ export function createHookDispatch(
     }
 
     return {
-        callAsync, callSync, dispatchObservers, readCurrentPriority, logCallbackError,
+        callAsync, callSync, dispatchObservers, readCurrentPriority, logCallbackError, recordError,
         withAsyncFrame, withSyncFrame, invokeWithFallbackPriority, setRunningPriority,
     };
 }

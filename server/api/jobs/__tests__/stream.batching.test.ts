@@ -1,18 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installJobRuntime, jobRoutes, jobUsage, resetMemoryJobs } from './memory-fixture';
 import { EventEmitter } from 'node:events';
-import * as h3 from 'h3';
-import {
-    memoryJobProvider,
-    clearAllJobs,
-} from '../../../utils/background-jobs/providers/memory';
-import { resetJobProvider } from '../../../utils/background-jobs/store';
+import type { H3Event } from 'h3';
+import { memoryJobProvider } from '../../../utils/background-jobs/providers/memory';
 import {
     emitJobDelta,
     emitJobReasoningDelta,
     emitJobStatus,
     hasJobViewers,
     getJobReconcilerCount,
-    resetJobViewersForTests,
 } from '../../../utils/background-jobs/viewers';
 import type {
     BackgroundJobProvider,
@@ -27,12 +23,7 @@ import { serializeError } from '../../../../shared/errors';
 import { prepareNewDelegationChild } from '../../../utils/background-jobs/delegation-child';
 import { getChatJobExecution } from '../../../utils/background-jobs/types';
 
-const usage: RequestUsage = {
-    prompt_tokens: 42, completion_tokens: 7, model: 'test',
-    request_id: 'request-1', iteration: 0, measured_at: 1,
-    prefix_message_count: 1, prefix_hash: 'prefix', configuration_hash: 'config',
-    input_estimate_tokens: 40,
-};
+const usage = jobUsage('test');
 
 const auth = vi.hoisted(() => ({
     allowed: true,
@@ -47,12 +38,6 @@ vi.mock('../../../auth/session', () => ({
         workspace: { id: 'workspace' },
         role: 'editor',
     }),
-}));
-vi.mock('#imports', () => ({
-    useRuntimeConfig: () =>
-        (
-            globalThis as unknown as { useRuntimeConfig: () => unknown }
-        ).useRuntimeConfig(),
 }));
 vi.mock('../../../auth/store/registry', () => ({
     getAuthWorkspaceStore: () => ({
@@ -86,9 +71,7 @@ type Status = {
 
 describe('fresh authorization of bounded, ordered SSE batches', () => {
     beforeEach(() => {
-        clearAllJobs();
-        resetJobProvider();
-        resetJobViewersForTests();
+        resetMemoryJobs();
         auth.allowed = true;
         auth.reads = 0;
         auth.delay = 50;
@@ -105,39 +88,27 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         vi.setSystemTime(0);
         // These fake-clock scenarios schedule revocation and live updates relative to the first poll.
         vi.spyOn(Math, 'random').mockReturnValue(0.5);
-        for (const name of [
-            'defineEventHandler',
-            'getRouterParam',
-            'getQuery',
-            'setHeader',
-            'setResponseStatus',
-            'sendStream',
-            'readBody',
-        ] as const)
-            vi.stubGlobal(name, h3[name]);
-        vi.stubGlobal('useRuntimeConfig', () => ({
-            auth: { enabled: true },
-            sync: { provider: 'sqlite' },
-            security: { proxy: {}, allowedOrigins: [] },
-            backgroundJobs: { storageProvider: 'memory', jobTimeoutMs: 300000 },
-        }));
+        installJobRuntime({ jobTimeoutMs: 300000 });
     });
     afterEach(() => {
         vi.restoreAllMocks();
         auth.gate = null;
-        resetJobViewersForTests();
-        clearAllJobs();
-        resetJobProvider();
+        resetMemoryJobs();
         vi.clearAllTimers();
         vi.useRealTimers();
         vi.unstubAllGlobals();
     });
 
-    it.each([false, true])('cleans up on response disconnect (already destroyed=%s)', async destroyed => {
-        const jobId = await memoryJobProvider.createJob({
+    function createStreamJob(initialContent?: string) {
+        return memoryJobProvider.createJob({
             userId: 'owner', threadId: 't', messageId: 'm', model: 'test',
+            ...(initialContent === undefined ? {} : { initialContent }),
             execution: { workspaceId: 'workspace' } as BackgroundJobExecution,
         });
+    }
+
+    it.each([false, true])('cleans up on response disconnect (already destroyed=%s)', async destroyed => {
+        const jobId = await createStreamJob();
         const handler = (await import('../[id]/stream.get')).default;
         const req = new EventEmitter();
         const res = Object.assign(new EventEmitter(), { destroyed, writableFinished: false });
@@ -145,7 +116,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         vi.stubGlobal('getQuery', () => ({}));
         vi.stubGlobal('setHeader', vi.fn());
         vi.stubGlobal('sendStream', vi.fn());
-        const opening = handler({ node: { req, res } } as unknown as h3.H3Event);
+        const opening = handler({ node: { req, res } } as unknown as H3Event);
         await vi.advanceTimersByTimeAsync(auth.delay);
         await opening;
         if (!destroyed) {
@@ -175,27 +146,8 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         attempt?: number,
         stateDeltas = false
     ) {
-        jobId ??= await memoryJobProvider.createJob({
-            userId: 'owner',
-            threadId: 't',
-            messageId: 'm',
-            model: 'test',
-            execution: { workspaceId: 'workspace' } as BackgroundJobExecution,
-        });
-        const handler = (await import('../[id]/stream.get')).default;
-        const status = (await import('../[id]/status.get')).default;
-        const abort = (await import('../[id]/abort.post')).default;
-        const send = h3.toWebHandler(
-            h3
-                .createApp()
-                .use(
-                    h3
-                        .createRouter()
-                        .get('/api/jobs/:id/stream', handler)
-                        .get('/api/jobs/:id/status', status)
-                        .post('/api/jobs/:id/abort', abort)
-                )
-        );
+        jobId ??= await createStreamJob();
+        const send = await jobRoutes('stream', 'status', 'abort');
         const opening = send(
             new Request(
                 `http://chat.test/api/jobs/${jobId}/stream?${new URLSearchParams({ ...(offset === undefined ? {} : { offset: String(offset) }), ...(attempt === undefined ? {} : { attempt: String(attempt) }), ...(stateDeltas ? { stateDeltas: '1' } : {}) })}`
@@ -343,10 +295,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
     });
 
     it('includes complete terminal reasoning when reconnecting with a content offset', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'owner', threadId: 't', messageId: 'm', model: 'test',
-            execution: { workspaceId: 'workspace' } as BackgroundJobExecution,
-        });
+        const jobId = await createStreamJob();
         emitJobStatus(jobId, 'complete', {
             content: 'answer done', contentLength: 11, reasoning: 'final reasoning',
             reasoningLength: 15, chunksReceived: 2, attempt: 0,
@@ -362,10 +311,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
     });
 
     it('ignores an older durable terminal after the initial snapshot advances the attempt', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'owner', threadId: 't', messageId: 'm', model: 'test',
-            execution: { workspaceId: 'workspace' } as BackgroundJobExecution,
-        });
+        const jobId = await createStreamJob();
         const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
         let snapshot: BackgroundJob = {
             ...job, attempts: 1, status: 'complete', content: 'old terminal answer',
@@ -391,10 +337,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
     });
 
     it('keeps reconciling when recovery advances while an SSE batch awaits authorization', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'owner', threadId: 't', messageId: 'm', model: 'test',
-            execution: { workspaceId: 'workspace' } as BackgroundJobExecution,
-        });
+        const jobId = await createStreamJob();
         const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
         let snapshot: BackgroundJob = { ...job, attempts: 1 };
         mockRemoteSnapshot(() => snapshot);
@@ -615,10 +558,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
     });
 
     it('does not resurrect initial usage after an attempt reset', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'owner', threadId: 't', messageId: 'm', model: 'test',
-            execution: { workspaceId: 'workspace' } as BackgroundJobExecution,
-        });
+        const jobId = await createStreamJob();
         const original = memoryJobProvider.getJob.bind(memoryJobProvider);
         vi.spyOn(memoryJobProvider, 'getJob').mockImplementation(async (...args) => {
             const job = await original(...args);
@@ -640,11 +580,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
     });
 
     it('does not replace a measured canonical snapshot with an empty live placeholder', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'owner', threadId: 't', messageId: 'm', model: 'test',
-            initialContent: 'initial',
-            execution: { workspaceId: 'workspace' } as BackgroundJobExecution,
-        });
+        const jobId = await createStreamJob('initial');
         const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
         vi.spyOn(memoryJobProvider, 'getJob').mockResolvedValue({ ...job, usage });
         const stream = await attach(jobId);

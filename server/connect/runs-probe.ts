@@ -1,4 +1,5 @@
 import { createError } from 'h3';
+import { CONNECT_PROBE_MAX_BYTES, discardProbeBody, readProbeJson } from './probe-body';
 
 export interface RunsProbeResult {
     readonly sessions: boolean;
@@ -46,8 +47,14 @@ export async function probeRunsCapabilities(
             redirect: 'error',
             signal: controller.signal,
         });
-        if (!response.ok) return { sessions: false, events: false };
-        const payload = (await response.json()) as Record<string, unknown>;
+        if (!response.ok) {
+            await discardProbeBody(response);
+            return { sessions: false, events: false };
+        }
+        const payload = (await readProbeJson(
+            response,
+            CONNECT_PROBE_MAX_BYTES.capabilities
+        )) as Record<string, unknown>;
         const features = record(payload.features);
         const endpoints = record(payload.endpoints);
         return {

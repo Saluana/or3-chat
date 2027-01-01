@@ -3,7 +3,7 @@ import { markRaw, ref, watch } from 'vue';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import type { ChatMessage } from '~/utils/chat/types';
 import { createChatViewProjection } from '../viewProjection';
-import { createChatRequest, projectTerminalMessages } from '../requestController';
+import { createChatRequest, projectTerminalMessages, type RequestFinalization } from '../requestController';
 
 const history = (): ChatMessage[] => [
     { id: 'user', role: 'user', content: 'hello', file_hashes: '["hash"]' },
@@ -190,8 +190,7 @@ it('notifies shallowRef tailAssistant watchers when projectTerminalMessages writ
         });
         request.assistantMessageId = 'assistant';
         request.ownsView = () => true;
-        projectTerminalMessages(request, {
-            deleted: false,
+        const result: RequestFinalization = {
             superseded: false,
             terminal: {
                 outcome: 'failed',
@@ -200,8 +199,16 @@ it('notifies shallowRef tailAssistant watchers when projectTerminalMessages writ
                 messageError: 'stream_interrupted',
                 error: new Error('network lost'),
             },
-        }, view);
+        };
+        projectTerminalMessages(request, result, view);
+        expect(result.interruptionShown).toBe(true);
         expect(observed).toEqual([{ pending: false, error: 'stream_interrupted' }]);
+        // A request can retain the assistant after the pane has removed it.
+        request.message = view.tailAssistant.value;
+        view.tailAssistant.value = null;
+        const hidden: RequestFinalization = { terminal: result.terminal, superseded: false };
+        projectTerminalMessages(request, hidden, view);
+        expect(hidden.interruptionShown).toBe(false);
     } finally {
         stop();
     }

@@ -15,55 +15,57 @@ import {
 describe('plugin SDK host capabilities', () => {
     function fakeCall(
         responses: Record<string, { ok: true; result: unknown } | { ok: false; code: string; message: string }>,
-    ): { call: HostCall; methods: string[] } {
-        const methods: string[] = []
-        const call: HostCall = async (method) => {
-            methods.push(method)
+    ) {
+        const calls: Parameters<HostCall>[] = []
+        const call: HostCall = async (...args) => {
+            calls.push(args)
+            const [method] = args
             return (responses[method] ?? { ok: false, code: 'unavailable', message: 'no route' }) as never
         }
-        return { call, methods }
+        return { call, calls }
     }
 
     it('returns the approved catalog with its disclosed prices and limits', async () => {
-        const { call, methods } = fakeCall({
+        const models = [
+            { id: 'vendor/alpha', label: 'alpha', priced: true, promptPerMillion: 3, completionPerMillion: 15 },
+            { id: 'vendor/beta', label: 'beta', priced: false, promptPerMillion: null, completionPerMillion: null },
+        ]
+        const limits = { maxOutputTokens: 2048, spendLimitUsd: 0.5, maxConcurrentCalls: 4, deadlineMs: 30_000 }
+        const { call, calls } = fakeCall({
             [HOST_CAPABILITY_METHODS.models]: {
                 ok: true,
                 result: {
                     configured: true,
-                    models: [
-                        { id: 'vendor/alpha', label: 'alpha', priced: true, promptPerMillion: 3, completionPerMillion: 15 },
-                        { id: 'vendor/beta', label: 'beta', priced: false, promptPerMillion: null, completionPerMillion: null },
-                    ],
-                    limits: { maxOutputTokens: 2048, spendLimitUsd: 0.5, maxConcurrentCalls: 4, deadlineMs: 30_000 },
+                    models: [models[0], { label: 'Missing id', priced: true }, models[1]],
+                    limits,
                 },
             },
         })
         const result = await listHostModels(call)
-        expect(result.ok).toBe(true)
-        if (!result.ok) return
-        expect(result.value.configured).toBe(true)
-        expect(result.value.models).toHaveLength(2)
-        expect(result.value.models[1]).toMatchObject({ id: 'vendor/beta', priced: false })
-        expect(result.value.limits).toMatchObject({ maxOutputTokens: 2048, spendLimitUsd: 0.5 })
-        expect(methods).toEqual([HOST_CAPABILITY_METHODS.models])
+        expect(result).toEqual({ ok: true, value: { configured: true, models, limits } })
+        expect(calls).toEqual([['ai.models']])
     })
 
     it('reports an unconfigured host instead of inventing models', async () => {
         const { call } = fakeCall({
             [HOST_CAPABILITY_METHODS.models]: {
                 ok: true,
-                result: { configured: false, models: [], limits: {} },
+                result: { configured: false, models: [], limits: { spendLimitUsd: Infinity, deadlineMs: '10' } },
             },
         })
         const result = await listHostModels(call)
-        expect(result.ok).toBe(true)
-        if (!result.ok) return
-        expect(result.value.configured).toBe(false)
-        expect(result.value.models).toEqual([])
+        expect(result).toEqual({
+            ok: true,
+            value: {
+                configured: false,
+                models: [],
+                limits: { maxOutputTokens: 0, spendLimitUsd: 0, maxConcurrentCalls: 0, deadlineMs: 0 },
+            },
+        })
     })
 
     it('completes on a host model and preserves attribution usage', async () => {
-        const { call, methods } = fakeCall({
+        const { call, calls } = fakeCall({
             [HOST_CAPABILITY_METHODS.complete]: {
                 ok: true,
                 result: {
@@ -73,11 +75,16 @@ describe('plugin SDK host capabilities', () => {
                 },
             },
         })
-        const result = await completeWithHostModel(call, { model: 'vendor/alpha', prompt: 'Hi' })
-        expect(result.ok).toBe(true)
-        if (!result.ok) return
-        expect(result.value.usage.spendUsd).toBeCloseTo(0.00012)
-        expect(methods).toEqual([HOST_CAPABILITY_METHODS.complete])
+        const result = await completeWithHostModel(call, { model: 'vendor/alpha', prompt: 'Hi', maxOutputTokens: 64 })
+        expect(result).toEqual({
+            ok: true,
+            value: {
+                text: 'Hello',
+                model: 'vendor/alpha',
+                usage: { promptTokens: 10, completionTokens: 5, spendUsd: 0.00012 },
+            },
+        })
+        expect(calls).toEqual([['ai.complete', { model: 'vendor/alpha', prompt: 'Hi', maxOutputTokens: 64 }]])
     })
 
     it('maps every structured host refusal to its own SDK error, never all to permission-denied', async () => {
@@ -89,6 +96,7 @@ describe('plugin SDK host capabilities', () => {
             ['conflict', 'conflict', false],
             ['internal', 'internal', false],
             ['budget-exceeded', 'quota-exceeded', false],
+            ['rate-limit', 'quota-exceeded', true],
             ['deadline-exceeded', 'timeout', true],
             ['cancelled', 'aborted', false],
             ['network-failure', 'network-error', true],
@@ -99,9 +107,10 @@ describe('plugin SDK host capabilities', () => {
                 [HOST_CAPABILITY_METHODS.complete]: { ok: false, code: hostCode, message: hostCode },
             })
             const refused = await completeWithHostModel(call, { model: 'vendor/alpha', prompt: 'Hi' })
-            expect(refused.ok).toBe(false)
-            if (refused.ok) continue
-            expect(refused.error, hostCode).toMatchObject({ code: sdkCode, retryable, message: hostCode })
+            expect(refused, hostCode).toEqual({
+                ok: false,
+                error: { code: sdkCode, retryable, message: hostCode },
+            })
         }
     })
 
@@ -110,18 +119,19 @@ describe('plugin SDK host capabilities', () => {
             [HOST_CAPABILITY_METHODS.models]: { ok: false, code: 'who-knows', message: 'odd' },
         })
         const result = await listHostModels(call)
-        expect(result.ok).toBe(false)
-        if (result.ok) return
-        expect(result.error.code).toBe('internal')
+        expect(result).toEqual({ ok: false, error: { code: 'internal', message: 'odd', retryable: false } })
     })
 
-    it('refuses an unusable completion rather than reporting success', async () => {
+    it.each([
+        { text: 'Hello', usage: { spendUsd: 0 } },
+        { model: 'vendor/alpha', usage: { spendUsd: 0 } },
+        { text: 'Hello', model: 'vendor/alpha' },
+        { text: 'Hello', model: 'vendor/alpha', usage: { spendUsd: '0' } },
+    ])('refuses an unusable completion %j', async (completion) => {
         const { call } = fakeCall({
-            [HOST_CAPABILITY_METHODS.complete]: { ok: true, result: { text: 'Hello' } },
+            [HOST_CAPABILITY_METHODS.complete]: { ok: true, result: completion },
         })
         const result = await completeWithHostModel(call, { model: 'vendor/alpha', prompt: 'Hi' })
-        expect(result.ok).toBe(false)
-        if (result.ok) return
-        expect(result.error.code).toBe('internal')
+        expect(result).toMatchObject({ ok: false, error: { code: 'internal', retryable: false } })
     })
 })

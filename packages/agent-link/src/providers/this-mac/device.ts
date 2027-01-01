@@ -21,7 +21,9 @@ export interface ThisMac {
     showBird?(bindingId: string): void;
     /** Opens the agent's name for editing on the app's own screen. The workspace can't set a name. */
     showRename?(bindingId: string): void;
-    /** Starts signing in through the normal browser. */
+    /** Only set by the native shell for its own server. */
+    readonly managedLocal?: boolean;
+    /** Requests owner sign-in locally or browser sign-in elsewhere. */
     signIn?(): void;
     /** What signing in through the browser left for this page. Given once, then null. */
     takeSignIn?(): Promise<{ code: string; verifier: string } | null>;

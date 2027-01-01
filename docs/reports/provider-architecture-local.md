@@ -1,6 +1,6 @@
 # Provider architecture and local qualification
 
-Chat base `18d7e9df246cf519832f98c4505f8565431547eb`. macOS arm64, Node 24.22.1, Bun 1.3.14, Supabase CLI 3.8.0 and Docker Desktop engine 29.9.3. Supabase stayed on loopback. The subsequent private staging deployment used Clerk, SQLite and S3. There was no production change, publication or release. The [Supabase provider source](https://github.com/Saluana/or3-provider-supabase) is now public on GitHub. The initial tests used an unpublished build. The package requires the matching Chat host integration. See the [local setup guide](../../public/_documentation/cloud/provider-supabase.md) and the [provider README](../../../or3-provider-supabase/README.md).
+Chat base `18d7e9df246cf519832f98c4505f8565431547eb`. macOS arm64, Node 24.22.1, Bun 1.3.14, Supabase CLI 3.8.0 and Docker Desktop engine 29.9.3. Supabase stayed on loopback. The subsequent private staging deployment used Clerk, SQLite and S3. There was no production change. After qualification, `or3-provider-supabase@0.1.0` was published to npm from its [public source](https://github.com/Saluana/or3-provider-supabase). The initial tests used an unpublished build. The package requires the matching Chat host integration. See the [local setup guide](../../public/_documentation/cloud/provider-supabase.md) and the [provider README](../../../or3-provider-supabase/README.md).
 
 ## Read-only audit and implementation choices
 

@@ -90,6 +90,7 @@ jobs:
         with:
           filters: |
             agent_link:
+              - '.github/actions/**'
               - 'packages/agent-link/**'
               - 'packages/agent-connector/**'
               - 'packages/openclaw-or3/**'
@@ -101,6 +102,7 @@ jobs:
               - 'app/**'
               - 'server/**'
             browser:
+              - '.github/actions/**'
               - 'app/**'
               - 'server/**'
               - 'shared/**'
@@ -109,6 +111,7 @@ jobs:
               - 'extensions/**'
               - 'plugins/**'
               - 'tests/e2e/{chat-tools,chat-tools-cloud,openai-adapter}.spec.ts'
+              - 'tests/e2e/home-widget-containment.spec.ts'
               - 'tests/e2e/fixtures/{ChatToolsJourney,CloudToolBridgeJourney}.vue'
               - 'tests/e2e/fixtures/{chat-tool*,sync-history,ai-adapter-conformance}.ts'
               - 'playwright.config.ts'
@@ -122,6 +125,7 @@ jobs:
               - 'packages/hosted-billing/**'
               - 'or3.providers.generated.json'
             recovery:
+              - '.github/actions/**'
               - 'app/components/{PageShell.vue,chat/ChatContainer.vue,chat/ContextCompactionCard.vue,dashboard/workspace/WorkspaceBackupApp.vue}'
               - 'app/composables/core/useWorkspace{Backup,Tab*}.ts'
               - 'app/composables/core/useMultiPane.ts'
@@ -157,6 +161,7 @@ jobs:
               - 'shared/**'
               - 'tests/plugin-runtime/**'
             cloud:
+              - '.github/actions/**'
               - '.github/workflows/tests.yml'
               - 'bun.lock'
               - '.dockerignore'
@@ -286,6 +291,9 @@ jobs:
         run: |
           bun scripts/release/check-lock-drift.mjs
           OR3_DOCKER_PROFILE=clerk-sqlite-s3 bun scripts/release/check-lock-drift.mjs
+      - name: Check Vitest project ownership
+        if: env.RUN_LANE == 'true'
+        run: bun run check:test-projects
       - name: Check Nitro storage profile isolation
         if: env.RUN_LANE == 'true'
         run: bunx vitest run --project=integration tests/integration/nitro-storage-profile.test.ts
@@ -341,22 +349,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         if: env.RUN_LANE == 'true'
-      - uses: actions/setup-node@v7
-        if: env.RUN_LANE == 'true'
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        if: env.RUN_LANE == 'true'
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        if: env.RUN_LANE == 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-dependencies
         if: env.RUN_LANE == 'true'
       - name: Run core tests shard ${{ matrix.shard }}/4
         if: env.RUN_LANE == 'true'
@@ -398,35 +391,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         if: env.RUN_LANE == 'true'
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/install-dependencies
         if: env.RUN_LANE == 'true'
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        if: env.RUN_LANE == 'true'
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        if: env.RUN_LANE == 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
-        if: env.RUN_LANE == 'true'
-      - name: Resolve Playwright version
+      - &lane-playwright-version
+        name: Resolve Playwright version
         if: env.RUN_LANE == 'true'
         id: playwright_version
         run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium
+      - &lane-restore-chromium
+        name: Restore Chromium
         if: env.RUN_LANE == 'true'
         id: chromium_cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-      - name: Install Chromium for browser checks
+      - &lane-install-chromium
+        name: Install Chromium for browser checks
         if: env.RUN_LANE == 'true' && steps.chromium_cache.outputs.cache-hit != 'true'
         # The runner image already has Chromium's libraries. --with-deps adds
         # optional fonts from the Ubuntu mirror, which can stall this job past
@@ -448,6 +429,9 @@ jobs:
           name: chat-tool-reliability-${{ matrix.suite }}
           path: ${{ matrix.artifact_path }}
           if-no-files-found: error
+      - name: Check Home widget containment
+        if: env.RUN_LANE == 'true' && matrix.suite == 'chat-tools'
+        run: bun run test:e2e:home-widget-containment
 
   browser-recovery:
     name: Browser E2E (Workspace recovery)
@@ -466,37 +450,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         if: env.RUN_LANE == 'true'
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/install-dependencies
         if: env.RUN_LANE == 'true'
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        if: env.RUN_LANE == 'true'
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        if: env.RUN_LANE == 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
-        if: env.RUN_LANE == 'true'
-      - name: Resolve Playwright version
-        if: env.RUN_LANE == 'true'
-        id: playwright_version
-        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Restore Chromium
-        if: env.RUN_LANE == 'true'
-        id: chromium_cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-      - name: Install Chromium for browser checks
-        if: env.RUN_LANE == 'true' && steps.chromium_cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --only-shell chromium
+      - *lane-playwright-version
+      - *lane-restore-chromium
+      - *lane-install-chromium
       - name: Check local backup, draft recovery, and original-message navigation
         if: env.RUN_LANE == 'true'
         run: bun run test:e2e:journeys tests/e2e/persistent-projects.spec.ts --grep @workspace-recovery --workers=1 --retries=0
@@ -509,24 +467,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-dependencies
       # The browser's iroh build is committed. This catches a source or output changed without a rebuild.
       - name: Check the committed iroh build against its source
         run: sh packages/agent-link/iroh-web/build.sh --check
       - name: Test device linking and the desktop control socket
-        run: node --experimental-strip-types --test packages/agent-link/test/*.test.ts desktop/test/control.test.mjs
+        run: node --experimental-strip-types --test packages/agent-link/test/*.test.ts packages/agent-link/iroh-web/test/*.test.mjs desktop/test/control.test.mjs
+      - name: Test offline relay changes
+        run: node --experimental-test-module-mocks --test packages/agent-link/iroh-web/test/host-route.mjs
       - name: Test the agent connector
         run: npm test --prefix packages/agent-connector
 
@@ -572,19 +520,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - name: Restore Bun package cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-dependencies
       - name: Run core contract test suites in parallel
         run: |
           set -euo pipefail

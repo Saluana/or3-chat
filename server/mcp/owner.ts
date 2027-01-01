@@ -1,3 +1,4 @@
+import { grokClient, isGrok, isPull } from './clients';
 import { can } from '../auth/can';
 import { toolAction } from '../../shared/mcp/agent-tools';
 import { catalog, configure, decide, reviews } from './agent-tools';
@@ -19,12 +20,14 @@ import { packQuestion, presentTurn, unpackQuestion } from './attachments';
 import type { Grant } from './store';
 
 async function present(g: Grant, app: Exclude<Awaited<ReturnType<typeof availability>>, string>): Promise<CloudAgent> {
-    const provider = isMuse(g.binding) ? 'muse' : app.dot || app.muse ? 'chatgpt' : 'grok';
+    const provider = isGrok(g.binding) ? 'grok' : isMuse(g.binding) ? 'muse' :
+        app.dot || app.muse || app.grok ? 'chatgpt' : 'grok';
     const sub = provider === 'chatgpt' && app.dot && g.ready === 1 ? await subscription(app, g) : undefined;
     return {
         id: g.id, name: g.name, createdAt: g.created, provider, status: g.status,
         capabilities: ['inbox.read', 'inbox.reply'],
-        ...(provider === 'muse' ? await museDelivery(app.store, g, app.origin) : app.dot
+        ...(isGrok(g.binding) ? { delivery: { kind: 'manual' as const } }
+            : provider === 'muse' ? await museDelivery(app.store, g, app.origin) : app.dot
             ? { delivery: { kind: 'events' as const, ready: !!sub }, lastContactAt: sub?.renewed ?? sub?.verified }
             : { delivery: { kind: 'routine' as const, ready: g.ready === 1 } }),
         ...(['testing', 'active'].includes(g.status) ? { accessExpiresAt: g.expires } : {}),
@@ -72,13 +75,14 @@ async function handle(event: H3Event, action: Action) {
         if (tools && agent.status === 'active') agent.tools = true;
         return agent;
     };
-    const direct = app.dot || app.muse;
+    const direct = app.dot || app.muse || app.grok;
     const dispatch = process.env.OR3_MCP_DISPATCH === 'true';
     if (!direct) await removeStrayRoutines(store, owner);
     if (action === 'list') return {
         providers: [
             ...app.dot && dispatch ? [{ provider: 'chatgpt', trial: true, setup: { endpoint: app.resource, clientId: app.clientId } }] : [],
             ...app.muse ? [{ provider: 'muse', trial: true, setup: { endpoint: app.resource, clientId: museClient } }] : [],
+            ...app.grok ? [{ provider: 'grok', trial: true, setup: { endpoint: app.resource, clientId: grokClient } }] : [],
             ...!direct ? [{ provider: 'grok', trial: true }] : [],
         ],
         agents: await Promise.all((await store.list(actor)).map(async g => {
@@ -98,7 +102,7 @@ async function handle(event: H3Event, action: Action) {
     if (action === 'consent' && direct) {
         const input = connectInbox.parse(body);
         if (input.owner !== owner || input.workspace !== workspace ||
-            (input.provider === 'muse' ? !app.muse : !app.dot || !dispatch)) fail('denied');
+            (input.provider === 'grok' ? !app.grok : input.provider === 'muse' ? !app.muse : !app.dot || !dispatch)) fail('denied');
         let created: string | undefined;
         try {
             const redirect = await app.consent(event.node.req, event.node.res, input.uid, owner, async binding => {
@@ -110,7 +114,7 @@ async function handle(event: H3Event, action: Action) {
                 await store.pair(actor, key, binding, test, generation);
                 await store.confirm(created, test);
                 // A pull connector is ready to read immediately. It has no callback.
-                if (input.provider === 'muse') await store.routine(created);
+                if (isPull(binding)) await store.routine(created);
             }, input.provider);
             return { redirect };
         } catch (error) {
@@ -199,7 +203,7 @@ async function handle(event: H3Event, action: Action) {
                 Buffer.byteLength(body.text) > CLOUD_TEXT_BYTES) fail('too_long');
             const input = sendCloudTurn.parse(body);
             await authorize(id, false, store);
-            if (!isMuse(g.binding) && app.dot && (!await subscription(app, g) || process.env.OR3_MCP_DISPATCH !== 'true')) fail('denied');
+            if (!isPull(g.binding) && app.dot && (!await subscription(app, g) || process.env.OR3_MCP_DISPATCH !== 'true')) fail('denied');
             const turn = await store.send(id, input.clientId, packQuestion(input.text, input.attachments));
             if (isMuse(g.binding)) wakeMuse(id);
             return presentTurn(turn);

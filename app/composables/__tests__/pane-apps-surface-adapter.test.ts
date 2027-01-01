@@ -1,39 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { watch, type Component } from 'vue';
+import type { Component } from 'vue';
 import {
     usePaneApps,
     type PaneAppDef,
-    type RegisteredPaneApp,
 } from '../core/usePaneApps';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
-import {
-    captureDifferentialSurface,
-    compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
-    type DifferentialSurfaceAdapter,
-    type DifferentialSurfaceFixture,
-} from '../../../tests/plugin-runtime/differential-surface-harness';
-
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(
-            process.cwd(),
-            'planning/complete/plugin-runtime-v2/compatibility-profiles.json'
-        ),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
-
-function select(enabled: boolean) {
-    (
-        globalThis as { __or3ContributionSurfaceSelection?: unknown }
-    ).__or3ContributionSurfaceSelection = createContributionSurfaceSelection(
-        enabled ? ['pane-apps'] : []
-    );
-}
+import type { DifferentialSurfaceFixture } from '../../../tests/plugin-runtime/differential-surface-harness';
+import { compareProfile, reactiveAdapter } from './surface-adapter.fixture';
 
 function clear() {
     const paneApps = usePaneApps();
@@ -42,15 +14,13 @@ function clear() {
     }
 }
 
-function adapter(): DifferentialSurfaceAdapter<PaneAppDef, RegisteredPaneApp> {
+function adapter() {
     const paneApps = usePaneApps();
-    return {
-        register: paneApps.registerPaneApp,
-        unregister: paneApps.unregisterPaneApp,
-        snapshot: () => paneApps.listPaneApps.value,
-        subscribe: (listener) =>
-            watch(paneApps.listPaneApps, listener, { flush: 'sync' }),
-    };
+    return reactiveAdapter(
+        paneApps.listPaneApps,
+        paneApps.registerPaneApp,
+        paneApps.unregisterPaneApp
+    );
 }
 
 describe('pane apps contribution adapter', () => {
@@ -80,16 +50,20 @@ describe('pane apps contribution adapter', () => {
             ],
             disposeRegistrations: [2],
         };
-        requireCompatibilityProfile(profiles, fixture.profileId);
         const consoleError = vi
             .spyOn(console, 'error')
             .mockImplementation(() => {});
 
-        select(false);
-        clear();
-        const expected = captureDifferentialSurface({
+        const actual = compareProfile({
+            surface: 'pane-apps',
             fixture,
-            adapter: adapter(),
+            adapter,
+            clear,
+            verifySelected() {
+                const paneApps = usePaneApps();
+                expect(paneApps.getPaneApp('z-pane')?.label).toBe('Replacement');
+                expect(paneApps.getPaneApp('missing-pane')).toBeUndefined();
+            },
             getId: (app) => app.id,
             projectValue: (app) => ({
                 id: app.id,
@@ -102,30 +76,6 @@ describe('pane apps contribution adapter', () => {
                 callbackIdentity: app.createInitialRecord === createInitialRecord,
             }),
         });
-
-        clear();
-        select(true);
-        clear();
-        const actual = captureDifferentialSurface({
-            fixture,
-            adapter: adapter(),
-            getId: (app) => app.id,
-            projectValue: (app) => ({
-                id: app.id,
-                label: app.label,
-                order: app.order,
-                componentIdentity:
-                    app.component === componentReplacement ||
-                    app.component === loader,
-                postType: app.postType,
-                callbackIdentity: app.createInitialRecord === createInitialRecord,
-            }),
-        });
-
-        const paneApps = usePaneApps();
-        expect(paneApps.getPaneApp('z-pane')?.label).toBe('Replacement');
-        expect(paneApps.getPaneApp('missing-pane')).toBeUndefined();
-        expect(compareDifferentialSurfaces(expected, actual)).toEqual([]);
         expect(actual.projectedIds).toEqual(['z-pane', 'a-pane']);
         expect(actual.exceptions.map((error) => error.message)).toEqual([
             'App id must be lowercase alphanumeric with hyphens',
@@ -156,8 +106,6 @@ describe('pane apps contribution adapter', () => {
             },
         ]);
 
-        clear();
-        select(false);
         consoleError.mockRestore();
     });
 });

@@ -936,9 +936,8 @@ export async function buildOpenRouterMessages(
         if (m.uploadHint) parts.push({ type: 'text', text: m.uploadHint });
         if (m.toolRoutingHint) parts.push({ type: 'text', text: m.toolRoutingHint });
 
-        // A failed or stopped-empty reply is not replayed, so its question can
-        // be followed directly by the next one. Send them as one user turn;
-        // providers expect user and assistant turns to alternate.
+        // Imported context and explicit continuations can leave adjacent user
+        // messages. Providers expect alternating roles.
         const previous = orMessages[orMessages.length - 1];
         if (m.role === 'user' && previous?.role === 'user' && previous.name === m.name
             && Array.isArray(previous.content)) {

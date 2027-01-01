@@ -51,10 +51,6 @@ type NativeSqliteDependencyHooks = {
     ) => Promise<void>;
 };
 
-function enabled(value: string | undefined): boolean {
-    return value?.trim().toLowerCase() === 'true';
-}
-
 function probeRuntime(runtime: string, source: string, label: string): void {
     // Explicit exit also covers Bun versions that lose uncaught CJS errors in -e.
     const result = spawnSync(runtime, ['-e', `
@@ -72,23 +68,22 @@ function probeRuntime(runtime: string, source: string, label: string): void {
     }
 }
 
-/** Whether the active configuration needs the native better-sqlite3 binding. */
-export function usesNativeSqlite(
-    env: NodeJS.ProcessEnv = process.env,
-): boolean {
-    if (!enabled(env.SSR_AUTH_ENABLED)) return false;
-
-    const authProvider =
+function usesBasicAuth(env: NodeJS.ProcessEnv): boolean {
+    if (env.SSR_AUTH_ENABLED?.trim().toLowerCase() !== 'true') return false;
+    const provider =
         env.OR3_AUTH_PROVIDER?.trim().toLowerCase() ||
         env.AUTH_PROVIDER?.trim().toLowerCase();
-    if (authProvider === 'basic-auth') return true;
+    return provider === 'basic-auth';
+}
 
-    const sqliteDriver =
-        env.OR3_SQLITE_DRIVER?.trim().toLowerCase() || 'better-sqlite3';
-    return (
-        usesSqliteProvider(env) &&
-        ['better-sqlite3', 'better', 'sqlite'].includes(sqliteDriver)
-    );
+function usesNativeSqliteProvider(env: NodeJS.ProcessEnv): boolean {
+    const driver = env.OR3_SQLITE_DRIVER?.trim().toLowerCase() || 'better-sqlite3';
+    return usesSqliteProvider(env) && ['better-sqlite3', 'better', 'sqlite'].includes(driver);
+}
+
+/** Basic Auth needs its own native binding regardless of the sync driver. */
+export function usesNativeSqlite(env: NodeJS.ProcessEnv = process.env): boolean {
+    return usesBasicAuth(env) || usesNativeSqliteProvider(env);
 }
 
 /**
@@ -99,27 +94,20 @@ export function nativeSqliteDependencyTargets(
     env: NodeJS.ProcessEnv = process.env,
     projectRoot = process.cwd(),
 ): NativeSqliteDependencyTarget[] {
-    if (!usesNativeSqlite(env)) return [];
+    const basicAuth = usesBasicAuth(env);
+    const sqlite = usesNativeSqliteProvider(env);
+    if (!basicAuth && !sqlite) return [];
 
     const targets: NativeSqliteDependencyTarget[] = [
         { cwd: projectRoot, label: 'OR3 Chat' },
     ];
-    const authProvider =
-        env.OR3_AUTH_PROVIDER?.trim().toLowerCase() ||
-        env.AUTH_PROVIDER?.trim().toLowerCase();
-    const sqliteDriver =
-        env.OR3_SQLITE_DRIVER?.trim().toLowerCase() || 'better-sqlite3';
-
-    if (authProvider === 'basic-auth') {
+    if (basicAuth) {
         targets.push({
             cwd: resolve(projectRoot, '..', 'or3-provider-basic-auth'),
             label: 'or3-provider-basic-auth',
         });
     }
-    if (
-        usesSqliteProvider(env) &&
-        ['better-sqlite3', 'better', 'sqlite'].includes(sqliteDriver)
-    ) {
+    if (sqlite) {
         targets.push({
             cwd: resolve(projectRoot, env.OR3_PROJECT_SQLITE_SOURCE || '../or3-provider-sqlite'),
             label: 'or3-provider-sqlite',
@@ -395,24 +383,20 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
             ? '--host=0.0.0.0'
             : arg;
     });
-    const sourceOverrides = { ...inheritedEnvironment };
-    if (offline) Object.assign(sourceOverrides, { SSR_AUTH_ENABLED: 'false', NUXT_SECRETS_PROVIDER: '', OR3_SYNC_ENABLED: 'false', OR3_CLOUD_SYNC_ENABLED: 'false', OR3_STORAGE_ENABLED: 'false', OR3_CLOUD_STORAGE_ENABLED: 'false', OR3_BACKGROUND_STREAMING_ENABLED: 'false' });
-    else if (ssr) sourceOverrides.SSR_AUTH_ENABLED = 'true';
-    reloadEnvironment = createDevelopmentEnvironment(process.cwd(), nuxtArgs, sourceOverrides);
-    Object.assign(process.env, await reloadEnvironment());
-    if (offline) {
-        Object.assign(process.env, {
-            SSR_AUTH_ENABLED: 'false',
-            NUXT_SECRETS_PROVIDER: '',
-            OR3_SYNC_ENABLED: 'false',
-            OR3_CLOUD_SYNC_ENABLED: 'false',
-            OR3_STORAGE_ENABLED: 'false',
-            OR3_CLOUD_STORAGE_ENABLED: 'false',
-            OR3_BACKGROUND_STREAMING_ENABLED: 'false',
-        });
-    } else if (ssr) {
-        process.env.SSR_AUTH_ENABLED = 'true';
-    }
+    // Apply the same CLI overrides during dotenv interpolation and after initial load.
+    const overrides: NodeJS.ProcessEnv = offline ? {
+        SSR_AUTH_ENABLED: 'false',
+        NUXT_SECRETS_PROVIDER: '',
+        OR3_SYNC_ENABLED: 'false',
+        OR3_CLOUD_SYNC_ENABLED: 'false',
+        OR3_STORAGE_ENABLED: 'false',
+        OR3_CLOUD_STORAGE_ENABLED: 'false',
+        OR3_BACKGROUND_STREAMING_ENABLED: 'false',
+    } : ssr ? { SSR_AUTH_ENABLED: 'true' } : {};
+    reloadEnvironment = createDevelopmentEnvironment(process.cwd(), nuxtArgs, {
+        ...inheritedEnvironment, ...overrides,
+    });
+    Object.assign(process.env, await reloadEnvironment(), overrides);
 
     if (usesBunSqlite(process.env)) {
         probeRuntime(nuxtRuntime(), `

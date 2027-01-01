@@ -1,3 +1,4 @@
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import type { AgentQuestionField, DetectedAgentCard } from '~~/shared/agents/types';
@@ -13,10 +14,6 @@ import ChatQueuedMessages from '~/components/chat/ChatQueuedMessages.vue';
 import AgentThreadDialog from '../AgentThreadDialog.vue';
 
 vi.mock('#imports', () => ({ useToast: () => ({ add: vi.fn() }) }));
-vi.mock('~/composables/useIcon', async () => {
-    const { ref } = await import('vue');
-    return { useIcon: (name: string) => ref(name) };
-});
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({ value: {} }) }));
 vi.mock('~/components/ui/AppModal.vue', () => ({
     default: { props: ['open', 'title'], template: '<section v-if="open"><h2>{{ title }}</h2><slot /><slot name="footer" /></section>' },

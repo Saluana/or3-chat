@@ -136,7 +136,10 @@ async function stack(t: TestContext) {
     channel, store, runtime, binding, post, queueFile, gate,
     sessions: () => [...transcripts.keys()],
     end: (next: typeof ending) => { ending = next },
-    queued: () => JSON.parse(readFileSync(queueFile, 'utf8')).outbound as Array<Record<string, any>>,
+    queue: () => JSON.parse(readFileSync(queueFile, 'utf8')) as {
+      outbound: Array<{ attempts: number }>
+      history: Array<{ kind: string }>
+    },
   }
 }
 
@@ -157,7 +160,9 @@ test('a turn with no text reply completes and one past the deadline turns uncert
   // The chat was not left locked, and the next question is accepted.
   world.end('deadline')
   await ask(1, 'uncertain')
-  await until(() => world.queued().every((entry) => entry.status === 'delivered'), 'both notices to be acknowledged')
+  // Acknowledged answers move out of the queue into delivery history.
+  await until(() => world.queue().history.filter((entry) => entry.kind === 'answer').length === 2, 'both notices to be acknowledged')
+  assert.deepEqual(world.queue().outbound, [])
 })
 
 test('a briefing queued through a long outage goes out as soon as the agent is connected again', async (t) => {
@@ -165,9 +170,9 @@ test('a briefing queued through a long outage goes out as soon as the agent is c
   const { store, post, binding } = world
   assert.ok((await post(`bindings/${binding.id}/pause`)).ok)
   await world.channel.outbound.sendText({ to: 'north-beach', text: 'Briefing', deliveryQueueId: 'job-1' })
-  await until(() => world.queued()[0]?.attempts > 0, 'a refused attempt')
-  const state = JSON.parse(readFileSync(world.queueFile, 'utf8'))
-  Object.assign(state.outbound[0], { attempts: 9, nextAttemptAt: Date.now() + 293_000 })
+  await until(() => (world.queue().outbound[0]?.attempts ?? 0) > 0, 'a refused attempt')
+  const state = world.queue()
+  Object.assign(state.outbound[0]!, { attempts: 9, nextAttemptAt: Date.now() + 293_000 })
   writeFileSync(world.queueFile, JSON.stringify(state))
   assert.equal(store.listThreads(owner).length, 0)
 

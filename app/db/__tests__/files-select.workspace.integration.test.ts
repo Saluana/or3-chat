@@ -1,19 +1,14 @@
-import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { evictWorkspaceDb, getDb, setActiveWorkspaceDb } from '../client';
+import { getDb, setActiveWorkspaceDb } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import { listImagePage, updateFileName } from '../files-select';
 
-let workspace: string;
 beforeEach(async () => {
-    workspace = `file-query-${crypto.randomUUID()}`;
-    await setActiveWorkspaceDb(workspace).open();
+    await openTestWorkspace('file-query');
     await getDb().file_meta.put({ hash: 'image', name: 'original.png', kind: 'image', mime_type: 'image/png',
         size_bytes: 3, deleted: false, ref_count: 1, clock: 1, created_at: 1, updated_at: 1 });
 });
-afterEach(async () => {
-    vi.restoreAllMocks(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
-    await Dexie.delete(`or3-db-${workspace}`);
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('file query ownership', () => {
     // Index selection yields before metadata hydration. Both must use one DB.

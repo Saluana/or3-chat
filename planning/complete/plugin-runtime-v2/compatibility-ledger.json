@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "18bb3bd82daa208c626939d6377f1af650a2d435b0448e39a83034935ab0c3a4",
+      "apiSha256": "c044ea590f52adcfcdd851a3ea9c1b89913f8fe64783bca763a85dc91c66788e",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -2961,7 +2961,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 111,
+              "line": 112,
               "syntaxKind": "VariableDeclaration",
               "text": "AI_SETTINGS_STORAGE_KEY = LEGACY_STORAGE_KEY"
             }
@@ -2975,7 +2975,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 71,
+              "line": 72,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultToolOverrides: Record<string, boolean>;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    experimentalPromptSelection: boolean;\n    /** Personal opt-in for Agents. Never authorizes a computer by itself. */\n    experimentalAgents: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
             }
@@ -3055,7 +3055,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 96,
+              "line": 97,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface CapturedContextPreference {\n    readonly db: Or3DB;\n    readonly workspaceGeneration: number;\n    readonly maxContextTokens: number | null;\n    readonly maxToolRounds: number | null;\n    readonly experimentalToolRouting: boolean;\n    readonly experimentalPromptSelection: boolean;\n    readonly decisionModel: string;\n    readonly fastModel: string;\n}"
             }
@@ -3329,7 +3329,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 113,
+              "line": 114,
               "syntaxKind": "VariableDeclaration",
               "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,\n    defaultToolOverrides: {},\n    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,\n    experimentalToolRouting: true,\n    experimentalPromptSelection: false,\n    experimentalAgents: false,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
             }
@@ -4245,7 +4245,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 109,
+              "line": 110,
               "syntaxKind": "VariableDeclaration",
               "text": "LEGACY_STORAGE_KEY = 'or3.ai.settings.v1'"
             }
@@ -5943,7 +5943,7 @@
               "resolvedReturnType": "AiSettingsV1",
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 158,
+                "line": 159,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
               }
@@ -5952,7 +5952,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 158,
+              "line": 159,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
             }
@@ -6891,7 +6891,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 340,
+                "line": 364,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAiSettings();"
               }
@@ -6900,7 +6900,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 340,
+              "line": 364,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAiSettings();"
             }
@@ -11788,7 +11788,7 @@
     },
     {
       "source": "app/core/hooks/hooks.ts",
-      "apiSha256": "936403faffd67b1c1daccf86b6e46880dc2ecf080965df9cc1046a8ec19d444c",
+      "apiSha256": "bf2494260c321614cb08ade5dd5db047a0ca96a6dcab9a620deed3632110f99a",
       "runtime": "client",
       "publicPaths": [
         "~/core/hooks",
@@ -11835,7 +11835,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 39,
+              "line": 28,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HookEngine {\n    addFilter: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number,\n        acceptedArgs?: number\n    ) => void;\n    removeFilter: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number\n    ) => void;\n    applyFilters: <T>(name: string, value: T, ...args: unknown[]) => Promise<T>;\n    applyFiltersSync: <T>(name: string, value: T, ...args: unknown[]) => T;\n\n    addAction: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number,\n        acceptedArgs?: number\n    ) => void;\n    removeAction: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number\n    ) => void;\n    doAction: (name: string, ...args: unknown[]) => Promise<void>;\n    doActionSync: (name: string, ...args: unknown[]) => void;\n\n    /** Invoke observers now, in registry order, without serial completion waits. */\n    _dispatchActionObservers: (name: string, args: unknown[]) => Promise<void>;\n\n    hasFilter: (name?: string, fn?: HookFn) => boolean | number;\n    /** True only when this callback is the sole matching filter, including wildcards. */\n    hasOnlyFilter: (name: string, fn: HookFn) => boolean;\n    /** Read-only ownership receipt; dispatching a filter is never part of validation. */\n    captureFilterChain: (names: readonly string[]) => () => boolean;\n    hasAction: (name?: string, fn?: HookFn) => boolean | number;\n    removeAllCallbacks: (priority?: number) => void;\n    currentPriority: () => number | false;\n\n    onceAction: (name: string, fn: HookFn, priority?: number) => () => void;\n    on: (name: string, fn: HookFn, opts?: OnOptions) => () => void;\n    off: (disposer: () => void) => void;\n\n    _diagnostics: {\n        timings: Record<string, number[]>;\n        errors: Record<string, number>;\n        callbacks(actionOrFilter?: HookKind): number;\n    };\n}"
             }
@@ -11849,7 +11849,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 9,
+              "line": 11,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type HookFn = (...args: unknown[]) => unknown;"
             }
@@ -11863,7 +11863,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 7,
+              "line": 9,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type HookKind = 'action' | 'filter';"
             }
@@ -11877,7 +11877,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 16,
+              "line": 18,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface OnOptions extends RegisterOptions {\n    kind?: HookKind;\n}"
             }
@@ -11891,7 +11891,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 11,
+              "line": 13,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface RegisterOptions {\n    priority?: number;\n    acceptedArgs?: number;\n}"
             }
@@ -12523,7 +12523,7 @@
     },
     {
       "source": "server/hooks/hook-engine.ts",
-      "apiSha256": "7f874ae606311b125658b23d65e57d025c13621d5f3e8a6e6a1518956f163d66",
+      "apiSha256": "f7932f8a9b2c90d264e44f7a0812ef1ef37c20dabbf1fcbe07528216c7a05d67",
       "runtime": "server",
       "publicPaths": [
         "~~/server/hooks/hook-engine"
@@ -12568,7 +12568,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 39,
+              "line": 28,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HookEngine {\n    addFilter: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number,\n        acceptedArgs?: number\n    ) => void;\n    removeFilter: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number\n    ) => void;\n    applyFilters: <T>(name: string, value: T, ...args: unknown[]) => Promise<T>;\n    applyFiltersSync: <T>(name: string, value: T, ...args: unknown[]) => T;\n\n    addAction: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number,\n        acceptedArgs?: number\n    ) => void;\n    removeAction: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number\n    ) => void;\n    doAction: (name: string, ...args: unknown[]) => Promise<void>;\n    doActionSync: (name: string, ...args: unknown[]) => void;\n\n    /** Invoke observers now, in registry order, without serial completion waits. */\n    _dispatchActionObservers: (name: string, args: unknown[]) => Promise<void>;\n\n    hasFilter: (name?: string, fn?: HookFn) => boolean | number;\n    /** True only when this callback is the sole matching filter, including wildcards. */\n    hasOnlyFilter: (name: string, fn: HookFn) => boolean;\n    /** Read-only ownership receipt; dispatching a filter is never part of validation. */\n    captureFilterChain: (names: readonly string[]) => () => boolean;\n    hasAction: (name?: string, fn?: HookFn) => boolean | number;\n    removeAllCallbacks: (priority?: number) => void;\n    currentPriority: () => number | false;\n\n    onceAction: (name: string, fn: HookFn, priority?: number) => () => void;\n    on: (name: string, fn: HookFn, opts?: OnOptions) => () => void;\n    off: (disposer: () => void) => void;\n\n    _diagnostics: {\n        timings: Record<string, number[]>;\n        errors: Record<string, number>;\n        callbacks(actionOrFilter?: HookKind): number;\n    };\n}"
             }
@@ -12582,7 +12582,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 9,
+              "line": 11,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type HookFn = (...args: unknown[]) => unknown;"
             }
@@ -12596,7 +12596,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 7,
+              "line": 9,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type HookKind = 'action' | 'filter';"
             }
@@ -12610,7 +12610,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 16,
+              "line": 18,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface OnOptions extends RegisterOptions {\n    kind?: HookKind;\n}"
             }
@@ -12624,7 +12624,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 11,
+              "line": 13,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface RegisterOptions {\n    priority?: number;\n    acceptedArgs?: number;\n}"
             }
@@ -13107,7 +13107,7 @@
     },
     {
       "source": "shared/hooks/hook-engine-core.ts",
-      "apiSha256": "981366e6f34d2f625711091678eb80986d435931d9d6899ea35d89628fd49400",
+      "apiSha256": "7847788e2d3b00cc6eae6ece5e706e829fc6b63d49502aeccde046108519baf5",
       "runtime": "shared",
       "publicPaths": [
         "~~/shared/hooks/hook-engine-core"
@@ -13126,7 +13126,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 34,
+              "line": 23,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ActionObserverDispatch {\n    active: WeakMap<HookFn, Set<string>>;\n    pending: Promise<unknown>[];\n}"
             }
@@ -13143,7 +13143,7 @@
               "resolvedReturnType": "HookEngine",
               "declaration": {
                 "source": "shared/hooks/hook-engine-core.ts",
-                "line": 134,
+                "line": 112,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function createHookEngine(options: HookEngineOptions = {}): HookEngine;"
               }
@@ -13152,7 +13152,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 134,
+              "line": 112,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function createHookEngine(options: HookEngineOptions = {}): HookEngine;"
             }
@@ -13166,7 +13166,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 39,
+              "line": 28,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HookEngine {\n    addFilter: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number,\n        acceptedArgs?: number\n    ) => void;\n    removeFilter: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number\n    ) => void;\n    applyFilters: <T>(name: string, value: T, ...args: unknown[]) => Promise<T>;\n    applyFiltersSync: <T>(name: string, value: T, ...args: unknown[]) => T;\n\n    addAction: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number,\n        acceptedArgs?: number\n    ) => void;\n    removeAction: <F extends HookFn>(\n        name: string,\n        fn: F,\n        priority?: number\n    ) => void;\n    doAction: (name: string, ...args: unknown[]) => Promise<void>;\n    doActionSync: (name: string, ...args: unknown[]) => void;\n\n    /** Invoke observers now, in registry order, without serial completion waits. */\n    _dispatchActionObservers: (name: string, args: unknown[]) => Promise<void>;\n\n    hasFilter: (name?: string, fn?: HookFn) => boolean | number;\n    /** True only when this callback is the sole matching filter, including wildcards. */\n    hasOnlyFilter: (name: string, fn: HookFn) => boolean;\n    /** Read-only ownership receipt; dispatching a filter is never part of validation. */\n    captureFilterChain: (names: readonly string[]) => () => boolean;\n    hasAction: (name?: string, fn?: HookFn) => boolean | number;\n    removeAllCallbacks: (priority?: number) => void;\n    currentPriority: () => number | false;\n\n    onceAction: (name: string, fn: HookFn, priority?: number) => () => void;\n    on: (name: string, fn: HookFn, opts?: OnOptions) => () => void;\n    off: (disposer: () => void) => void;\n\n    _diagnostics: {\n        timings: Record<string, number[]>;\n        errors: Record<string, number>;\n        callbacks(actionOrFilter?: HookKind): number;\n    };\n}"
             }
@@ -13180,7 +13180,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 91,
+              "line": 80,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HookEngineErrorContext {\n    error: unknown;\n    isFilter: boolean;\n    name: string;\n}"
             }
@@ -13194,7 +13194,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 97,
+              "line": 86,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HookEngineOptions {\n    logCallbackError?: (context: HookEngineErrorContext) => void;\n    resolveOnKind?: (name: string, explicitKind: HookKind | undefined) => HookKind;\n    onOffError?: (error: unknown) => void;\n}"
             }
@@ -13208,7 +13208,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 9,
+              "line": 11,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type HookFn = (...args: unknown[]) => unknown;"
             }
@@ -13222,7 +13222,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 7,
+              "line": 9,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type HookKind = 'action' | 'filter';"
             }
@@ -13236,7 +13236,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 16,
+              "line": 18,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface OnOptions extends RegisterOptions {\n    kind?: HookKind;\n}"
             }
@@ -13250,7 +13250,7 @@
           "declarations": [
             {
               "source": "shared/hooks/hook-engine-core.ts",
-              "line": 11,
+              "line": 13,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface RegisterOptions {\n    priority?: number;\n    acceptedArgs?: number;\n}"
             }

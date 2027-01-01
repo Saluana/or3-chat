@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -58,6 +58,35 @@ describe('production build performance inspection', () => {
         );
         expect(stats.css.files).toBe(1);
         expect(stats.css.rawBytes).toBe(20);
+        expect(stats.precache).toEqual({ present: false, files: 0, rawBytes: 0, gzipBytes: 0, missing: [] });
+        expect(stats.rootHtml).toMatchObject({ present: false, modulepreload: { files: 0 }, prefetch: { files: 0 } });
+    });
+
+    test.each([
+        ['200.html', 600_000, '1', 1],
+        ['index.html', 1_050_000, '0', 0],
+    ] as const)('reports %s budgets even when an override fails', (shell, limit, override, exitCode) => {
+        const cwd = fixture();
+        const root = resolve(cwd, '.output/public');
+        mkdirSync(resolve(root, '_nuxt'), { recursive: true });
+        writeFileSync(resolve(root, '_nuxt/entry.js'), 'export {}');
+        writeFileSync(resolve(root, '_nuxt/entry.css'), 'body {}');
+        writeFileSync(resolve(root, 'sw.js'), 'i([{url:"_nuxt/entry.js",revision:null}]);');
+        writeFileSync(resolve(root, shell), '<link rel="modulepreload" href="/_nuxt/entry.js">');
+        const result = spawnSync('bun', ['--no-env-file', resolve('scripts/performance/production-build.perf.ts')], {
+            cwd, encoding: 'utf8',
+            env: { PATH: process.env.PATH, OR3_PERF_OUTPUT_DIR: '.', OR3_PERF_MAX_TOTAL_JS_BYTES: override },
+        });
+        expect(result.status, result.stderr).toBe(exitCode);
+        const { budgets } = JSON.parse(readFileSync(resolve(cwd, 'production-build-assets.json'), 'utf8'));
+        expect(Object.keys(budgets)).toHaveLength(15);
+        expect(budgets.totalJavascriptRawBytes).toEqual({
+            actual: 9, limit: exitCode ? 1 : 16_500_000, direction: 'max', passed: !exitCode,
+        });
+        expect(budgets.rootModulepreloadGzipBytes.limit).toBe(limit);
+        expect(budgets.rootPrefetchFiles.limit).toBe(0);
+        if (exitCode) expect(result.stderr).toContain('totalJavascriptRawBytes: 9 must be <= 1');
+        else expect(result.stdout).toContain('are within budget; report=production-build-assets.json');
     });
 
     test('summarizes precache, resource hints, and precompressed assets', () => {
@@ -139,6 +168,10 @@ describe('production build performance inspection', () => {
         const root = fixture();
         const worker = resolve(root, 'public/sw.js');
         writeFileSync(resolve(root, 'public/200.html'), 'shell');
+        writeFileSync(worker, 'self.skipWaiting();');
+        expect(inspectProductionBuild(root).precache).toMatchObject({
+            present: false, files: 0, missing: ['public/sw.js:precache-manifest'],
+        });
         writeFileSync(worker, 'i([{url:`200.html`,revision:`abc`}],{parallel:{enabled:!0,concurrency:8}});');
         expect(inspectProductionBuild(root).precache).toMatchObject({ files: 1, rawBytes: 5, missing: [] });
         writeFileSync(worker, 'i([{url:buildUrl(),revision:null}],{});');

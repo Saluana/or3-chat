@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginGrantReviewSnapshot } from '~~/shared/plugins/grant-review';
 import { HostRpcBroker, SDK_LOGIC_RPC_METHODS, type HostRpcHandlerContext } from '~~/shared/plugins/isolation/host-rpc-broker';
 import { createRpcEvent, type RpcEnvelope } from '~~/shared/plugins/isolation/rpc-envelope';
@@ -64,11 +64,6 @@ vi.mock('~/db/client', async (original) => ({
 vi.mock('../bundled-v1-manager-runtime', () => ({
     requestWorkspacePluginReconcile: vi.fn(),
 }));
-
-vi.stubGlobal(
-    '$fetch',
-    vi.fn(async () => ({ settings: { values: {} } }))
-);
 
 import { createPortableSettingsServices } from '../portable-client-runtime';
 
@@ -198,61 +193,50 @@ function summarize(result: PluginResult<unknown>): { ok: boolean; code?: string 
 }
 
 beforeEach(async () => {
+    vi.stubGlobal('$fetch', vi.fn(async () => ({ settings: { values: {} } })));
     kvState.db = new Or3DB('portable-conformance-' + crypto.randomUUID());
     await kvState.db.open();
 });
 afterEach(async () => {
-    await kvState.db?.delete();
+    vi.unstubAllGlobals();
+    const db = kvState.db;
+    kvState.db = undefined;
+    await db?.delete();
 });
 
+function requireStorage(side: Side, backend: 'production' | 'fake' = 'production') {
+    const storage = side.context()?.storage;
+    assert.isOk(storage, `${backend} host did not expose storage after activation`);
+    return storage;
+}
+
+async function both(grants: readonly string[] = ['storage.read', 'storage.write']) {
+    return { prod: await productionSide(grants, grants), fake: await fakeSide(grants) };
+}
+
+async function stores(grants?: readonly string[]) {
+    const { prod, fake } = await both(grants);
+    return [requireStorage(prod), requireStorage(fake, 'fake')] as const;
+}
+
 describe('portable storage conformance (fake vs production dispatch)', () => {
-    async function both(grants: readonly string[] = ['storage.read', 'storage.write']) {
-        return { prod: await productionSide(grants, grants), fake: await fakeSide(grants) };
-    }
-
     it('agrees on set/get round-trips, refusals and CAS conflicts', async () => {
-        const { prod, fake } = await both();
-        const prodStorage = prod.context()?.storage;
-        const fakeStorage = fake.context()?.storage;
-        expect(prodStorage).toBeDefined();
-        expect(fakeStorage).toBeDefined();
-        if (!prodStorage || !fakeStorage) return;
+        const [prodStorage, fakeStorage] = await stores();
 
-        const pairs: Array<{
-            prod: () => Promise<PluginResult<unknown>>;
-            fake: () => Promise<PluginResult<unknown>>;
-        }> = [
-            { prod: () => prodStorage.set('k', { n: 1 }), fake: () => fakeStorage.set('k', { n: 1 }) },
-            { prod: () => prodStorage.get('k'), fake: () => fakeStorage.get('k') },
-            { prod: () => prodStorage.set('', 'bad'), fake: () => fakeStorage.set('', 'bad') },
-            {
-                prod: () => prodStorage.set('big', 'x'.repeat(40 * 1024)),
-                fake: () => fakeStorage.set('big', 'x'.repeat(40 * 1024)),
-            },
-            {
-                prod: () => prodStorage.set('guarded', 'x', { ifRevision: '1' as unknown as number }),
-                fake: () => fakeStorage.set('guarded', 'x', { ifRevision: '1' as unknown as number }),
-            },
-            {
-                prod: () => prodStorage.set('guarded', 'x', { ifRevision: 1.5 }),
-                fake: () => fakeStorage.set('guarded', 'x', { ifRevision: 1.5 }),
-            },
-            {
-                prod: () => prodStorage.set('fresh', 'v', { ifRevision: null }),
-                fake: () => fakeStorage.set('fresh', 'v', { ifRevision: null }),
-            },
-            {
-                prod: () => prodStorage.set('fresh', 'again', { ifRevision: null }),
-                fake: () => fakeStorage.set('fresh', 'again', { ifRevision: null }),
-            },
-            {
-                prod: () => prodStorage.set('k', 'stale', { ifRevision: 999 }),
-                fake: () => fakeStorage.set('k', 'stale', { ifRevision: 999 }),
-            },
-            { prod: () => prodStorage.delete('missing'), fake: () => fakeStorage.delete('missing') },
+        const steps: Array<(storage: PortablePluginContext['storage']) => Promise<PluginResult<unknown>>> = [
+            storage => storage.set('k', { n: 1 }),
+            storage => storage.get('k'),
+            storage => storage.set('', 'bad'),
+            storage => storage.set('big', 'x'.repeat(40 * 1024)),
+            storage => storage.set('guarded', 'x', { ifRevision: '1' as unknown as number }),
+            storage => storage.set('guarded', 'x', { ifRevision: 1.5 }),
+            storage => storage.set('fresh', 'v', { ifRevision: null }),
+            storage => storage.set('fresh', 'again', { ifRevision: null }),
+            storage => storage.set('k', 'stale', { ifRevision: 999 }),
+            storage => storage.delete('missing'),
         ];
-        for (const step of pairs) {
-            expect(summarize(await step.prod())).toEqual(summarize(await step.fake()));
+        for (const step of steps) {
+            expect(summarize(await step(prodStorage))).toEqual(summarize(await step(fakeStorage)));
         }
         expect(await prodStorage.get('k')).toEqual({ ok: true, value: { n: 1 } });
         expect(await fakeStorage.get('k')).toEqual({ ok: true, value: { n: 1 } });
@@ -272,10 +256,7 @@ describe('portable storage conformance (fake vs production dispatch)', () => {
     });
 
     it('agrees on delete/recreate revision continuity', async () => {
-        const { prod, fake } = await both();
-        const prodStorage = prod.context()?.storage;
-        const fakeStorage = fake.context()?.storage;
-        if (!prodStorage || !fakeStorage) return;
+        const [prodStorage, fakeStorage] = await stores();
 
         await prodStorage.set('cycle', 'v1');
         await fakeStorage.set('cycle', 'v1');
@@ -306,10 +287,7 @@ describe('portable storage conformance (fake vs production dispatch)', () => {
     });
 
     it('agrees on paged walks', async () => {
-        const { prod, fake } = await both();
-        const prodStorage = prod.context()?.storage;
-        const fakeStorage = fake.context()?.storage;
-        if (!prodStorage || !fakeStorage) return;
+        const [prodStorage, fakeStorage] = await stores();
 
         const foreign = {
             id: 'kv:plugin-storage:other.plugin:foreign',
@@ -325,7 +303,7 @@ describe('portable storage conformance (fake vs production dispatch)', () => {
             await fakeStorage.set(`k${index}`, index);
         }
         async function walk(
-            storage: NonNullable<ReturnType<Side['context']>>['storage']
+            storage: PortablePluginContext['storage']
         ): Promise<{ keys: string[]; cursors: number }> {
             const keys: string[] = [];
             let cursors = 0;
@@ -347,10 +325,7 @@ describe('portable storage conformance (fake vs production dispatch)', () => {
     });
 
     it('agrees on ungranted storage writes', async () => {
-        const { prod, fake } = await both(['storage.read']);
-        const prodStorage = prod.context()?.storage;
-        const fakeStorage = fake.context()?.storage;
-        if (!prodStorage || !fakeStorage) return;
+        const [prodStorage, fakeStorage] = await stores(['storage.read']);
         // The facade refuses before the host on both sides.
         expect(summarize(await prodStorage.set('k', 'v'))).toEqual(summarize(await fakeStorage.set('k', 'v')));
         expect(summarize(await prodStorage.set('k', 'v'))).toEqual({ ok: false, code: 'permission-denied' });
@@ -366,16 +341,12 @@ describe('portable storage conformance (fake vs production dispatch)', () => {
         // Facade allows (bootstrap carries the grant) but the broker refuses:
         // the SDK codec must surface permission-denied, never internal. The
         // fake is single-layer and cannot represent this split (see header).
-        const storage = (await productionSide(['storage.read', 'storage.write'], ['storage.read'])).context()?.storage;
-        expect(storage).toBeDefined();
-        expect(summarize(await storage!.set('k', 'v'))).toEqual({ ok: false, code: 'permission-denied' });
+        const storage = requireStorage(await productionSide(['storage.read', 'storage.write'], ['storage.read']));
+        expect(summarize(await storage.set('k', 'v'))).toEqual({ ok: false, code: 'permission-denied' });
     });
 
     it('enforces quotas on both sides', async () => {
-        const { prod, fake } = await both();
-        const prodStorage = prod.context()?.storage;
-        const fakeStorage = fake.context()?.storage;
-        if (!prodStorage || !fakeStorage) return;
+        const [prodStorage, fakeStorage] = await stores();
         for (let index = 0; index < 1000; index += 1) {
             expect(summarize(await prodStorage.set(`q${index}`, 0))).toEqual({ ok: true });
             expect(summarize(await fakeStorage.set(`q${index}`, 0))).toEqual({ ok: true });
@@ -388,13 +359,6 @@ describe('portable storage conformance (fake vs production dispatch)', () => {
 });
 
 describe('portable successful result conformance', () => {
-    async function stores() {
-        const grants = ['storage.read', 'storage.write'];
-        const prod = (await productionSide(grants, grants)).context()!.storage;
-        const fake = (await fakeSide(grants)).context()!.storage;
-        return [prod, fake] as const;
-    }
-
     it('walks live rows beyond tombstones and includes the exact prefix key', async () => {
         for (const storage of await stores()) {
             for (const key of ['a', 'b', 'c', 'ca']) await storage.set(key, key);
@@ -488,15 +452,15 @@ describe('portable production transport conformance', () => {
                 beforeService: async (name) => { if (name === 'storage.' + method) await gate; },
                 maxInFlight: 1,
             });
-            if (method === 'delete') await prod.context()!.storage.set('pending', 'must-remain');
+            if (method === 'delete') await requireStorage(prod).set('pending', 'must-remain');
             const mutation = method === 'set'
-                ? prod.context()!.storage.set('pending', 'must-not-commit')
-                : prod.context()!.storage.delete('pending');
+                ? requireStorage(prod).set('pending', 'must-not-commit')
+                : requireStorage(prod).delete('pending');
             prod.broker.setGrants(grantsSnapshot(['storage.read']));
             expect(await prod.client.call('storage.get', { key: 'pending' })).toMatchObject({ ok: false, code: 'backpressure' });
             release();
             expect(await mutation).toMatchObject({ ok: false, error: { code: 'aborted' } });
-            expect(await prod.context()!.storage.get('pending')).toEqual({ ok: true, value: method === 'delete' ? 'must-remain' : null });
+            expect(await requireStorage(prod).get('pending')).toEqual({ ok: true, value: method === 'delete' ? 'must-remain' : null });
             prod.broker.dispose();
         }
     });
@@ -520,17 +484,17 @@ describe('portable production transport conformance', () => {
         let release!: () => void;
         const gate = new Promise<void>((resolve) => { release = resolve; });
         const previous = await productionSide(['storage.write'], ['storage.write'], { beforeService: async () => gate });
-        const pending = previous.context()!.storage.set('same', 'old');
+        const pending = requireStorage(previous).set('same', 'old');
         previous.broker.dispose();
         const nextDb = new Or3DB('portable-next-' + crypto.randomUUID());
         await nextDb.open();
         try {
             kvState.db = nextDb;
             const next = await productionSide(['storage.read', 'storage.write'], ['storage.read', 'storage.write']);
-            expect(await next.context()!.storage.set('same', 'new')).toMatchObject({ ok: true });
+            expect(await requireStorage(next).set('same', 'new')).toMatchObject({ ok: true });
             release();
             expect(await pending).toMatchObject({ ok: false, error: { code: 'aborted' } });
-            expect(await next.context()!.storage.get('same')).toEqual({ ok: true, value: 'new' });
+            expect(await requireStorage(next).get('same')).toEqual({ ok: true, value: 'new' });
             expect(await previousDb.kv.count()).toBe(0);
             next.broker.dispose();
         } finally {

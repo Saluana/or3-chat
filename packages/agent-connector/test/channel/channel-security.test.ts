@@ -233,7 +233,9 @@ test('a plugin cannot choose a user, workspace or another binding', async (t) =>
   await rejects(world.adapter.bridge.registerPlugin({ code, identity, capabilities }), 'unauthorized')
   await rejects(world.adapter.bridge.registerPlugin({ code: 'guess', identity, capabilities }), 'unauthorized')
 
-  assert.ok(world.persistence.snapshot().events.every((event) => event.ownerId === 'owner-ana' && event.workspaceId === 'ws-books'))
+  const { events } = world.persistence.snapshot()
+  assert.equal(events.length, 2)
+  assert.ok(events.every((event) => event.ownerId === 'owner-ana' && event.workspaceId === 'ws-books'))
 })
 
 test('an event ID reused for different content is refused, not dropped', async (t) => {

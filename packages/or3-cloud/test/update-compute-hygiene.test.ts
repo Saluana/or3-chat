@@ -201,11 +201,13 @@ test('every Compose service bounds its logs and checks health sparingly', async 
   type Service = { logging?: unknown; healthcheck?: { test: string[]; interval: string } };
   for (const file of ['../assets/compose.yaml', '../../../compose.yaml', '../../../compose.public.yaml']) {
     const compose = Bun.YAML.parse(await readFile(join(import.meta.dir, file), 'utf8')) as { services: Record<string, Service> };
+    expect(Object.keys(compose.services).length, file).toBeGreaterThan(0);
     for (const [name, service] of Object.entries(compose.services)) {
       expect(service.logging, `${file} ${name}`).toEqual({ driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } });
-      if (service.healthcheck) expect(service.healthcheck.interval, `${file} ${name}`).toBe('30s');
+      if (name === 'caddy' && !service.healthcheck) continue;
+      expect(service.healthcheck?.interval, `${file} ${name}`).toBe('30s');
       // The distroless runtime has no `node` on PATH.
-      expect(service.healthcheck?.test ?? [], `${file} ${name}`).not.toContain('node');
+      expect(service.healthcheck?.test, `${file} ${name}`).not.toContain('node');
     }
   }
 });

@@ -1,15 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { watch } from 'vue';
+import { reactiveAdapter, requireProfile } from './surface-adapter.fixture';
 import { createRegistry } from '../_registry';
 import { ActivationTable } from '~~/shared/plugins/activation-table';
 import { ContributionRegistry } from '~~/shared/plugins/contribution-registry';
 import {
     captureDifferentialSurface,
     compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
     type DifferentialSurfaceAdapter,
     type DifferentialSurfaceFixture,
 } from '../../../tests/plugin-runtime/differential-surface-harness';
@@ -36,13 +32,7 @@ const projectValue = (value: Item) => ({
 
 describe('differential surface adapter harness', () => {
     it('binds a V1/V2 comparison to a frozen Compatibility Ledger profile', () => {
-        const profiles = JSON.parse(
-            readFileSync(
-                resolve(process.cwd(), 'planning/complete/plugin-runtime-v2/compatibility-profiles.json'),
-                'utf8'
-            )
-        ) as CompatibilityProfileDocument;
-        const profile = requireCompatibilityProfile(profiles, fixture.profileId);
+        const profile = requireProfile(fixture.profileId);
         expect(profile.behavior).toMatchObject({
             duplicate: 'replace-by-id',
             storedValue: 'shallow-frozen-copy',
@@ -53,13 +43,7 @@ describe('differential surface adapter harness', () => {
         });
 
         const v1 = createRegistry<Item>(`__or3_differential_${crypto.randomUUID()}`);
-        const v1Items = v1.useItems();
-        const v1Adapter: DifferentialSurfaceAdapter<Item> = {
-            register: v1.register,
-            unregister: v1.unregister,
-            snapshot: () => v1Items.value,
-            subscribe: (listener) => watch(v1Items, listener, { flush: 'sync' }),
-        };
+        const v1Adapter = reactiveAdapter(v1.useItems(), v1.register, v1.unregister);
 
         const activationTable = new ActivationTable();
         const kernel = new ContributionRegistry<Item, void>({

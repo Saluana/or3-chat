@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
-import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { evictWorkspaceDb, setActiveWorkspaceDb, type Or3DB } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import { dbRead } from '../read';
 import { dbRequired } from '../dbTry';
 import { messagesByThread } from '../messages';
@@ -15,17 +15,10 @@ let db: Or3DB;
 let workspace: string;
 
 beforeEach(async () => {
-    workspace = crypto.randomUUID();
-    db = setActiveWorkspaceDb(workspace);
-    await db.open();
+    ({ db, workspaceId: workspace } = await openTestWorkspace());
     vi.clearAllMocks();
 });
-afterEach(async () => {
-    vi.restoreAllMocks();
-    setActiveWorkspaceDb(null);
-    evictWorkspaceDb(workspace);
-    await Dexie.delete(db.name);
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 it('recovers a suspended chat query before filtering or reporting', async () => {
     await db.messages.put({

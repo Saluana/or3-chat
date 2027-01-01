@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { isReactive, toRaw, watch } from 'vue';
 import {
@@ -14,32 +12,14 @@ import {
     type AdminPageDef,
     type AdminWidgetDef,
 } from '../admin/useAdminPlugins';
-import { createContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
 import {
     captureDifferentialSurface,
     compareDifferentialSurfaces,
-    requireCompatibilityProfile,
-    type CompatibilityProfileDocument,
     type DifferentialSurfaceFixture,
 } from '../../../tests/plugin-runtime/differential-surface-harness';
+import { requireProfile, surfaceSelector } from './surface-adapter.fixture';
 
-const profiles = JSON.parse(
-    readFileSync(
-        resolve(
-            process.cwd(),
-            'planning/complete/plugin-runtime-v2/compatibility-profiles.json'
-        ),
-        'utf8'
-    )
-) as CompatibilityProfileDocument;
-
-function select(enabled: boolean) {
-    (
-        globalThis as { __or3ContributionSurfaceSelection?: unknown }
-    ).__or3ContributionSurfaceSelection = createContributionSurfaceSelection(
-        enabled ? ['admin-extensions'] : []
-    );
-}
+const select = surfaceSelector('admin-extensions');
 
 describe('admin extension contribution adapters', () => {
     it('removes only the source module page owned by its cleanup handle in both registries', () => {
@@ -56,7 +36,7 @@ describe('admin extension contribution adapters', () => {
         select(false);
     });
     it('matches replace-in-place pages/widgets, defaults, projections, and returns', () => {
-        requireCompatibilityProfile(profiles, 'registry.admin-extensions');
+        requireProfile('registry.admin-extensions');
         const prefix = `adapter-${crypto.randomUUID()}`;
         const pageFixture: DifferentialSurfaceFixture<AdminPageDef> = {
             profileId: 'registry.admin-extensions',

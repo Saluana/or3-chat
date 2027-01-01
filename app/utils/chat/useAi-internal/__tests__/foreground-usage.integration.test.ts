@@ -3,7 +3,8 @@ import { shallowRef } from 'vue';
 import { AssistantWriteConflict } from '~/utils/chat/generation-lease';
 import { createChatRequest } from '../requestController';
 import { finalizeTurnFailure } from '../turnFailure';
-import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { setErrorToastApi } from '~/utils/errors';
+import { beforeEach, afterEach, it, expect, vi, onTestFinished } from 'vitest';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { makeAssistantPersister } from '../persistence';
 import { runForegroundStreamLoop, type ForegroundStreamContext } from '../foregroundStream';
@@ -17,6 +18,7 @@ import type { StoredMessage } from '../types';
 import type { openRouterStream } from '~/utils/chat/openrouterStream';
 import type { ORStreamEvent } from '~~/shared/openrouter/parseOpenRouterSSE';
 const provider = vi.hoisted(() => vi.fn());
+vi.unmock('~/utils/errors');
 vi.mock('~/utils/chat/openrouterStream', () => ({ openRouterStreamWithRetry: provider }));
 let workspace: string;
 beforeEach(async () => {
@@ -108,6 +110,9 @@ it('stops during reasoning without retrying usage or a tool after losing the ass
 });
 
 it.each(['missing', 'preserved', 'deleted', 'replaced'] as const)('handles a lost stream with %s history without writing over it', async state => {
+    const add = vi.fn();
+    setErrorToastApi({ add });
+    onTestFinished(() => setErrorToastApi(null));
     const db = getDb();
     const request = createChatRequest({ requestId: 'r', originDb: db, workspaceId: workspace, threadId: 'thread',
         accumulator: { reset: vi.fn(), append: vi.fn(), finalize: vi.fn(), state: { finalized: false } } });
@@ -128,6 +133,7 @@ it.each(['missing', 'preserved', 'deleted', 'replaced'] as const)('handles a los
     { phase: 'native', requestId: 'r', threadId: 'thread', userMessageId: 'turn', modelId: 'model' });
     expect(result.status === 'failed' && !!result.recoverPrompt).toBe(state === 'missing');
     expect(result).toMatchObject({ status: 'failed', error: expect.not.stringContaining('was saved') });
+    expect(add).toHaveBeenCalledOnce();
     expect(request.persistAssistant).not.toHaveBeenCalled();
     expect(await db.messages.toArray()).toEqual(before);
 });

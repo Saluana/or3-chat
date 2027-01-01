@@ -4,7 +4,8 @@
         <form v-else-if="step === 'connect'" class="consent" :aria-busy="sending" @submit.prevent="connect">
             <h1 class="consent__title">Connect {{ service }} to OR3?</h1>
             <p><b>{{ account }}</b> · {{ workspace }}</p>
-            <p v-if="muse">Muse can read and reply in one new chat, including files you send there. Access expires after 30 days without a token refresh. Keep the connector private.</p>
+            <p v-if="grok">Every Bot on your Grok account can read and reply in this new chat, including files you send. Access expires after 30 days without a token refresh.</p>
+            <p v-else-if="muse">Muse can read and reply in one new chat, including files you send there. Access expires after 30 days without a token refresh. Keep the connector private.</p>
             <p v-else>ChatGPT can read and reply in one new chat. Other Dots and chats with access to this plugin can use it too. Keep the plugin private.</p>
             <label class="consent__field">
                 <span>Name in OR3</span>
@@ -61,15 +62,16 @@ const checkIcon = useIcon('ui.check');
 const warningIcon = useIcon('ui.warning');
 const route = useRoute();
 const muse = route.query.provider === 'muse';
-const direct = muse || route.query.provider === 'chatgpt';
-const service = muse ? 'Muse' : 'ChatGPT';
+const grok = route.query.provider === 'grok';
+const direct = grok || muse || route.query.provider === 'chatgpt';
+const service = grok ? 'Grok Bot' : muse ? 'Muse' : 'ChatGPT';
 const AGAIN = direct ? `Start sign-in again from ${service}.` : 'Go back to OR3, get a new code, and connect again from the agent’s app.';
 const uid = computed(() => typeof route.query.uid === 'string' ? route.query.uid : '');
 const { data: session } = useSessionContext();
 const account = computed(() => session.value?.session?.user?.email ?? session.value?.session?.user?.displayName ?? 'your account');
 const workspace = computed(() => session.value?.session?.workspace?.name ?? 'your workspace');
 
-const name = ref(muse ? 'Muse' : 'ChatGPT Dot');
+const name = ref(grok ? 'Grok Bot' : muse ? 'Muse' : 'ChatGPT Dot');
 const identity = computed(() => {
     const owner = session.value?.session?.user?.id;
     const workspace = session.value?.session?.workspace?.id;
@@ -95,7 +97,7 @@ async function connect() {
     sending.value = true;
     error.value = '';
     try {
-        const body: ConnectInbox = { provider: muse ? 'muse' : 'chatgpt', uid: uid.value, ...identity.value, name: name.value.trim() };
+        const body: ConnectInbox = { provider: grok ? 'grok' : muse ? 'muse' : 'chatgpt', uid: uid.value, ...identity.value, name: name.value.trim() };
         const { redirect } = await $fetch<{ redirect: string }>('/api/agents/cloud/consent', {
             method: 'POST', headers: CLOUD_WRITE_HEADERS, body, retry: 0, timeout: 20_000,
         });

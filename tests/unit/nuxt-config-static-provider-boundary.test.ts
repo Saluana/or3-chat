@@ -2,6 +2,7 @@
 import { readFileSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveBuildProfile } from '../../shared/config/build-profile';
 
 const fsObservations = vi.hoisted(() => ({
     generatedProviderReads: 0,
@@ -61,6 +62,7 @@ vi.mock('../../shared/config/module-resolution', async (importOriginal) => {
 });
 
 const originalArgv = [...process.argv];
+const root = resolve(import.meta.dirname, '../..');
 const defineNuxtConfig = (config: Record<string, unknown>) => config;
 
 describe('static generation provider import boundary', () => {
@@ -83,6 +85,72 @@ describe('static generation provider import boundary', () => {
     afterEach(() => {
         vi.unstubAllEnvs();
         process.argv = [...originalArgv];
+    });
+
+    it('isolates Mac staging, plugin and trial builds independently of the Vite cache', () => {
+        const env = {
+            OR3_MAC_SERVER_BUILD: 'true',
+            OR3_DOT_TRIAL: 'true',
+            OR3_PLUGIN_WATCH_ROOT: 'plugins',
+            OR3_PLUGIN_DEV_PROFILE: 'nested/demo',
+            OR3_SCROLL_TEST_HARNESS: 'true',
+        };
+        expect(resolveBuildProfile(root, env, false)).toMatchObject({
+            macServerBuild: true,
+            buildDir: resolve(root, 'desktop/stage/nuxt'),
+            cacheDir: resolve(root, 'node_modules/.cache/vite-e2e-scroll'),
+        });
+        expect(resolveBuildProfile(root, env, true)).toMatchObject({
+            macServerBuild: false,
+            buildDir: resolve(root, '.nuxt-dot-trial'),
+        });
+        expect(resolveBuildProfile(root, { ...env, NODE_ENV: 'production' }, true).buildDir)
+            .toBe(resolve(root, '.nuxt-plugin-dev/demo'));
+    });
+
+    it.each(['development', 'production'] as const)('isolates tool caches and gates tool fixtures in %s', async (mode) => {
+        vi.stubEnv('NODE_ENV', mode);
+        vi.stubEnv('OR3_DOT_TRIAL', 'false');
+        vi.stubEnv('OR3_PLUGIN_WATCH_ROOT', undefined);
+        vi.stubEnv('OR3_PRODUCTION_JOURNEY_TEST_HARNESS', 'false');
+        vi.stubEnv('OR3_SCROLL_TEST_HARNESS', 'false');
+        vi.stubEnv('OR3_CHAT_TOOLS_TEST_HARNESS', 'true');
+        vi.stubEnv('OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS', 'true');
+        vi.stubEnv('OR3_TOOL_CARDS_TEST_HARNESS', 'true');
+        const { default: config } = await import('../../nuxt.config');
+        expect(config.buildDir).toBe(resolve(root, '.nuxt-e2e-tool-cards'));
+        expect(config.vite?.cacheDir).toBe(resolve(root, 'node_modules/.cache/vite-e2e-chat-tools'));
+        const pages: Array<{ name: string; path: string; file: string }> = [];
+        config.hooks['pages:extend'](pages);
+        const enabled = mode === 'development';
+        expect(config.runtimeConfig.public.toolCardsTestHarness).toBe(enabled);
+        expect(config.nitro?.plugins?.includes(resolve(root, 'tests/e2e/fixtures/chat-tools-server.ts')))
+            .toBe(enabled);
+        for (const path of ['/__or3-cloud-tools-test', '/__or3-chat-tools-test', '/__or3-tool-cards-test']) {
+            expect(pages.some(page => page.path === path), path).toBe(enabled);
+            expect(config.routeRules[path], path).toEqual(enabled ? { ssr: false } : undefined);
+        }
+    });
+
+    it.each([true, false])('pairs prerendered routes and worker fallbacks for static=%s', async (isStatic) => {
+        if (!isStatic) process.argv = originalArgv.filter(arg => arg !== 'generate');
+        vi.stubEnv('OR3_MAC_SERVER_BUILD', 'true');
+        const { default: config } = await import('../../nuxt.config');
+        const macDir = resolve(root, 'desktop/stage/nuxt');
+        expect(config.buildDir === macDir).toBe(!isStatic);
+        expect(config.nitro?.prerender?.routes).toEqual(
+            isStatic ? ['/', '/openrouter-callback', '/documentation'] : ['/200.html'],
+        );
+        const worker = config.pwa?.generateSW;
+        expect(worker?.navigateFallback).toBe(isStatic ? '/index.html' : null);
+        expect(typeof worker?.urlManipulation).toBe(isStatic ? 'function' : 'undefined');
+        const rules = worker?.runtimeCaching;
+        expect(rules?.[0]?.options?.precacheFallback?.fallbackURL)
+            .toBe(isStatic ? '/openrouter-callback/index.html' : '/200.html');
+        expect(rules?.[1]?.options?.precacheFallback?.fallbackURL)
+            .toBe(isStatic ? undefined : '/200.html');
+        expect(fsObservations.generatedProviderReads).toBe(0);
+        expect(fsObservations.providerPackageChecks).toEqual([]);
     });
 
     it('excludes an unresolved scoped module when only a sibling is installed', async () => {

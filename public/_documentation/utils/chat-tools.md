@@ -232,8 +232,13 @@ saved, and source links and document review controls resolve the verified chunks
 These controls remain available after saving or reloading; when Cloud sync is
 still delivering the chunks, they appear once those chunks are available.
 
-The activity's technical details show the retained reference without a download
-action. Reloaded model history resolves the reference and verifies the chunks
+Expand a tool to inspect its inputs, inline output or error when available.
+Chat hides storage references and omits the disclosure when there are no
+details. If a requested action was unavailable, the tool shows a failure
+even when the router returned a saved diagnostic. Plugin cards keep their
+own presentation.
+
+Reloaded model history resolves the reference and verifies the chunks
 before the normal model projection and context-budget check. The model projection
 may still omit output above its own limit; that does not remove the retained full
 result.

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
+import type { Or3ExtensionManifestV2 } from '../../../admin/extensions/types';
+import type { PluginRuntimeManifestEntry } from '../../../../shared/plugins/runtime-manifest';
 import { createDescriptorKey } from '../../../../shared/plugins/descriptor-key';
 
 vi.mock('h3', () => ({
@@ -9,29 +11,29 @@ vi.mock('h3', () => ({
 
 const isSsrAuthEnabledMock = vi.fn(() => true);
 vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock as any,
+    isSsrAuthEnabled: isSsrAuthEnabledMock,
 }));
 
 const resolveSessionContextMock = vi.fn();
 vi.mock('../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock as any,
+    resolveSessionContext: resolveSessionContextMock,
 }));
 
 const listInstalledExtensionsMock = vi.fn();
 vi.mock('../../../admin/extensions/extension-manager', () => ({
-    listInstalledExtensions: listInstalledExtensionsMock as any,
+    listInstalledExtensions: listInstalledExtensionsMock,
 }));
 
 const getWorkspaceSettingsStoreMock = vi.fn(() => ({ id: 'store' }));
 vi.mock('../../../admin/stores/registry', () => ({
-    getWorkspaceSettingsStore: getWorkspaceSettingsStoreMock as any,
+    getWorkspaceSettingsStore: getWorkspaceSettingsStoreMock,
 }));
 
 const getEnabledPluginsMock = vi.fn();
 const getPluginGrantReviewMock = vi.fn();
 vi.mock('../../../admin/plugins/workspace-plugin-store', () => ({
-    getEnabledPlugins: getEnabledPluginsMock as any,
-    getPluginGrantReview: getPluginGrantReviewMock as any,
+    getEnabledPlugins: getEnabledPluginsMock,
+    getPluginGrantReview: getPluginGrantReviewMock,
     getPluginSettings: vi.fn(async () => ({})),
     readPluginAccessPolicy: vi.fn(() => null),
 }));
@@ -45,27 +47,32 @@ vi.mock('../../../admin/plugins/package-route-catalog', () => ({
 
 const readPackageClientEntryMock = vi.fn();
 vi.mock('../../../admin/plugins/package-client-entry', () => ({
-    readPackageClientEntry: readPackageClientEntryMock as any,
+    readPackageClientEntry: readPackageClientEntryMock,
     PluginPackageClientEntryError: class extends Error {},
 }));
 
 const checkPluginAccessMock = vi.fn();
 vi.mock('../../../utils/plugins/access/require-plugin-access', () => ({
-    checkPluginAccess: checkPluginAccessMock as any,
+    checkPluginAccess: checkPluginAccessMock,
 }));
 
 const useRuntimeConfigMock = vi.fn(() => ({
     admin: { pluginRuntimeLoaderEnabled: true, disableNonCorePlugins: false },
 }));
 vi.mock('#imports', () => ({
-    useRuntimeConfig: useRuntimeConfigMock as any,
+    useRuntimeConfig: useRuntimeConfigMock,
 }));
 
 function makeEvent(testQuery?: Record<string, string>): H3Event {
     return { context: { testQuery }, node: { req: { headers: {} } } } as unknown as H3Event;
 }
 
-function legacyEntry(entry: Record<string, unknown>) {
+function readyDescriptor(entry: PluginRuntimeManifestEntry | undefined) {
+    if (entry?.descriptorStatus !== 'ready') throw new Error('Expected a ready plugin descriptor');
+    return entry.descriptor;
+}
+
+function legacyEntry(entry: PluginRuntimeManifestEntry) {
     return {
         clientEntry: entry.clientEntry,
         hasServerRoutes: entry.hasServerRoutes,
@@ -80,6 +87,56 @@ const defaultEffectivePolicy = {
     requiredWorkspaceRoles: [],
     mode: 'all',
 };
+
+const handler = (await import('../runtime-manifest.get')).default;
+
+function enableModuleLoader() {
+    const admin = {
+        pluginRuntimeLoaderEnabled: true,
+        pluginModuleLoaderV2Enabled: true,
+        pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
+        disableNonCorePlugins: false,
+    };
+    useRuntimeConfigMock.mockReturnValue({ admin });
+}
+
+interface PackageOptions {
+    packageDigest?: string;
+    name?: string;
+    icon?: string;
+    required?: string[];
+    runtime?: Or3ExtensionManifestV2['runtime'];
+    routes?: NonNullable<Or3ExtensionManifestV2['runtime']['server']>['routes'];
+}
+
+function selectedPackage(id: string, options: PackageOptions = {}) {
+    return {
+        status: 'ready',
+        pluginId: id,
+        packageDigest: options.packageDigest ?? 'sha256-' + 'a'.repeat(64),
+        routes: options.routes ?? [],
+        manifest: {
+            kind: 'plugin',
+            id,
+            name: options.name ?? id,
+            ...(options.icon && { icon: options.icon }),
+            version: '1.0.0',
+            capabilities: [],
+            manifestVersion: 2,
+            engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
+            runtime: options.runtime ?? { server: { entry: 'server/index.mjs', routes: [] } },
+            requestedGrants: [],
+            features: { required: [], optional: [] },
+            dependencies: {
+                required: (options.required ?? []).map(id => ({ id, range: '^1.0.0', features: [] })),
+                optional: [],
+            },
+            trust: 'trusted-host',
+            settings: { version: 1 },
+            stateCompatibility: { version: 1, reads: { minimum: 1, maximum: 1 }, rollback: 'safe' },
+        },
+    };
+}
 
 describe('GET /api/plugins/runtime-manifest', () => {
     beforeEach(() => {
@@ -114,10 +171,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
 
     it('returns empty manifest when SSR auth is disabled', async () => {
         isSsrAuthEnabledMock.mockReturnValue(false);
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
-
         const result = await handler(makeEvent());
         expect(result.workspaceId).toBeNull();
         expect(result.enabledPluginIds).toEqual([]);
@@ -129,10 +182,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
         useRuntimeConfigMock.mockReturnValue({
             admin: { pluginRuntimeLoaderEnabled: true, disableNonCorePlugins: true },
         });
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
-
         const result = await handler(makeEvent());
 
         expect(result.enabledPluginIds).toEqual([]);
@@ -142,7 +191,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
     });
 
     it('limits the startup response to the workspace and skips discovery when empty', async () => {
-        const handler = (await import('../runtime-manifest.get')).default;
         const empty = await handler(makeEvent({ scope: 'enabled' }));
         expect(empty.installedPluginIds).toEqual([]);
         expect(listInstalledExtensionsMock).not.toHaveBeenCalled();
@@ -165,10 +213,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
 
     it('returns empty manifest when workspace is not resolved', async () => {
         resolveSessionContextMock.mockResolvedValue({ authenticated: true, workspace: undefined });
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
-
         const result = await handler(makeEvent());
         expect(result.workspaceId).toBeNull();
         expect(result.enabledPluginIds).toEqual([]);
@@ -207,22 +251,18 @@ describe('GET /api/plugins/runtime-manifest', () => {
         ]);
         getEnabledPluginsMock.mockResolvedValue(['alpha', 'missing', 'alpha']);
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
-
         const result = await handler(makeEvent());
         expect(result.workspaceId).toBe('ws-1');
         expect(result.installedPluginIds).toEqual(['alpha', 'beta']);
         expect(result.enabledPluginIds).toEqual(['alpha']);
         // A V1 consumer can still select and parse its original exact fields.
-        expect(legacyEntry(result.runtime.alpha)).toEqual({
+        expect(legacyEntry(result.runtime.alpha!)).toEqual({
             clientEntry: 'client/main.client.ts',
             hasServerRoutes: true,
             loadAllowed: true,
             loadDeniedReason: undefined,
         });
-        expect(legacyEntry(result.runtime.beta)).toEqual({
+        expect(legacyEntry(result.runtime.beta!)).toEqual({
             clientEntry: undefined,
             hasServerRoutes: false,
             loadAllowed: false,
@@ -248,10 +288,11 @@ describe('GET /api/plugins/runtime-manifest', () => {
                 },
             },
         });
-        expect(result.runtime.alpha.descriptor.policyRevision).toMatch(/^sha256-[a-f0-9]{64}$/);
-        expect(result.runtime.alpha.descriptor.grantsRevision).toMatch(/^sha256-[a-f0-9]{64}$/);
-        expect(result.runtime.alpha.descriptor.descriptorKey).toMatch(/^sha256-[a-f0-9]{64}$/);
-        const { descriptorKey, ...identity } = result.runtime.alpha.descriptor;
+        const descriptor = readyDescriptor(result.runtime.alpha);
+        expect(descriptor.policyRevision).toMatch(/^sha256-[a-f0-9]{64}$/);
+        expect(descriptor.grantsRevision).toMatch(/^sha256-[a-f0-9]{64}$/);
+        expect(descriptor.descriptorKey).toMatch(/^sha256-[a-f0-9]{64}$/);
+        const { descriptorKey, ...identity } = descriptor;
         expect(await createDescriptorKey(identity)).toBe(descriptorKey);
         expect(result.runtime.beta).toMatchObject({
             mediatedLifecycleCoverage: 'managed-v1-api',
@@ -289,65 +330,26 @@ describe('GET /api/plugins/runtime-manifest', () => {
             },
         });
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
-
         const result = await handler(makeEvent());
         expect(result.enabledPluginIds).toEqual([]);
-        expect(result.runtime.alpha.loadAllowed).toBe(false);
-        expect(result.runtime.alpha.loadDeniedReason).toBe('insufficient-role');
-        expect(result.runtime.alpha.descriptorStatus).toBe('ready');
+        expect(result.runtime.alpha!.loadAllowed).toBe(false);
+        expect(result.runtime.alpha!.loadDeniedReason).toBe('insufficient-role');
+        expect(result.runtime.alpha!.descriptorStatus).toBe('ready');
     });
 
     it('publishes a selected server-only V2 package without changing the V1 lane', async () => {
-        useRuntimeConfigMock.mockReturnValue({
-            admin: {
-                pluginRuntimeLoaderEnabled: true,
-                pluginModuleLoaderV2Enabled: true,
-                pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
-                disableNonCorePlugins: false,
-            },
-        } as any);
+        enableModuleLoader();
+        const route = { method: 'GET', path: 'health', handler: 'server/health.mjs' } as const;
         listSelectedPackagesMock.mockResolvedValue([
-            {
-                status: 'ready',
-                pluginId: 'package-alpha',
-                packageDigest: `sha256-${'a'.repeat(64)}`,
-                routes: [{ method: 'GET', path: 'health', handler: 'server/health.mjs' }],
-                manifest: {
-                    kind: 'plugin',
-                    id: 'package-alpha',
-                    name: 'Package Alpha',
-                    icon: 'assets/app-icon.webp',
-                    version: '1.0.0',
-                    capabilities: [],
-                    manifestVersion: 2,
-                    engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
-                    runtime: {
-                        server: {
-                            entry: 'server/index.mjs',
-                            routes: [{ method: 'GET', path: 'health', handler: 'server/health.mjs' }],
-                        },
-                    },
-                    requestedGrants: [],
-                    features: { required: [], optional: [] },
-                    dependencies: { required: [], optional: [] },
-                    trust: 'trusted-host',
-                    settings: { version: 1 },
-                    stateCompatibility: {
-                        version: 1,
-                        reads: { minimum: 1, maximum: 1 },
-                        rollback: 'safe',
-                    },
-                },
-            },
+            selectedPackage('package-alpha', {
+                name: 'Package Alpha',
+                icon: 'assets/app-icon.webp',
+                routes: [{ ...route }],
+                runtime: { server: { entry: 'server/index.mjs', routes: [route] } },
+            }),
         ]);
         getEnabledPluginsMock.mockResolvedValue(['package-alpha']);
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
 
         expect(result.enabledPluginIds).toEqual(['package-alpha']);
@@ -370,35 +372,15 @@ describe('GET /api/plugins/runtime-manifest', () => {
     });
 
     it('publishes a selected trusted-host client entry for the proved host loader', async () => {
-        useRuntimeConfigMock.mockReturnValue({
-            admin: {
-                pluginRuntimeLoaderEnabled: true,
-                pluginModuleLoaderV2Enabled: true,
-                pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
-                disableNonCorePlugins: false,
-            },
-        } as any);
-        listSelectedPackagesMock.mockResolvedValue([{
-            status: 'ready',
-            pluginId: 'host-plugin',
-            packageDigest: 'sha256-' + 'a'.repeat(64),
-            routes: [],
-            manifest: {
-                kind: 'plugin', id: 'host-plugin', name: 'Host Plugin', version: '1.0.0',
-                capabilities: [], manifestVersion: 2,
-                engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
+        enableModuleLoader();
+        listSelectedPackagesMock.mockResolvedValue([
+            selectedPackage('host-plugin', {
+                name: 'Host Plugin',
                 runtime: { client: { entry: 'client.mjs', format: 'esm', isolation: 'host' } },
-                requestedGrants: [], features: { required: [], optional: [] },
-                dependencies: { required: [], optional: [] },
-                trust: 'trusted-host', settings: { version: 1 },
-                stateCompatibility: { version: 1, reads: { minimum: 1, maximum: 1 }, rollback: 'safe' },
-            },
-        }]);
+            }),
+        ]);
         getEnabledPluginsMock.mockResolvedValue(['host-plugin']);
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
         expect(result.runtime['host-plugin']).toMatchObject({
             descriptorStatus: 'ready',
@@ -415,38 +397,10 @@ describe('GET /api/plugins/runtime-manifest', () => {
 
     it('reports a selected V2 package as blocked while the module-loader gate is off', async () => {
         listSelectedPackagesMock.mockResolvedValue([
-            {
-                status: 'ready',
-                pluginId: 'package-alpha',
-                packageDigest: `sha256-${'a'.repeat(64)}`,
-                routes: [],
-                manifest: {
-                    kind: 'plugin',
-                    id: 'package-alpha',
-                    name: 'Package Alpha',
-                    version: '1.0.0',
-                    capabilities: [],
-                    manifestVersion: 2,
-                    engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
-                    runtime: { server: { entry: 'server/index.mjs', routes: [] } },
-                    requestedGrants: [],
-                    features: { required: [], optional: [] },
-                    dependencies: { required: [], optional: [] },
-                    trust: 'trusted-host',
-                    settings: { version: 1 },
-                    stateCompatibility: {
-                        version: 1,
-                        reads: { minimum: 1, maximum: 1 },
-                        rollback: 'safe',
-                    },
-                },
-            },
+            selectedPackage('package-alpha', { name: 'Package Alpha' }),
         ]);
         getEnabledPluginsMock.mockResolvedValue(['package-alpha']);
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
 
         expect(result.enabledPluginIds).toEqual([]);
@@ -458,67 +412,11 @@ describe('GET /api/plugins/runtime-manifest', () => {
     });
 
     it('binds selected direct V2 dependencies into the descriptor key', async () => {
-        useRuntimeConfigMock.mockReturnValue({
-            admin: {
-                pluginRuntimeLoaderEnabled: true,
-                pluginModuleLoaderV2Enabled: true,
-                pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
-                disableNonCorePlugins: false,
-            },
-        } as any);
-        type DependencySet = {
-            required: Array<{ id: string; range: string; features: string[] }>;
-            optional: Array<{ id: string; range: string; features: string[] }>;
-        };
-        const serverOnlyManifest = (
-            id: string,
-            dependencies: DependencySet = { required: [], optional: [] }
-        ) => ({
-            kind: 'plugin' as const,
-            id,
-            name: id,
-            version: '1.0.0',
-            capabilities: [],
-            manifestVersion: 2 as const,
-            engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
-            runtime: {
-                server: {
-                    entry: 'server/index.mjs',
-                    routes: [],
-                },
-            },
-            requestedGrants: [],
-            features: { required: [], optional: [] },
-            dependencies,
-            trust: 'trusted-host' as const,
-            settings: { version: 1 },
-            stateCompatibility: {
-                version: 1,
-                reads: { minimum: 1, maximum: 1 },
-                rollback: 'safe' as const,
-            },
-        });
-        const dependencyDigest = `sha256-${'d'.repeat(64)}`;
+        enableModuleLoader();
+        const dependencyDigest = 'sha256-' + 'd'.repeat(64);
         listSelectedPackagesMock.mockResolvedValue([
-            {
-                status: 'ready',
-                pluginId: 'dependency',
-                packageDigest: dependencyDigest,
-                routes: [],
-                manifest: serverOnlyManifest('dependency'),
-            },
-            {
-                status: 'ready',
-                pluginId: 'dependent',
-                packageDigest: `sha256-${'e'.repeat(64)}`,
-                routes: [],
-                manifest: serverOnlyManifest('dependent', {
-                    required: [
-                        { id: 'dependency', range: '^1.0.0', features: [] },
-                    ],
-                    optional: [],
-                }),
-            },
+            selectedPackage('dependency', { packageDigest: dependencyDigest }),
+            selectedPackage('dependent', { packageDigest: 'sha256-' + 'e'.repeat(64), required: ['dependency'] }),
         ]);
         getEnabledPluginsMock.mockResolvedValue(['dependency', 'dependent']);
         const dependencyEnd = Date.now() + 60_000;
@@ -528,69 +426,27 @@ describe('GET /api/plugins/runtime-manifest', () => {
             ...(pluginId === 'dependency' ? { planEndsAt: dependencyEnd } : {}),
         }));
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
 
         expect(result.enabledPluginIds).toEqual(['dependency', 'dependent']);
-        expect(result.runtime.dependent.planEndsAt).toBe(dependencyEnd);
-        expect(result.runtime.dependent.descriptor.resolvedDependencyKeys).toEqual([
+        expect(result.runtime.dependent!.planEndsAt).toBe(dependencyEnd);
+        expect(readyDescriptor(result.runtime.dependent).resolvedDependencyKeys).toEqual([
             dependencyDigest,
         ]);
     });
 
     it('blocks dependents when a required package fails this workspace readiness gate', async () => {
-        useRuntimeConfigMock.mockReturnValue({
-            admin: {
-                pluginRuntimeLoaderEnabled: true,
-                pluginModuleLoaderV2Enabled: true,
-                pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
-                disableNonCorePlugins: false,
-            },
-        } as any);
-        const manifest = (id: string, required: string[] = []) => ({
-            kind: 'plugin' as const,
-            id,
-            name: id,
-            version: '1.0.0',
-            capabilities: [],
-            manifestVersion: 2 as const,
-            engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
-            runtime: {
-                server: {
-                    routes: [{ method: 'GET' as const, path: 'health', handler: 'server/health.mjs' }],
-                },
-            },
-            requestedGrants: [],
-            features: { required: [], optional: [] },
-            dependencies: {
-                required: required.map((id) => ({ id, range: '^1.0.0', features: [] })),
-                optional: [],
-            },
-            trust: 'trusted-host' as const,
-            settings: { version: 1 },
-            stateCompatibility: {
-                version: 1,
-                reads: { minimum: 1, maximum: 1 },
-                rollback: 'safe' as const,
-            },
+        enableModuleLoader();
+        const runtime = () => ({
+            server: { routes: [{ method: 'GET' as const, path: 'health', handler: 'server/health.mjs' }] },
         });
         listSelectedPackagesMock.mockResolvedValue([
-            {
-                status: 'ready',
-                pluginId: 'dependency',
-                packageDigest: `sha256-${'d'.repeat(64)}`,
-                routes: [],
-                manifest: manifest('dependency'),
-            },
-            {
-                status: 'ready',
-                pluginId: 'dependent',
-                packageDigest: `sha256-${'e'.repeat(64)}`,
-                routes: [],
-                manifest: manifest('dependent', ['dependency']),
-            },
+            selectedPackage('dependency', { packageDigest: 'sha256-' + 'd'.repeat(64), runtime: runtime() }),
+            selectedPackage('dependent', {
+                packageDigest: 'sha256-' + 'e'.repeat(64),
+                runtime: runtime(),
+                required: ['dependency'],
+            }),
         ]);
         getEnabledPluginsMock.mockResolvedValue(['dependency', 'dependent']);
         checkPluginAccessMock.mockImplementation(async (
@@ -605,9 +461,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
             },
         }));
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
 
         expect(result.enabledPluginIds).toEqual([]);
@@ -630,9 +483,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
             },
         ]);
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
 
         expect(result.installedPluginIds).toContain('corrupt-package');
@@ -659,9 +509,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
         ]);
         getEnabledPluginsMock.mockResolvedValue(['alpha']);
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
 
         // The id is installed but V2-owned and selects nothing: it must be
@@ -676,58 +523,13 @@ describe('GET /api/plugins/runtime-manifest', () => {
     });
 
     it('blocks selected V2 dependency cycles before issuing descriptors', async () => {
-        useRuntimeConfigMock.mockReturnValue({
-            admin: {
-                pluginRuntimeLoaderEnabled: true,
-                pluginModuleLoaderV2Enabled: true,
-                pluginModuleLoaderV2WorkspaceIds: ['ws-1'],
-                disableNonCorePlugins: false,
-            },
-        } as any);
-        const manifest = (id: string, dependencyId: string) => ({
-            kind: 'plugin' as const,
-            id,
-            name: id,
-            version: '1.0.0',
-            capabilities: [],
-            manifestVersion: 2 as const,
-            engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
-            runtime: { server: { entry: 'server/index.mjs', routes: [] } },
-            requestedGrants: [],
-            features: { required: [], optional: [] },
-            dependencies: {
-                required: [{ id: dependencyId, range: '^1.0.0', features: [] }],
-                optional: [],
-            },
-            trust: 'trusted-host' as const,
-            settings: { version: 1 },
-            stateCompatibility: {
-                version: 1,
-                reads: { minimum: 1, maximum: 1 },
-                rollback: 'safe' as const,
-            },
-        });
+        enableModuleLoader();
         listSelectedPackagesMock.mockResolvedValue([
-            {
-                status: 'ready',
-                pluginId: 'alpha',
-                packageDigest: `sha256-${'a'.repeat(64)}`,
-                routes: [],
-                manifest: manifest('alpha', 'beta'),
-            },
-            {
-                status: 'ready',
-                pluginId: 'beta',
-                packageDigest: `sha256-${'b'.repeat(64)}`,
-                routes: [],
-                manifest: manifest('beta', 'alpha'),
-            },
+            selectedPackage('alpha', { required: ['beta'] }),
+            selectedPackage('beta', { packageDigest: 'sha256-' + 'b'.repeat(64), required: ['alpha'] }),
         ]);
         getEnabledPluginsMock.mockResolvedValue(['alpha', 'beta']);
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
 
         expect(result.enabledPluginIds).toEqual([]);
@@ -756,9 +558,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
         ]);
         getEnabledPluginsMock.mockResolvedValue(['legacy-v2']);
 
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
         const result = await handler(makeEvent());
 
         expect(result.enabledPluginIds).toEqual([]);
@@ -793,10 +592,6 @@ describe('GET /api/plugins/runtime-manifest', () => {
                 },
             },
         });
-        const handler = (await import('../runtime-manifest.get')).default as (
-            event: H3Event
-        ) => Promise<any>;
-
         const first = await handler(makeEvent());
         plugin.capabilities = ['network', 'storage'];
         checkPluginAccessMock.mockResolvedValue({
@@ -813,8 +608,8 @@ describe('GET /api/plugins/runtime-manifest', () => {
         });
         const reordered = await handler(makeEvent());
 
-        expect(reordered.runtime.alpha.descriptor.descriptorKey).toBe(
-            first.runtime.alpha.descriptor.descriptorKey
+        expect(readyDescriptor(reordered.runtime.alpha).descriptorKey).toBe(
+            readyDescriptor(first.runtime.alpha).descriptorKey
         );
         expect(reordered.revision).toBe(first.revision);
 
@@ -831,8 +626,8 @@ describe('GET /api/plugins/runtime-manifest', () => {
             },
         });
         const changed = await handler(makeEvent());
-        expect(changed.runtime.alpha.descriptor.descriptorKey).not.toBe(
-            first.runtime.alpha.descriptor.descriptorKey
+        expect(readyDescriptor(changed.runtime.alpha).descriptorKey).not.toBe(
+            readyDescriptor(first.runtime.alpha).descriptorKey
         );
         expect(changed.revision).not.toBe(first.revision);
     });

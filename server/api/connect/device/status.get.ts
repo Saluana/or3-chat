@@ -23,6 +23,11 @@ import type {
 } from '../../../connect/types';
 import { getRateLimitProvider } from '../../../utils/rate-limit/store';
 import { probeRunsCapabilities } from '../../../connect/runs-probe';
+import {
+    CONNECT_PROBE_MAX_BYTES,
+    discardProbeBody,
+    readProbeJson,
+} from '../../../connect/probe-body';
 
 function record(value: unknown): Record<string, unknown> | null {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -222,7 +227,7 @@ export default defineEventHandler(async (event) => {
         return { stage: 'installing' as const };
     }
     let requestSequence = 0;
-    const probe = async (path: string): Promise<unknown> => {
+    const probe = async (path: string, maxBytes: number): Promise<unknown> => {
         const url = new URL(`${baseUrl.replace(/\/+$/, '')}${path}`);
         url.searchParams.set('_or3_setup_probe', `${Date.now()}-${++requestSequence}`);
         const response = await globalThis.fetch(url, {
@@ -237,15 +242,16 @@ export default defineEventHandler(async (event) => {
             signal: AbortSignal.timeout(4_000),
         });
         if (!response.ok && !(path === '/internal/v1/readiness' && response.status === 503)) {
+            await discardProbeBody(response);
             throw new Error('Connect readiness probe failed');
         }
-        return await response.json();
+        return await readProbeJson(response, maxBytes);
     };
 
     const [health, readiness, runners] = await Promise.allSettled([
-        probe('/internal/v1/health'),
-        probe('/internal/v1/readiness'),
-        probe('/internal/v1/chat-runners'),
+        probe('/internal/v1/health', CONNECT_PROBE_MAX_BYTES.health),
+        probe('/internal/v1/readiness', CONNECT_PROBE_MAX_BYTES.readiness),
+        probe('/internal/v1/chat-runners', CONNECT_PROBE_MAX_BYTES.chatRunners),
     ]);
     const hasUsableRunner =
         runners.status === 'fulfilled' &&

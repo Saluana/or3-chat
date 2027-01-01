@@ -1,4 +1,5 @@
 /** Several agents of one product in the Add agent dialog, against a made-up connector. */
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import AgentConnectDialog from '../AgentConnectDialog.vue';
@@ -10,10 +11,6 @@ import type { DetectedAgentCard } from '~~/shared/agents/types';
 enableAutoUnmount(afterEach);
 afterEach(() => setAgentSession(null));
 
-vi.mock('~/composables/useIcon', async () => {
-    const { ref } = await import('vue');
-    return { useIcon: (name: string) => ref(name) };
-});
 vi.mock('~/composables/agents/useAgentAccess', async () => {
     const { ref } = await import('vue');
     return { useAgentAccess: () => ({ visible: ref(true), userEnabled: ref(true), setUserEnabled: vi.fn() }) };
@@ -74,6 +71,7 @@ async function open(catalog: DetectedAgentCard[], bindings = [] as ReturnType<ty
 describe('several agents of one product', () => {
     it('shows progress on the agent being connected and blocks duplicate connection attempts', async () => {
         const view = await open([card(), card({ agentKey: 'codex', displayName: 'Codex' })]);
+        expect(view.wrapper.findAll('[data-provider-logo]').map(el => el.attributes('data-provider-logo'))).toEqual(['openclaw', 'codex']);
         view.slow.on = true;
         const buttons = view.wrapper.findAll('[data-connect]');
         await buttons[0]!.trigger('click');
@@ -104,6 +102,7 @@ describe('several agents of one product', () => {
         expect(view.boxes().every(box => !box.element.checked)).toBe(true);
         expect(document.activeElement).toBe(view.boxes()[0]!.element);
         expect(view.wrapper.findAll('[data-pick] img')).toHaveLength(1);
+        expect(view.wrapper.findAll('[data-pick] [data-provider-logo="openclaw"]')).toHaveLength(2);
         await view.boxes()[1]!.setValue(true);
         expect(view.add().text()).toBe('Add Research');
         await view.boxes()[1]!.setValue(false);

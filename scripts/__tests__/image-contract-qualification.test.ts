@@ -46,10 +46,27 @@ describe('image contract qualification', () => {
     const result = await run({ failure });
     expect(result.status).not.toBe(0);
     expect(result.output).toBeNull();
+    const last = result.trace.at(-1);
+    if (failure.startsWith('node-') || failure === 'operator-install') {
+      const failed = result.trace.at(-2);
+      expect(failed[0]).toBe('run');
+      const name = failed[failed.indexOf('--name') + 1];
+      expect(name).toMatch(/^or3-image-qualification-/);
+      expect(last).toEqual(['rm', '-f', name]);
+      expect(result.stderr).toContain('container cleanup was not confirmed');
+    } else {
+      expect(last[0]).not.toBe('rm');
+    }
   });
 
   it('rejects a mutable or mismatched image before contacting Docker', async () => {
-    for (const options of [{ image: image.replace(`@${digest}`, '') }, { operator: operator.replace(source, 'e'.repeat(40)) }]) {
+    for (const options of [
+      { image: image.replace(`@${digest}`, '') },
+      { operator: operator.replace(source, 'e'.repeat(40)) },
+      { operator: operator.replace('0.1.107', '0.1.108') },
+      { operator: operator.replace(operatorDigest, digest) },
+      { operator: '' },
+    ]) {
       const result = await run(options);
       expect(result.status).not.toBe(0);
       expect(result.trace).toEqual([]);

@@ -1,10 +1,10 @@
 import { useRuntimeConfig } from '#imports';
 import { bundledPluginCatalog } from '#build/or3/bundled-plugin-catalog';
-import type { PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
+import type { PluginRuntimeManifestEntry, PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
 import { discoverNonCorePlugins } from '~~/shared/plugins/safe-mode';
 
 import { getWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
-import type { LegacyCleanupReport } from '~~/shared/plugins/legacy-plugin-scope';
+import type { ManagedWorkspacePluginRuntime } from '~/composables/plugins/workspace-runtime';
 
 function loadWorkspacePluginModules() {
     return Promise.all([
@@ -21,12 +21,9 @@ type BundledV1Runtime = {
     reconcile(manifest: PluginRuntimeManifestResponse, isCurrent: () => boolean): Promise<void>;
 };
 
-/** True when the manifest asks this host to run a bundled V1 plugin. */
-function requestsBundledV1(manifest: PluginRuntimeManifestResponse): boolean {
-    return manifest.enabledPluginIds.some((pluginId) => {
-        const runtime = manifest.runtime[pluginId];
-        return runtime?.descriptorStatus === 'ready' && runtime.descriptor.manifestVersion === 1;
-    });
+// The coordinator has already checked load permission and workspace identity.
+function isBundledV1(entry: PluginRuntimeManifestEntry | undefined): boolean {
+    return entry?.descriptorStatus === 'ready' && entry.descriptor.manifestVersion === 1;
 }
 
 export default defineNuxtPlugin((nuxtApp) => {
@@ -70,7 +67,7 @@ export default defineNuxtPlugin((nuxtApp) => {
         // Nothing runs before the runtime exists.
         stop: async () => { await runtime?.stop(); },
         async reconcile(manifest, isCurrent) {
-            if (!runtime && !requestsBundledV1(manifest)) return;
+            if (!runtime && !manifest.enabledPluginIds.some(id => isBundledV1(manifest.runtime[id]))) return;
             const active = runtime ?? await startRuntime();
             if (!isCurrent()) return;
             await active.reconcile(manifest, isCurrent);
@@ -96,30 +93,28 @@ export default defineNuxtPlugin((nuxtApp) => {
         const bundledV1Loader = new BundledV1Loader(bundledPluginCatalog, pluginModules);
 
         // Snapshot startup-only cutover flags before any plugin code executes.
-        const managerFlags = Object.freeze({
-            enabled: runtimeConfig.public?.admin?.pluginRuntimeV2Enabled === true,
-            workspaceIds: Object.freeze([
-                ...(runtimeConfig.public?.admin?.pluginRuntimeV2WorkspaceIds ?? []),
-            ]),
+        const admin = runtimeConfig.public?.admin;
+        const enabled = admin?.pluginRuntimeV2Enabled === true;
+        const isManagerWorkspace = createWorkspaceManagerCanarySelector({
+            enabled,
+            workspaceIds: admin?.pluginRuntimeV2WorkspaceIds ?? [],
         });
-        const isManagerWorkspace = createWorkspaceManagerCanarySelector(managerFlags);
-        const v2Manager = managerFlags.enabled
+        const v2Manager = enabled
             ? createBundledV1WorkspaceManager({ loader: bundledV1Loader })
             : null;
         const shadowObserver = createWorkspacePluginShadowObserver({
-            enabled: runtimeConfig.public?.admin?.pluginRuntimeShadowEnabled !== false,
+            enabled: admin?.pluginRuntimeShadowEnabled !== false,
             catalog: bundledPluginCatalog,
         });
-        const managedPluginIds = new Set<string>();
-        const descriptorKeys = new Map<string, string>();
-        const disposers = new Map<string, () => Promise<LegacyCleanupReport>>();
+        const legacyPlugins = new Map<string, {
+            descriptorKey: string | undefined;
+            dispose: ManagedWorkspacePluginRuntime['dispose'];
+        }>();
         const stopLegacyPlugin = async (id: string) => {
-            const report = await disposers.get(id)?.();
+            const report = await legacyPlugins.get(id)?.dispose();
             if (report && (report.timedOut || report.errors.length)) throw new Error(`Plugin ${id} cleanup failed`);
             unregisterWorkspacePluginInstance(id);
-            managedPluginIds.delete(id);
-            descriptorKeys.delete(id);
-            disposers.delete(id);
+            legacyPlugins.delete(id);
             shadowObserver?.observeStop(id);
         };
 
@@ -127,27 +122,21 @@ export default defineNuxtPlugin((nuxtApp) => {
             const workspaceId = manifest.workspaceId!;
             // Server-authoritative load set: only plugins the host decided are loadable.
             const enabledSet = new Set(
-                manifest.enabledPluginIds.filter((pluginId) => {
-                    const runtime = manifest.runtime[pluginId];
-                    return (
-                        runtime?.descriptorStatus === 'ready' &&
-                        runtime.descriptor.manifestVersion === 1
-                    );
-                })
+                manifest.enabledPluginIds.filter(id => isBundledV1(manifest.runtime[id]))
             );
 
-            for (const id of Array.from(managedPluginIds)) {
+            for (const [id, plugin] of Array.from(legacyPlugins)) {
                 const entry = manifest.runtime[id];
-                if (!enabledSet.has(id) || (entry?.descriptorStatus === 'ready' && descriptorKeys.get(id) !== entry.descriptor.descriptorKey)) {
+                if (!enabledSet.has(id) || (entry?.descriptorStatus === 'ready' && plugin.descriptorKey !== entry.descriptor.descriptorKey)) {
                     await stopLegacyPlugin(id);
                     if (!isCurrent()) return;
                 }
             }
 
-            for (const pluginId of Array.from(enabledSet)) {
+            for (const pluginId of enabledSet) {
                 if (!isCurrent()) return;
 
-                if (managedPluginIds.has(pluginId)) {
+                if (legacyPlugins.has(pluginId)) {
                     continue;
                 }
 
@@ -160,7 +149,7 @@ export default defineNuxtPlugin((nuxtApp) => {
                     const runtimeEntry = manifest.runtime[pluginId];
                     shadowObserver?.recordDivergence({
                         pluginId,
-                        workspaceId: manifest.workspaceId ?? workspaceId,
+                        workspaceId,
                         runtimeEntry,
                     });
                     if (clientEntry) {
@@ -173,7 +162,7 @@ export default defineNuxtPlugin((nuxtApp) => {
                     continue;
                 }
 
-                let dispose: (() => Promise<LegacyCleanupReport>) | null = null;
+                let dispose: ManagedWorkspacePluginRuntime['dispose'] | null = null;
                 try {
                     const mod = await loaderResolution.load();
                     if (!isCurrent()) {
@@ -203,23 +192,24 @@ export default defineNuxtPlugin((nuxtApp) => {
                         dispose = null;
                         continue;
                     }
-                    managedPluginIds.add(pluginId);
-                    disposers.set(pluginId, runtime.dispose);
                     const entry = manifest.runtime[pluginId];
-                    if (entry?.descriptorStatus === 'ready') descriptorKeys.set(pluginId, entry.descriptor.descriptorKey);
+                    legacyPlugins.set(pluginId, {
+                        descriptorKey: entry?.descriptor?.descriptorKey,
+                        dispose: runtime.dispose,
+                    });
                     // Shadow-only: V1 has already imported and registered. Descriptor
                     // verification observes that outcome and never controls it.
                     shadowObserver?.observeActivation({
                         pluginId,
-                        workspaceId: manifest.workspaceId ?? workspaceId,
-                        runtimeEntry: manifest.runtime[pluginId],
-                        isStillManaged: () => managedPluginIds.has(pluginId),
+                        workspaceId,
+                        runtimeEntry: entry,
+                        isStillManaged: () => legacyPlugins.has(pluginId),
                     });
                     dispose = null;
                 } catch (error) {
                     shadowObserver?.recordDivergence({
                         pluginId,
-                        workspaceId: manifest.workspaceId ?? workspaceId,
+                        workspaceId,
                         runtimeEntry: manifest.runtime[pluginId],
                     });
                     if (dispose) {
@@ -240,7 +230,7 @@ export default defineNuxtPlugin((nuxtApp) => {
             async stop() {
                 const results = await Promise.allSettled([
                     ...(v2Manager ? [v2Manager.stopAll('workspace-session-change')] : []),
-                    ...Array.from(managedPluginIds, stopLegacyPlugin),
+                    ...Array.from(legacyPlugins.keys(), stopLegacyPlugin),
                 ]);
                 const failures = results.filter((result) => result.status === 'rejected');
                 if (failures.length) throw new AggregateError(failures.map((result) => result.reason), 'Bundled plugin teardown failed');

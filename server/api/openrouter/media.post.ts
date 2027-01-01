@@ -1,4 +1,4 @@
-import { createError, defineEventHandler, setResponseHeader, setResponseStatus } from 'h3';
+import { createError, defineEventHandler, setResponseHeader, setResponseStatus, type H3Event } from 'h3';
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
 import { requireCan } from '../../auth/can';
@@ -8,7 +8,8 @@ import { resolveOpenRouterCredential } from '../../secrets/openrouter';
 import { pendingRead } from '../../utils/or-media/parallel';
 import { mediaUploadBlock } from '../../utils/or-media/preflight';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
-import { readLimitedJsonBody, MODEL_REQUEST_BODY_LIMIT_BYTES } from '../../utils/security/limited-json-body';
+import { ANONYMOUS_UPLOAD_DEADLINE, anonymousModelBodies, readLimitedJsonBody, MODEL_REQUEST_BODY_LIMIT_BYTES } from '../../utils/security/limited-json-body';
+import { getClientKey, normalizeProxyTrustConfig } from '../../utils/net/request-identity';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import { readWorkspaceModels, requireWorkspaceModel } from '../../utils/chat/workspace-models';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
@@ -34,17 +35,16 @@ const schema = z.object({
     receipt: z.object({ appendHash: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(), ready: z.literal(true).optional(), poll: z.string().max(512), expires: z.number(), proof: z.string(), model: z.string().min(1).max(180).optional() }).strict().optional(),
 }).strict();
 
-export default defineEventHandler(async event => {
+async function generateMedia(event: H3Event, bodyClaim: ReturnType<typeof anonymousModelBodies.claim> | null) {
     requireCloudMutation(event);
     setResponseHeader(event, 'Cache-Control', 'no-store');
-    const input = pendingRead(readLimitedJsonBody(event, Math.min(MODEL_REQUEST_BODY_LIMIT_BYTES, 29 * 1024 * 1024)));
     const session = await resolveSessionContext(event);
     const cloud = isSsrAuthEnabled(event);
-    if (cloud) {
-        requireCan(session, 'workspace.write', session.workspace ? { kind: 'workspace', id: session.workspace.id } : undefined);
-        await requireCloudAccess(event, session);
-    }
-    const parsed = schema.safeParse(await input);
+    if (cloud) requireCan(session, 'workspace.write', session.workspace ? { kind: 'workspace', id: session.workspace.id } : undefined);
+    if (cloud) await requireCloudAccess(event, session);
+    // Read only once the caller may generate here; a refused upload is never buffered.
+    const parsed = schema.safeParse(await readLimitedJsonBody(event, Math.min(MODEL_REQUEST_BODY_LIMIT_BYTES, 29 * 1024 * 1024),
+        bodyClaim ? { onBytes: bodyClaim.add, deadline: ANONYMOUS_UPLOAD_DEADLINE } : {}));
     if (!parsed.success) throw createError({ statusCode: 400 });
     const { workspaceId, kind, args, refs, recovery, tool } = parsed.data;
     if (parsed.data.catalog && parsed.data.receipt) throw createError({ statusCode: 400 });
@@ -168,5 +168,15 @@ export default defineEventHandler(async event => {
         if (error instanceof MediaFailure && error.retryAfter) setResponseHeader(event, 'Retry-After', error.retryAfter);
         return error instanceof MediaFailure ? fail(error.status, error.message)
             : fail(502, 'Could not read or validate the generated media returned by OpenRouter.');
+    }
+}
+
+export default defineEventHandler(async event => {
+    const bodyClaim = isSsrAuthEnabled(event) ? null : anonymousModelBodies.claim(event,
+        getClientKey(event, normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy)));
+    try {
+        return await generateMedia(event, bodyClaim);
+    } finally {
+        bodyClaim?.release();
     }
 });

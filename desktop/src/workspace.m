@@ -85,6 +85,7 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
 @property WKWebView *web;
 @property NSProgressIndicator *spinner;
 @property BOOL signIn;
+@property LocalServer *localServer;
 @property WKNavigation *initialNavigation;
 @property NSString *chatAttempt;
 @property(copy) dispatch_block_t chatDone;
@@ -207,18 +208,20 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
                         script:(NSString *)script
                      connector:(Connector *)connector
                         agents:(BOOL)agents
-                        signIn:(BOOL)signIn {
+                        signIn:(BOOL)signIn
+                   localServer:(LocalServer *)localServer {
     if ((self = [super init])) {
         _origin = origin;
         _connector = connector;
         _agents = agents;
         _signIn = signIn;
+        _localServer = localServer;
         _pipes = [NSMutableDictionary new];
         _saving = [NSMapTable strongToStrongObjectsMapTable];
         WKWebViewConfiguration *configuration = configure(storeFor(origin));
         WKUserContentController *controller = configuration.userContentController;
         [controller addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"or3mac"];
-        NSData *options = [NSJSONSerialization dataWithJSONObject:@{@"origin" : origin, @"agents" : @(agents), @"signIn" : @(signIn)}
+        NSData *options = [NSJSONSerialization dataWithJSONObject:@{@"origin" : origin, @"agents" : @(agents), @"signIn" : @(signIn), @"managedLocal" : @(localServer != nil)}
                                                           options:NSJSONWritingWithoutEscapingSlashes
                                                             error:nil];
         NSString *source =
@@ -313,9 +316,11 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
     [_view removeFromSuperview];
 }
 - (void)forget:(dispatch_block_t)then {
-    WKWebsiteDataStore *store = _web.configuration.websiteDataStore;
     [self close];
-    [store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes
+    [Workspace clearDataForOrigin:_origin then:then];
+}
++ (void)clearDataForOrigin:(NSString *)origin then:(dispatch_block_t)then {
+    [storeFor(origin) removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes
                modifiedSince:NSDate.distantPast
            completionHandler:then];
 }
@@ -601,6 +606,21 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
         // Include '+' in what gets escaped. The server would otherwise read it as a space.
         NSString *encoded = [code stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
         [home load:[NSString stringWithFormat:@"%@?code=%@&state=%@", callback, encoded, state]];
+    }];
+}
+
+- (void)webView:(WKWebView *)view didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+    completionHandler:(TrustAnswer)completion {
+    if (!_localServer) {
+        completion(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+        return;
+    }
+    [_localServer answer:challenge completion:^(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential *credential) {
+        completion(disposition, credential);
+        // WebKit may report a rejected challenge as a cancelled navigation, which normally needs no UI.
+        if (disposition == NSURLSessionAuthChallengeCancelAuthenticationChallenge &&
+            challenge.protectionSpace.port == [NSURL URLWithString:self.origin].port.integerValue)
+            [self failed:@"unreachable"];
     }];
 }
 

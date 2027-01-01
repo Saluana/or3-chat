@@ -15,7 +15,7 @@ vi.mock('../useChatToolPreferences', () => ({
 vi.mock('~/utils/chat/tool-registry-store', () => ({ useToolRegistryRead: () => ({ listTools: ref([]), getEnabledDefinitions: registry.definitions }) }));
 vi.mock('~/utils/chat/tool-preferences', () => ({ readChatToolPreferences: vi.fn(async () => ({})) }));
 vi.mock('~/utils/chat/compaction/history', () => ({ resolveThreadProjection: mocks.projection }));
-vi.mock('~/utils/chat/transcript', () => ({ storedMessagesToCanonicalTranscript: (rows: unknown) => rows, projectTranscriptForOpenRouter: (rows: unknown) => rows }));
+vi.mock('~/utils/chat/transcript', () => ({ requestHistoryRows: (rows: unknown) => rows, projectProviderHistory: (rows: unknown) => rows }));
 vi.mock('~/utils/chat/useAi-internal/messageBuild', () => ({ buildSystemPromptMessage: async ({ masterPrompt, promptSelection }: any) => ({ role: 'system', content: `${masterPrompt}:${promptSelection}` }) }));
 vi.mock('~/core/auth/openrouter-build', () => ({ selectOpenRouterImageCandidates: async () => ({ selected: [], inlineImageCandidates: new Set() }) }));
 vi.mock('~/utils/chat/tokens', () => ({ countTokensApprox: mocks.countTokens }));

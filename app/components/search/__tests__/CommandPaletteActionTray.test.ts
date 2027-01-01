@@ -1,15 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { computed, ref } from 'vue';
+import '~/components/__tests__/mock-icon-tokens';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import type { PaletteAction } from '~/core/search/command-palette/types';
-
-vi.mock('~/composables/useThemeResolver', () => ({
-    useThemeOverrides: () => computed(() => ({})),
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    useIcon: (name: string) => ref(name),
-}));
 
 const CommandPaletteActionTray = (await import('../CommandPaletteActionTray.vue'))
     .default;

@@ -1,3 +1,5 @@
+import { localOnly, openRouterKey } from './e2e-profile';
+import { spawnPlaywright } from './e2e-launch';
 import { availableParallelism } from 'node:os';
 
 function git(...args: string[]) {
@@ -16,17 +18,11 @@ const defaultWorkers = process.env.OR3_CHAT_TOOLS_WORKERS
     ?? String(process.env.CI === 'true' ? Math.max(1, Math.min(2, availableParallelism() - 1)) : 1);
 const workerArgs = hasExplicitWorkers ? [] : [`--workers=${defaultWorkers}`];
 
-const child = Bun.spawn(['bunx', 'playwright', 'test', 'tests/e2e/chat-tools.spec.ts', ...workerArgs,
+process.exitCode = await spawnPlaywright(['tests/e2e/chat-tools.spec.ts', ...workerArgs,
     '--reporter=line,./scripts/test/chat-tools-reporter.ts', '--output=test-results/chat-tools/browser',
     ...extraArgs], {
-    stdout: 'inherit', stderr: 'inherit', env: { ...process.env,
-        OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '', NUXT_OPENROUTER_API_KEY: '',
-        OR3_CHAT_TOOLS_TEST_HARNESS: 'true', SSR_AUTH_ENABLED: 'false',
-        OR3_SYNC_ENABLED: 'false', OR3_CLOUD_SYNC_ENABLED: 'false',
-        OR3_STORAGE_ENABLED: 'false', OR3_CLOUD_STORAGE_ENABLED: 'false', OR3_BACKGROUND_STREAMING_ENABLED: 'false',
-        PW_PORT: '3117', PW_SKIP_WEB_SERVER: 'false',
-        OR3_CHAT_TOOLS_SOURCE_COMMIT: git('rev-parse', 'HEAD'),
-        OR3_CHAT_TOOLS_SOURCE_DIRTY: String(!!git('status', '--porcelain')),
-    },
-});
-process.exitCode = await child.exited;
+    ...process.env, ...localOnly, ...openRouterKey(''),
+    OR3_CHAT_TOOLS_TEST_HARNESS: 'true', PW_PORT: '3117', PW_SKIP_WEB_SERVER: 'false',
+    OR3_CHAT_TOOLS_SOURCE_COMMIT: git('rev-parse', 'HEAD'),
+    OR3_CHAT_TOOLS_SOURCE_DIRTY: String(!!git('status', '--porcelain')),
+}).exited;

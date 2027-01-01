@@ -63,20 +63,15 @@ describe('documentAiAgentLoop message builders', () => {
         expect(JSON.stringify(message)).not.toContain('"text":""');
     });
 
-    it('keeps non-empty assistant prose when present', () => {
-        const message = buildAssistantToolCallMessage({
-            assistantText: 'Reading the outline next.',
-            toolCalls: [{
-                id: 'call_1',
-                type: 'function',
-                function: { name: 'propose_edits', arguments: '{}' },
-            }],
+    it('detaches only wire fields and trims document prose and results', () => {
+        const call = { id: 'c', type: 'function' as const, index: 1, function: { name: 'lookup', arguments: '{}', extra: true } };
+        const message = buildAssistantToolCallMessage({ assistantText: '  read  ', toolCalls: [call] });
+        call.function.arguments = 'changed';
+        expect(message).toEqual({ role: 'assistant', tool_calls: [{ id: 'c', type: 'function', function: { name: 'lookup', arguments: '{}' } }],
+            content: [{ type: 'text', text: 'read' }] });
+        expect(buildToolResultMessage({ toolCallId: 'c', name: 'lookup', resultText: ' ok ' })).toEqual({
+            role: 'tool', tool_call_id: 'c', name: 'lookup', content: [{ type: 'text', text: 'ok' }],
         });
-
-        expect(message.content).toEqual([{
-            type: 'text',
-            text: 'Reading the outline next.',
-        }]);
     });
 
     it('never sends empty tool result text', () => {

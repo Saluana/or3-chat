@@ -1,3 +1,4 @@
+import { grokCallback, grokClient, isGrok } from './clients';
 import { createHmac, randomUUID } from 'node:crypto';
 import { createError, type H3Event } from 'h3';
 import { readAgentsSwitch } from '../api/agents/_request';
@@ -41,20 +42,21 @@ export function fixtureOrigin() {
 
 function init(store: InboxStore, origin: string) {
     const env = process.env;
+    const grok = env.OR3_MCP_GROK_ENABLED === 'true';
     const muse = env.OR3_MCP_MUSE_ENABLED === 'true';
     const dot = env.OR3_MCP_DOT_ENABLED === 'true';
-    const clientId = muse && !dot ? museClient : env.OR3_MCP_CLIENT_ID!;
-    const redirectUri = muse && !dot ? museCallback : env.OR3_MCP_REDIRECT_URI!;
+    const clientId = dot || (!muse && !grok) ? env.OR3_MCP_CLIENT_ID! : muse ? museClient : grokClient;
+    const redirectUri = dot || (!muse && !grok) ? env.OR3_MCP_REDIRECT_URI! : muse ? museCallback : grokCallback;
     const key = Buffer.from(env.OR3_MCP_KEY!, 'base64url');
     if (!clientId || key.length !== 32 || !redirectUri || !env.OR3_MCP_JWKS) throw Error('unavailable');
     if (dot && origin !== fixtureOrigin() && redirectUri !== chatGPTCallback)
         throw Error('invalid');
     const provider = createIssuer({
-        origin, clientId, redirectUri, dot, muse,
+        origin, clientId, redirectUri, dot, muse, grok,
         cookieKey: createHmac('sha256', key).update('cookies').digest('hex'),
         jwks: JSON.parse(env.OR3_MCP_JWKS) as IssuerOptions['jwks'], adapter: issuerAdapter(store, key, origin),
     });
-    return { ...provider, store, clientId, origin, dot, muse,
+    return { ...provider, store, clientId, origin, dot, muse, grok,
         fixtureCallback: origin === fixtureOrigin() ? env.OR3_MCP_FIXTURE_ROUTINE : undefined, cipher: recordCipher(key, origin) };
 }
 let current: ReturnType<typeof init> | undefined;
@@ -65,6 +67,8 @@ export async function availability() {
     const policy = await readAgentsSwitch();
     if (!policy.enabled) return 'off';
     const store = inboxStore();
+    const grok = process.env.OR3_MCP_GROK_ENABLED === 'true';
+    if (grok && !store?.renewMuse) return 'no_store';
     // Older version-1 providers predate atomic cancellation and Muse recovery.
     if (!store?.cancelSetup || (process.env.OR3_MCP_MUSE_ENABLED === 'true' &&
         (!store.museSignal || !store.queuedMuse || !store.renewMuse || !store.replyOnce ||
@@ -77,9 +81,9 @@ export async function availability() {
     // Only the isolated journey can use the Grok routine adapter.
     const muse = process.env.OR3_MCP_MUSE_ENABLED === 'true';
     const dot = process.env.OR3_MCP_DOT_ENABLED === 'true';
-    if (origin !== fixtureOrigin() && !dot && !muse) return 'off';
+    if (origin !== fixtureOrigin() && !dot && !muse && !grok) return 'off';
     try {
-        if (current?.store !== store || current.origin !== origin || current.dot !== dot || current.muse !== muse) current = init(store, origin);
+        if (current?.store !== store || current.origin !== origin || current.dot !== dot || current.muse !== muse || current.grok !== grok) current = init(store, origin);
         return { ...current, generation: policy.generation };
     } catch { return 'no_sign_in'; }
 }
@@ -90,13 +94,13 @@ export async function runtime() {
 }
 
 export async function authorize(id: string, allowConfirm = false, expectedStore?: InboxStore) {
-    const { store, generation, muse, dot, origin } = await runtime();
+    const { store, generation, muse, grok, dot, origin } = await runtime();
     if (expectedStore && store !== expectedStore) throw Error('denied');
     const providerId = inboxProviderId(useRuntimeConfig());
     const workspaceStore = providerId && getAuthWorkspaceStore(providerId);
     if (!workspaceStore) throw Error('unavailable');
     const g = await store.get(id);
-    if (!g || !g.binding || (isMuse(g.binding) ? !muse : !dot && origin !== fixtureOrigin())) throw Error('denied');
+    if (!g || !g.binding || (isGrok(g.binding) ? !grok : isMuse(g.binding) ? !muse : !dot && origin !== fixtureOrigin())) throw Error('denied');
     assertUserOpen(g.owner);
     const workspaces = await workspaceStore.listUserWorkspaces(g.owner, g.workspace);
     const member = workspaces.find(w => w.id === g.workspace);

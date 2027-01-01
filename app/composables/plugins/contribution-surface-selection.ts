@@ -1,5 +1,5 @@
 import {
-    normalizePluginContributionSurfaces,
+    createPluginContributionSelection,
     type PluginContributionSurfaceId,
 } from '~~/shared/plugins/contribution-surfaces';
 
@@ -15,13 +15,7 @@ type SelectionGlobals = typeof globalThis & {
 export function createContributionSurfaceSelection(
     configured: readonly string[] | null | undefined
 ): ContributionSurfaceSelection {
-    const selected = normalizePluginContributionSurfaces(configured);
-    const selectedSet = new Set<PluginContributionSurfaceId>(selected);
-    const selection: ContributionSurfaceSelection = {
-        isSelected: (surface: PluginContributionSurfaceId) => selectedSet.has(surface),
-        listSelected: () => selected,
-    };
-    return Object.freeze(selection);
+    return createPluginContributionSelection(configured);
 }
 
 /** First startup initialization wins for this browser process/HMR lifetime. */

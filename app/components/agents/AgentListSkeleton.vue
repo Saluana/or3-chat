@@ -7,6 +7,7 @@ withDefaults(defineProps<{
     rows?: number;
     /** The sidebar's rows: closer together, with no button. */
     compact?: boolean;
+    app?: boolean;
 }>(), { rows: 3 });
 </script>
 
@@ -19,8 +20,8 @@ withDefaults(defineProps<{
             </div>
         </div>
         <!-- Use the actual row grid, including its narrow layout and button widths. -->
-        <div v-else aria-hidden="true">
-            <div v-for="row in rows" :key="row" class="connect-row">
+        <div v-else aria-hidden="true" :class="{ 'dashboard-list': app }">
+            <div v-for="row in rows" :key="row" class="connect-row" :class="{ 'dashboard-list-row': app }">
                 <div class="connect-row__header">
                     <span class="connect-row__avatar" />
                     <i class="connect-row__title" />

@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { openInboxSqlite } from './sqlite';
+import { grokCallback, grokClient, isGrok, isPull } from '../clients';
 import { issuerAdapter } from '../adapter';
 import { createIssuer, isMuse, museCallback, museClient, scope, type IssuerOptions } from '../issuer';
 
@@ -23,7 +24,7 @@ it.each([undefined, 'https://or3.example'])('isolates two grants for one owner a
     const secret = randomBytes(32);
     const options = {
         adapter: issuerAdapter(store, secret, origin),
-        origin, redirectUri, clientId, muse: true, cookieKey: randomBytes(32).toString('hex'),
+        origin, redirectUri, clientId, muse: true, grok: true, cookieKey: randomBytes(32).toString('hex'),
         jwks: { keys: [privateKey.export({ format: 'jwk' })] },
     } as IssuerOptions;
     const { serve, consent, verify, issuer, resource } = createIssuer(options);
@@ -34,10 +35,10 @@ it.each([undefined, 'https://or3.example'])('isolates two grants for one owner a
             const next = await consent(req, res, url.searchParams.get('uid')!, 'owner',
                 async id => {
                     bindings.push(id);
-                    if (isMuse(id)) {
+                    if (isPull(id)) {
                         const actor = { owner: 'owner', workspace: 'workspace' };
-                        const g = store.invite(actor, 'Muse', 'digest', 1);
-                        store.pair(actor, 'digest', id, '123456', 1);
+                        const g = store.invite(actor, 'Pull', id, 1);
+                        store.pair(actor, id, id, '123456', 1);
                         store.confirm(g.id, '123456');
                         store.routine(g.id);
                     }
@@ -64,9 +65,11 @@ it.each([undefined, 'https://or3.example'])('isolates two grants for one owner a
         }
         return response;
     }
-    async function authorize(badVerifier = false, target = resource, muse = false) {
-        const client = muse ? museClient : clientId;
-        const callback = muse ? museCallback : redirectUri;
+    async function authorize(badVerifier = false, target = resource, service: 'grok' | 'muse' | 'fixture' = 'fixture') {
+        const muse = service === 'muse';
+        const grok = service === 'grok';
+        const client = grok ? grokClient : muse ? museClient : clientId;
+        const callback = grok ? grokCallback : muse ? museCallback : redirectUri;
         const verifier = randomBytes(32).toString('base64url');
         const params = new URLSearchParams({
             client_id: client, redirect_uri: callback, response_type: 'code', ...(muse ? {} : { resource }), scope,
@@ -102,12 +105,22 @@ it.each([undefined, 'https://or3.example'])('isolates two grants for one owner a
         const wrongClient = createIssuer({ ...options, clientId: 'other' });
         expect(await wrongIssuer.verify(a.access_token)).toBeNull();
         expect(await wrongClient.verify(a.access_token)).toBeNull();
-        const meta = await (await authorize(false, resource, true)).json() as Token;
+        const meta = await (await authorize(false, resource, 'muse')).json() as Token;
         expect(isMuse((await verify(meta.access_token))?.binding ?? null)).toBe(true);
         expect(isMuse(bindings[0]!)).toBe(false);
         expect(await createIssuer({ ...options, muse: false }).verify(meta.access_token)).toBeNull();
+        const bot = await (await authorize(false, resource, 'grok')).json() as Token;
+        const botId = (await verify(bot.access_token))!.binding;
+        expect(isGrok(botId)).toBe(true);
+        expect(isMuse(botId)).toBe(false);
+        expect(await createIssuer({ ...options, grok: false }).verify(bot.access_token)).toBeNull();
+        expect(await createIssuer({ ...options, muse: false }).verify(bot.access_token)).toBeTruthy();
+        const botExpiry = store.bound(botId)!.expires;
+        expect(botExpiry - Date.now()).toBeGreaterThan(29 * 86400000);
         const stored = getRawDb().prepare('SELECT * FROM mcp_issuer').all();
-        expect(JSON.stringify(stored).includes(a.access_token)).toBe(false);
+        for (const token of [a.access_token, bot.access_token, bot.refresh_token]) {
+            expect(JSON.stringify(stored).includes(token)).toBe(false);
+        }
         const renewed = await request(issuer + '/token', new URLSearchParams({
             grant_type: 'refresh_token', client_id: clientId, refresh_token: a.refresh_token, resource,
         }));
@@ -129,6 +142,14 @@ it.each([undefined, 'https://or3.example'])('isolates two grants for one owner a
             grant_type: 'refresh_token', client_id: museClient, refresh_token: token,
         }));
         vi.setSystemTime(initial - 86400000);
+        const rotateBot = (token: string) => request(issuer + '/token', new URLSearchParams({
+            grant_type: 'refresh_token', client_id: grokClient, refresh_token: token, resource,
+        }));
+        const botRotation = await rotateBot(bot.refresh_token);
+        expect(botRotation.status).toBe(200);
+        const rotatedBot = await botRotation.json() as Token;
+        expect(store.bound(botId)!.expires).toBeGreaterThan(botExpiry);
+        expect(store.bound(museId)!.expires).toBe(initial);
         const rotation = await refresh(meta.refresh_token);
         expect(rotation.status).toBe(200);
         const rotated = await rotation.json() as Token;
@@ -136,6 +157,14 @@ it.each([undefined, 'https://or3.example'])('isolates two grants for one owner a
         expect(extended).toBeGreaterThan(initial);
         vi.setSystemTime(initial + 1000);
         expect(store.findIssuer(signal.kind, signal.id)?.payload).toBe('fixture');
+        const botAgain = await rotateBot(rotatedBot.refresh_token);
+        expect(botAgain.status).toBe(200);
+        const afterRestart = createIssuer({ ...options, grok: true, muse: false, clientId: grokClient, redirectUri: grokCallback });
+        const lastBot = await botAgain.json() as Token;
+        expect((await afterRestart.verify(lastBot.access_token))?.binding).toBe(botId);
+        store.revoke(store.bound(botId)!.id);
+        expect(await afterRestart.verify(lastBot.access_token)).toBeNull();
+        expect((await rotateBot(lastBot.refresh_token)).status).toBe(400);
         const again = await refresh(rotated.refresh_token);
         expect(again.status).toBe(200);
         vi.setSystemTime(store.bound(museId)!.expires + 1000);

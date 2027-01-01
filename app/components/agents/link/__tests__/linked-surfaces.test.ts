@@ -1,4 +1,5 @@
 /** Where the keyboard goes as a linked device's screens change, against the pretend computer. */
+import '~/components/__tests__/mock-icon-tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { linkErrorText } from '../../../../../packages/agent-link/src/contract';
@@ -11,10 +12,6 @@ import LinkedSetup from '../LinkedSetup.vue';
 import LinkedSidebar from '../LinkedSidebar.vue';
 import LinkedUnlink from '../LinkedUnlink.vue';
 
-vi.mock('~/composables/useIcon', async () => {
-    const { ref } = await import('vue');
-    return { useIcon: (name: string) => ref(name) };
-});
 /** Whether the test browser has passkeys. */
 const passkeys = vi.hoisted(() => ({ here: false }));
 vi.mock('../../../../../packages/agent-link/src/secure/passkey', async original => ({

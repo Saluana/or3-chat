@@ -1,10 +1,9 @@
-// Incarnation negotiation has its own route-boundary suite; retain these tests' original focus.
-vi.mock('../../../utils/sync/history-incarnation', () => ({ requireHistoryCapability: () => {}, checkHistory: async () => undefined, assertHistoryResponse: () => {} }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { H3Event } from 'h3';
 
 import { gateway, makeEvent, resetGateway } from './gateway-fixture';
+import { checkDataRoute, genericFileRow } from './data-route-contract';
 
+const { default: handler } = await import('../pull.post');
 const pullMock = vi.fn();
 
 function makeValidBody() {
@@ -18,7 +17,6 @@ function makeValidBody() {
 
 describe('POST /api/sync/pull', () => {
     it('retains a malformed row before covering an all-invalid window and gates old readers', async () => {
-        const handler = (await import('../pull.post')).default;
         const original = await pullMock();
         pullMock.mockResolvedValue({ ...original, changes: original.changes.map((row: object) => ({ ...row, payload: { id: 'm1' } })) });
         const retain = vi.fn().mockResolvedValue({ evidenceRef: 'evidence-5' });
@@ -60,62 +58,22 @@ describe('POST /api/sync/pull', () => {
         });
         gateway.getActiveSyncGatewayAdapter.mockReturnValue({
             id: 'adapter-1',
-            pull: pullMock as any,
+            pull: pullMock,
         });
     });
 
-    it('returns 404 when SSR auth is disabled', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        gateway.isSsrAuthEnabled.mockReturnValue(false);
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
-    });
-
-    it('returns 404 when sync is disabled', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        gateway.isSyncEnabled.mockReturnValue(false);
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
+    checkDataRoute({
+        handler, makeBody: makeValidBody, dispatch: pullMock,
+        permission: 'workspace.read', recheck: 'before delivery',
     });
 
     it('returns 400 for malformed pull body', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
         gateway.readBody.mockResolvedValue({ scope: { workspaceId: '' } });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
     });
 
-    it('returns 401 when unauthenticated', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        gateway.readBody.mockResolvedValue(makeValidBody());
-        gateway.resolveSessionContext.mockResolvedValue({ authenticated: false });
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
-    });
-
-    it('returns 403 on workspace permission mismatch', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        gateway.readBody.mockResolvedValue(makeValidBody());
-        gateway.requireCan.mockImplementation(() => {
-            const err = new Error('Forbidden') as Error & { statusCode: number };
-            err.statusCode = 403;
-            throw err;
-        });
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 403 });
-    });
-
-    it('returns 429 and Retry-After when rate limited', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        gateway.readBody.mockResolvedValue(makeValidBody());
-        gateway.checkSyncRateLimit.mockReturnValue({ allowed: false, retryAfterMs: 2100 });
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 429 });
-        expect(gateway.setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'Retry-After', 3);
-    });
-
     it('sets X-RateLimit headers on success', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
         gateway.readBody.mockResolvedValue(makeValidBody());
 
         await handler(makeEvent());
@@ -124,16 +82,7 @@ describe('POST /api/sync/pull', () => {
         expect(gateway.setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'X-RateLimit-Remaining', '99');
     });
 
-    it('returns 500 when adapter is missing', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        gateway.readBody.mockResolvedValue(makeValidBody());
-        gateway.getActiveSyncGatewayAdapter.mockReturnValue(null);
-
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 500 });
-    });
-
     it('passes through adapter response and records sync request', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
         const body = makeValidBody();
         gateway.readBody.mockResolvedValue(body);
 
@@ -164,23 +113,11 @@ describe('POST /api/sync/pull', () => {
     });
 
     it('rejects a generic file change for an older reader before returning the page', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
         gateway.readBody.mockResolvedValue(makeValidBody());
         pullMock.mockResolvedValue({
             changes: [{
-                tableName: 'file_meta',
-                pk: 'sha256:file',
+                ...genericFileRow(1),
                 op: 'put',
-                payload: {
-                    hash: 'sha256:file',
-                    kind: 'file',
-                    mime_type: 'text/plain',
-                    size_bytes: 1,
-                    deleted: false,
-                    created_at: 1,
-                    updated_at: 1,
-                    clock: 1,
-                },
                 serverVersion: 6,
                 stamp: {
                     clock: 1,
@@ -206,7 +143,6 @@ describe('POST /api/sync/pull', () => {
         ['posts', { id: 'item', meta: JSON.stringify({ 'or3.workspace-item': { version: 1, trashed_at: 10 } }) }],
         ['projects', { id: 'item', data: JSON.stringify([{ kind: 'file', id: 'file-1' }]) }],
     ])('admits %s workspace semantics only to a current reader', async (tableName, payload) => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
         const response = {
             changes: [{ tableName, pk: 'item', op: 'put', payload: { deleted: false, created_at: 1, updated_at: 1, clock: 1, ...(tableName === 'posts' ? { title: '', content: '', post_type: 'postType' in payload ? payload.postType : 'doc' } : { name: '' }), ...payload }, serverVersion: 6,
                 stamp: { clock: 1, hlc: '1:1:dev', deviceId: 'dev', opId: 'a1b2c3d4-5678-4abc-8def-123456789010' } }],
@@ -221,24 +157,12 @@ describe('POST /api/sync/pull', () => {
     });
 
     it('returns a generic file change to a reader advertising file-kind v1', async () => {
-        const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
         const body = { ...makeValidBody(), fileKindCapability: 'v1' as const };
         gateway.readBody.mockResolvedValue(body);
         pullMock.mockResolvedValue({
             changes: [{
-                tableName: 'file_meta',
-                pk: 'sha256:file',
+                ...genericFileRow(1),
                 op: 'put',
-                payload: {
-                    hash: 'sha256:file',
-                    kind: 'file',
-                    mime_type: 'text/plain',
-                    size_bytes: 1,
-                    deleted: false,
-                    created_at: 1,
-                    updated_at: 1,
-                    clock: 1,
-                },
                 serverVersion: 6,
                 stamp: {
                     clock: 1,
@@ -300,9 +224,6 @@ describe('POST /api/sync/pull', () => {
             0,
         ],
     ])('returns 502 when the adapter returns %s', async (_label, response, cursor) => {
-        const handler = (await import('../pull.post')).default as (
-            event: H3Event
-        ) => Promise<unknown>;
         gateway.readBody.mockResolvedValue({ ...makeValidBody(), cursor });
         pullMock.mockResolvedValue({
             ...response,
@@ -317,9 +238,6 @@ describe('POST /api/sync/pull', () => {
     });
 
     it('returns 502 when hasMore does not advance beyond the requested cursor', async () => {
-        const handler = (await import('../pull.post')).default as (
-            event: H3Event
-        ) => Promise<unknown>;
         gateway.readBody.mockResolvedValue({
             ...makeValidBody(),
             cursor: 5,

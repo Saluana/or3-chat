@@ -14,7 +14,7 @@ import { chatBottomPadding, DEFAULT_INPUT_HEIGHT, innerInputContainerClass, inpu
 import { useChatViewport, useMessageArrival } from '~/components/chat/useChatViewport';
 import { useTranscriptMarkdown } from '~/components/chat/useTranscriptMarkdown';
 import { backupOnly } from '~/composables/agents/cloud/museDelivery';
-import { MUSE_REQUEST, deliveryOffline, excessBytes, isWaiting, PATIENCE_MS, spokenTurns } from '~/composables/agents/cloud/cloudAgents';
+import { CHECK_INBOX, deliveryOffline, excessBytes, isWaiting, PATIENCE_MS, spokenTurns } from '~/composables/agents/cloud/cloudAgents';
 import { startWriting, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useObservedElementSize } from '~/composables/ui/useObservedElementSize';
@@ -221,7 +221,7 @@ const notice = computed<Notice | undefined>(() => {
             actions: [{ id: 'about', label: 'Check connection' }, stop],
         };
     }
-    if (agent.value.provider !== 'muse' && waiting.value && tool.value?.state !== 'pending' && (impatient.value || now.value - waiting.value.createdAt > PATIENCE_MS)) return {
+    if (agent.value.provider !== 'muse' && agent.value.delivery.kind !== 'manual' && waiting.value && tool.value?.state !== 'pending' && (impatient.value || now.value - waiting.value.createdAt > PATIENCE_MS)) return {
         text: `Still waiting for ${name.value}. It may still be working, or asking for your OK in its own app.`, actions: [check, stop],
     };
     if (current.error) return { text: current.error, tone: 'warning', actions: [{ ...check, label: 'Try again' }] };
@@ -247,7 +247,7 @@ async function act(what: string) {
 const waitingAction = computed(() => {
     const current = agent.value;
     if (!active.value || notice.value?.actions?.some(action => action.id === 'stop')) return;
-    if (current?.provider === 'muse' && waiting.value?.state === 'queued') {
+    if (current && waiting.value?.state === 'queued') {
         if (current.delivery.kind === 'manual') return 'manual';
         if (current.delivery.kind === 'hook' && !current.delivery.ready && !backupOnly(current)) return 'setup';
     }
@@ -277,12 +277,12 @@ const announcement = computed(() => [deliveryLabel.value, waiting.value && progr
                         <span>{{ note }}</span>
                         <template v-if="unanswered && waitingAction">
                             <button v-if="waitingAction === 'manual'" type="button" class="cloud-action"
-                                :aria-expanded="showPrompt" @click="showPrompt = !showPrompt">Check in Muse</button>
+                                :aria-expanded="showPrompt" @click="showPrompt = !showPrompt">Check in {{ agent.provider === 'grok' ? 'Grok Bot' : 'Muse' }}</button>
                             <button v-else-if="waitingAction === 'setup'" type="button" class="cloud-action"
                                 @click="about = true">{{ agent.lastContactAt ? 'Check connection' : 'Finish setup' }}</button>
                             <button type="button" class="cloud-action" :disabled="chat.stopping" :aria-busy="chat.stopping"
                                 @click="act('stop')">{{ chat.stopping ? 'Stopping…' : 'Stop waiting' }}</button>
-                            <CloudCopyField v-if="waitingAction === 'manual' && showPrompt" prose label="Message to Muse" :value="MUSE_REQUEST" />
+                            <CloudCopyField v-if="waitingAction === 'manual' && showPrompt" prose :label="agent.provider === 'grok' ? 'Message to Grok Bot' : 'Message to Muse'" :value="CHECK_INBOX" />
                         </template>
                     </div>
                     <ChatMessage v-else-if="line" agent :message="toUi(line)" @reuse-text="draft = draft.trim() ? `${draft}\n\n${$event}` : $event">

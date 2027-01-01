@@ -4,6 +4,7 @@ import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, ref, shallowRef } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
+import { stubImageDecoder } from '~~/tests/utils/image-decoder';
 import { testRuntimeConfig } from '~~/tests/setup';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
@@ -51,6 +52,9 @@ beforeEach(async () => {
     setHookEngine(createTypedHookEngine(createHookEngine()));
     workspace = crypto.randomUUID();
     await setActiveWorkspaceDb(workspace).open();
+    // The JPEG headers below have no pixel data. Finish dimension detection
+    // without making each saved preview wait for the five-second fallback.
+    stubImageDecoder('error');
     vi.stubGlobal('Blob', NativeBlob);
     vi.stubGlobal('File', NativeFile);
     vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });

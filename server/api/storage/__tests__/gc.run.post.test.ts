@@ -1,58 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
+import {
+    getActiveStorageGatewayAdapterMock,
+    makeEvent,
+    readBodyMock,
+    requireCanMock,
+    resetStorageControl,
+} from './control-fixture';
 
-const readBodyMock = vi.fn();
 const useRuntimeConfigMock = vi.fn();
-
-vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
-
-vi.mock('h3', async (original) => ({
-    ...await original<typeof import('h3')>(),
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: readBodyMock,
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
-
-vi.mock('#imports', () => ({
-    useRuntimeConfig: useRuntimeConfigMock as any,
-}));
-
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock as any,
-}));
-
-const requireCanMock = vi.fn();
-vi.mock('../../../auth/can', () => ({
-    requireCan: requireCanMock as any,
-}));
-
-const isSsrAuthEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock as any,
-}));
-
-const isStorageEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/storage/is-storage-enabled', () => ({
-    isStorageEnabled: isStorageEnabledMock as any,
-}));
-
-vi.mock('../../../sync/gateway/registry', () => ({ getActiveSyncGatewayAdapter: () => ({ id: 'test' }) }));
 const gcMock = vi.fn();
-const getActiveStorageGatewayAdapterMock = vi.fn();
-vi.mock('../../../storage/gateway/registry', () => ({
-    getActiveStorageGatewayAdapter: getActiveStorageGatewayAdapterMock as any,
-}));
-
-function makeEvent(): H3Event {
-    return { context: {}, node: { req: { headers: {} } } } as H3Event;
-}
+vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
+vi.mock('#imports', () => ({ useRuntimeConfig: useRuntimeConfigMock }));
+vi.mock('../../../sync/gateway/registry', () => ({ getActiveSyncGatewayAdapter: () => ({ id: 'test' }) }));
 
 function makeBody() {
     return {
@@ -62,27 +22,20 @@ function makeBody() {
     };
 }
 
-async function loadHandler() {
-    return (await import('../gc/run.post')).default as (event: H3Event) => Promise<unknown>;
-}
-
 describe('POST /api/storage/gc/run', () => {
-    beforeEach(() => {
+    let handler: (event: H3Event) => Promise<unknown>;
+
+    afterEach(() => { vi.useRealTimers(); });
+
+    beforeEach(async () => {
+        // Reset the route-local cooldown map between cases.
         vi.resetModules();
-        readBodyMock.mockReset();
-        resolveSessionContextMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
-        });
-        requireCanMock.mockReset();
-        isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
-        isStorageEnabledMock.mockReset().mockReturnValue(true);
+        resetStorageControl();
         gcMock.mockReset().mockResolvedValue({ deleted_count: 2 });
-        getActiveStorageGatewayAdapterMock.mockReset().mockReturnValue({
+        getActiveStorageGatewayAdapterMock.mockReturnValue({
             id: 'adapter-1',
             deletionCoordination: { version: 1, syncProviderId: 'test' },
-            gc: gcMock as any,
+            gc: gcMock,
         });
         useRuntimeConfigMock.mockReset().mockReturnValue({
             storage: {
@@ -90,31 +43,28 @@ describe('POST /api/storage/gc/run', () => {
                 gcCooldownMs: 60_000,
             },
         });
+        handler = (await import('../gc/run.post')).default;
     });
 
     it('refuses oversized control metadata before buffering it', async () => {
-        const request = { context: {}, node: { req: { headers: { 'content-length': '1048576' } } } } as unknown as H3Event;
-        const route = (await import('../gc/run.post')).default;
-        await expect(route(request)).rejects.toMatchObject({ statusCode: 413 });
+        const request = makeEvent({ 'content-length': '1048576' });
+        await expect(handler(request)).rejects.toMatchObject({ statusCode: 413 });
         expect(readBodyMock).not.toHaveBeenCalled();
     });
 
     it('refuses GC when the adapter cannot coordinate physical deletion with canonical writes', async () => {
         getActiveStorageGatewayAdapterMock.mockReturnValue({ id: 'legacy', gc: gcMock });
         readBodyMock.mockResolvedValue(makeBody());
-        const handler = await loadHandler();
         expect(await handler(makeEvent())).toMatchObject({ deleted_count: 0, status: 'disabled', reason: 'deletion_coordination_required' });
         expect(gcMock).not.toHaveBeenCalled();
     });
     it('returns 400 for schema errors', async () => {
-        const handler = await loadHandler();
         readBodyMock.mockResolvedValue({});
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
     });
 
     it('uses default retention_seconds of 30 days when omitted', async () => {
-        const handler = await loadHandler();
         readBodyMock.mockResolvedValue({ workspace_id: 'ws-1' });
 
         await handler(makeEvent());
@@ -127,7 +77,6 @@ describe('POST /api/storage/gc/run', () => {
     });
 
     it('uses runtime-config retention_seconds default when omitted', async () => {
-        const handler = await loadHandler();
         useRuntimeConfigMock.mockReturnValue({
             storage: {
                 gcRetentionSeconds: 7200,
@@ -146,7 +95,6 @@ describe('POST /api/storage/gc/run', () => {
     });
 
     it('enforces admin.access permission', async () => {
-        const handler = await loadHandler();
         readBodyMock.mockResolvedValue(makeBody());
 
         await handler(makeEvent());
@@ -161,7 +109,6 @@ describe('POST /api/storage/gc/run', () => {
     it('throttles repeated runs per workspace but allows other workspaces', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-02-06T12:00:00.000Z'));
-        const handler = await loadHandler();
 
         readBodyMock.mockResolvedValue({ workspace_id: 'ws-1' });
         await expect(handler(makeEvent())).resolves.toEqual({ deleted_count: 2 });
@@ -171,12 +118,9 @@ describe('POST /api/storage/gc/run', () => {
 
         readBodyMock.mockResolvedValue({ workspace_id: 'ws-2' });
         await expect(handler(makeEvent())).resolves.toEqual({ deleted_count: 2 });
-
-        vi.useRealTimers();
     });
 
     it('returns 500 when adapter is missing', async () => {
-        const handler = await loadHandler();
         readBodyMock.mockResolvedValue(makeBody());
         getActiveStorageGatewayAdapterMock.mockReturnValue(null);
 
@@ -184,7 +128,6 @@ describe('POST /api/storage/gc/run', () => {
     });
 
     it('returns 501 when adapter does not support gc', async () => {
-        const handler = await loadHandler();
         readBodyMock.mockResolvedValue(makeBody());
         getActiveStorageGatewayAdapterMock.mockReturnValue({ id: 'adapter-1' });
 
@@ -197,7 +140,6 @@ describe('POST /api/storage/gc/run', () => {
             status: 'disabled',
             reason: 'canonical_reference_state_required',
         });
-        const handler = await loadHandler();
         readBodyMock.mockResolvedValue(makeBody());
 
         await expect(handler(makeEvent())).resolves.toEqual({

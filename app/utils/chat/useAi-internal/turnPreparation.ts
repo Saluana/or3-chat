@@ -21,7 +21,7 @@ import { parseHashes, mergeAssistantFileHashes } from '~/utils/files/attachments
 import { resolveThreadProjection, requestHistoryFingerprint } from '~/utils/chat/compaction/history';
 import { recoveryInputFingerprint, discardStaleRecovery, type NativeSendMessageParams } from '~/utils/chat/native-recovery';
 import { isReadOnlyTool } from '~~/shared/chat/tool-policy';
-import { projectProviderHistory } from '~/utils/chat/transcript';
+import { projectProviderHistory, requestHistoryRows } from '~/utils/chat/transcript';
 import { waitForTranscriptToolResultSync } from '~/utils/chat/tool-result-sync';
 import { buildParts, shouldKeepAssistantMessage, getChatModalities } from '~/utils/chat/messages';
 import { prepareOpenRouterRequest, getBackgroundClientToolCapability } from '~/utils/chat/openrouterStream';
@@ -424,15 +424,16 @@ export function createTurnPreparation(ports: {
             try {
                 if (historyRead && 'error' in historyRead) throw historyRead.error;
                 let projection = historyRead?.projection ?? await read(() => resolveThreadProjection(preparationThreadId, requestScope.originDb));
-                const history = projectProviderHistory(projection.messages);
+                uploadHistory = requestHistoryRows(projection.messages);
+                const history = projectProviderHistory(uploadHistory);
                 const reread = await waitForTranscriptToolResultSync(history, requestScope.originDb, preparationSignal);
                 if (reread) {
                     markExternalWait();
                     if (!ownsPreparation()) return aborted();
                     projection = await read(() => resolveThreadProjection(preparationThreadId, requestScope.originDb));
+                    uploadHistory = requestHistoryRows(projection.messages);
                 }
                 sourceFingerprint = requestHistoryFingerprint(projection);
-                uploadHistory = projection.messages;
                 const segment = projection.segments.at(-1);
                 // Use only this thread's raw rows, matching the routing query even on reference branches.
                 if (capturedPreference.experimentalToolRouting)
@@ -452,8 +453,8 @@ export function createTurnPreparation(ports: {
                     if ([...excluded].some((id) => !projection.messages.some((row) => row.id === id && row.thread_id === preparationThreadId))) {
                         return early({ status: 'rejected', requestId, reason: 'unavailable' });
                     }
-                    canonicalHistory = projectProviderHistory(projection.messages.filter(row => !excluded.has(row.id)));
-                } else if (!sendMessagesParams.historyOverride) canonicalHistory = reread ? projectProviderHistory(projection.messages) : history;
+                    canonicalHistory = projectProviderHistory(uploadHistory.filter(row => !excluded.has(row.id)));
+                } else if (!sendMessagesParams.historyOverride) canonicalHistory = reread ? projectProviderHistory(uploadHistory) : history;
             } catch (error) {
                 if (!ownsPreparation()) return aborted();
                 toast.add({ title: 'Conversation unavailable', description: presentError(error).message, color: 'warning' });

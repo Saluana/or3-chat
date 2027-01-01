@@ -197,7 +197,7 @@ describe('versioned SQLite canonical admission', () => {
         const remove = [ref, file].map(op => ({
             ...write(op.tableName, op.pk, undefined, 3), operation: 'delete' as const,
         }));
-        expect((await push(...remove)).results.every(r => r.success)).toBe(true);
+        expect((await push(...remove)).results.map(r => r.success)).toEqual([true, true]);
         const key = { workspaceId, hash, generationId, retentionSeconds: 0, claimId: randomUUID() };
         expect((await coordinator.claimGeneration(key)).status).toBe('claimed');
         expect((await push(write('file_meta', hash, metadata, 4))).results[0]).toMatchObject({

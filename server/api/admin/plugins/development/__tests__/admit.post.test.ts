@@ -1,3 +1,4 @@
+import { developmentEvent, eligibilityMock, resetDevelopmentHost } from './development-route.fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { buildProvenanceSha256, hashSnapshotEntries } from '@or3/plugin-sdk/candidate';
@@ -8,7 +9,6 @@ import { encodeFileZip } from '@or3/plugin-sdk/package-archive';
  * receipt, or bytes that do not match the receipt are refused before any
  * candidate state changes. The ordinary raw-upload policy is untouched.
  */
-const eligibilityMock = vi.fn();
 const rateLimitMock = vi.fn(async () => true);
 const recordMock = vi.fn(async () => undefined);
 const prepareMock = vi.fn(async (): Promise<Record<string, unknown>> => ({
@@ -20,29 +20,6 @@ const prepareMock = vi.fn(async (): Promise<Record<string, unknown>> => ({
 const readPackageZipMock = vi.fn<() => Promise<{ digest: string; entries: number; extractedRoot: null }>>(async () => {
     throw new Error('not a package archive');
 });
-
-let multipartParts: { name?: string; data: unknown }[] | null = null;
-
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    createError: (options: { statusCode: number; statusMessage?: string; data?: unknown }) =>
-        Object.assign(new Error(options.statusMessage ?? 'error'), options),
-    readMultipartFormData: async () => multipartParts,
-}));
-
-vi.mock('../../../../../admin/api', () => ({
-    requireAdminApiContext: async () => ({
-        principal: { kind: 'super_admin', username: 'admin' },
-    }),
-}));
-
-vi.mock('../../../../../admin/workspace-target', () => ({
-    resolveAdminWorkspaceTarget: () => 'ws-1',
-}));
-
-vi.mock('../../../../../admin/stores/registry', () => ({
-    getWorkspaceSettingsStore: () => ({}),
-}));
 
 vi.mock('../../../../../admin/plugins/workspace-plugin-store', () => ({
     getPluginGrantReview: async () => grantReviewMock(),
@@ -116,11 +93,6 @@ vi.mock('../../../../../admin/plugins/local-admission', () => ({
     upgradeLocalAdmissionDigest: async () => undefined,
 }));
 
-vi.mock('../../../../../utils/plugins/development/development-eligibility', () => ({
-    developmentIneligibilityHelp: (code: string) => code,
-    resolvePluginDevelopmentEligibility: () => eligibilityMock(),
-}));
-
 import handler from '../admit.post';
 
 function sha256Hex(bytes: Uint8Array): string {
@@ -181,20 +153,32 @@ function verifiableParts(receipt: unknown) {
     ];
 }
 
-const event = { node: { req: { socket: { remoteAddress: '127.0.0.1' }, headers: {} } }, context: {} } as never;
+function acceptPackageZip() {
+    readPackageZipMock.mockResolvedValueOnce({
+        digest: `sha256-${'a'.repeat(64)}`,
+        entries: 3,
+        extractedRoot: null,
+    });
+}
+
+function admit(parts: { name?: string; data: unknown }[] | null = null) {
+    return handler(developmentEvent({ parts }));
+}
 
 beforeEach(() => {
-    eligibilityMock.mockReset().mockReturnValue({ eligible: true, reasons: [], profileRoot: '/tmp/profile' });
+    prepareMock.mockReset();
+    grantReviewMock.mockReset();
+    setGrantReviewMock.mockReset();
+    resetDevelopmentHost();
     rateLimitMock.mockReset().mockResolvedValue(true);
     recordMock.mockReset().mockResolvedValue(undefined);
     readPackageZipMock.mockReset().mockRejectedValue(new Error('not a package archive'));
-    multipartParts = null;
 });
 
 describe('development admission boundary', () => {
     it('rejects an ineligible host before reading uploads', async () => {
         eligibilityMock.mockReturnValue({ eligible: false, reasons: ['production-build'], profileRoot: null });
-        await expect(handler(event)).rejects.toMatchObject({
+        await expect(admit()).rejects.toMatchObject({
             statusCode: 403,
             data: { code: 'development-host-ineligible' },
         });
@@ -202,45 +186,41 @@ describe('development admission boundary', () => {
     });
 
     it('rejects a malformed receipt', async () => {
-        multipartParts = partsFor({ schemaVersion: 1, pluginId: 'nope' });
-        await expect(handler(event)).rejects.toMatchObject({
+        const parts = partsFor({ schemaVersion: 1, pluginId: 'nope' });
+        await expect(admit(parts)).rejects.toMatchObject({
             statusCode: 400,
             data: { code: 'candidate-receipt-invalid' },
         });
     });
 
     it('rejects non-portable profiles', async () => {
-        multipartParts = partsFor(receiptFor({ profile: 'or3-trusted-host-v1' }));
-        await expect(handler(event)).rejects.toMatchObject({
+        const parts = partsFor(receiptFor({ profile: 'or3-trusted-host-v1' }));
+        await expect(admit(parts)).rejects.toMatchObject({
             statusCode: 422,
             data: { code: 'candidate-profile-unsupported' },
         });
     });
 
     it('rejects package bytes that do not match the receipt', async () => {
-        multipartParts = partsFor(receiptFor({ archiveSha256: `sha256-${'f'.repeat(64)}` }));
-        await expect(handler(event)).rejects.toMatchObject({
+        const parts = partsFor(receiptFor({ archiveSha256: `sha256-${'f'.repeat(64)}` }));
+        await expect(admit(parts)).rejects.toMatchObject({
             statusCode: 422,
             data: { code: 'candidate-archive-mismatch' },
         });
     });
 
     it('rejects source bytes that do not match the receipt', async () => {
-        multipartParts = partsFor(receiptFor({ sourceSha256: `sha256-${'f'.repeat(64)}` }));
-        await expect(handler(event)).rejects.toMatchObject({
+        const parts = partsFor(receiptFor({ sourceSha256: `sha256-${'f'.repeat(64)}` }));
+        await expect(admit(parts)).rejects.toMatchObject({
             statusCode: 422,
             data: { code: 'candidate-source-mismatch' },
         });
     });
 
     it('refuses a receipt whose authority understates the package bytes', async () => {
-        readPackageZipMock.mockResolvedValueOnce({
-            digest: `sha256-${'a'.repeat(64)}`,
-            entries: 3,
-            extractedRoot: null,
-        });
-        multipartParts = verifiableParts(receiptFor({ authoritySha256: `sha256-${'0'.repeat(64)}` }));
-        await expect(handler(event)).rejects.toMatchObject({
+        acceptPackageZip();
+        const parts = verifiableParts(receiptFor({ authoritySha256: `sha256-${'0'.repeat(64)}` }));
+        await expect(admit(parts)).rejects.toMatchObject({
             statusCode: 422,
             data: { code: 'candidate-authority-mismatch' },
         });
@@ -249,8 +229,8 @@ describe('development admission boundary', () => {
 
     it('refuses source archive bytes that do not match a schema 2 receipt', async () => {
         const receipt = receiptFor({ schemaVersion: 2, sourceArchiveSha256: `sha256-${'0'.repeat(64)}` });
-        multipartParts = verifiableParts(receipt);
-        await expect(handler(event)).rejects.toMatchObject({
+        const parts = verifiableParts(receipt);
+        await expect(admit(parts)).rejects.toMatchObject({
             statusCode: 422,
             data: { code: 'candidate-source-archive-mismatch' },
         });
@@ -260,8 +240,8 @@ describe('development admission boundary', () => {
     it('refuses archives that fail canonical verification', async () => {
         // A well-formed source snapshot lets the flow reach package
         // verification, where the garbage package bytes are refused.
-        multipartParts = verifiableParts(receiptFor());
-        await expect(handler(event)).rejects.toMatchObject({
+        const parts = verifiableParts(receiptFor());
+        await expect(admit(parts)).rejects.toMatchObject({
             statusCode: 422,
             data: { code: 'candidate-verification-failed' },
         });
@@ -269,17 +249,14 @@ describe('development admission boundary', () => {
     });
 
     it('requires all three files together', async () => {
-        multipartParts = [{ name: 'package', data: PACKAGE_BYTES }];
-        await expect(handler(event)).rejects.toMatchObject({ statusCode: 400 });
+        const parts = [{ name: 'package', data: PACKAGE_BYTES }];
+        await expect(admit(parts)).rejects.toMatchObject({ statusCode: 400 });
     });
+
     it('reports denied authority without recording provenance', async () => {
-        readPackageZipMock.mockResolvedValueOnce({
-            digest: `sha256-${'a'.repeat(64)}`,
-            entries: 3,
-            extractedRoot: null,
-        });
-        multipartParts = verifiableParts(receiptFor());
-        const result = (await handler(event)) as { ok: boolean; stage: string; codes: readonly string[] };
+        acceptPackageZip();
+        const parts = verifiableParts(receiptFor());
+        const result = (await admit(parts)) as { ok: boolean; stage: string; codes: readonly string[] };
         expect(result.ok).toBe(false);
         expect(result.stage).toBe('grants');
         expect(result.codes).toEqual(['grant-review-required']);
@@ -287,11 +264,7 @@ describe('development admission boundary', () => {
     });
 
     it('records explicit digest-bound approval, then stages the candidate', async () => {
-        readPackageZipMock.mockResolvedValueOnce({
-            digest: `sha256-${'a'.repeat(64)}`,
-            entries: 3,
-            extractedRoot: null,
-        });
+        acceptPackageZip();
         prepareMock.mockResolvedValueOnce({
             status: 'candidate-stored',
             pointerUnchanged: false,
@@ -310,8 +283,7 @@ describe('development admission boundary', () => {
             // blocked response returned, which equals the genuine receipt digest.
             { name: 'expectedAuthoritySha256', data: Buffer.from(`sha256-${'d'.repeat(64)}`) },
         ];
-        multipartParts = approvalParts;
-        const result = (await handler(event)) as { ok: boolean; packageDigest: string; provenance: string };
+        const result = (await admit(approvalParts)) as { ok: boolean; packageDigest: string; provenance: string };
         expect(result.ok).toBe(true);
         expect(result.provenance).toBe('local-development');
         expect(setGrantReviewMock).toHaveBeenCalledOnce();

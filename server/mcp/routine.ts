@@ -1,9 +1,9 @@
-import { isMuse } from './issuer';
+import { isPull } from './clients';
 import { useRuntimeConfig } from '#imports';
 import { deliverDot } from './dot';
 import { request } from 'undici';
 import { accountScopes, forgetScope } from '../secrets/account-catalog';
-import { accountVaultInventory, getActiveSecretStore } from '../secrets/registry';
+import { accountVaultInventory, embeddedInventory, getActiveSecretStore } from '../secrets/registry';
 import { validateWebhookUrl } from '../utils/webhooks/url-validator';
 import { createSsrfSafeAgent } from '../utils/webhooks/ssrf-safe-agent';
 import { setCloudRoutine } from '../../shared/mcp/cloud-agents';
@@ -50,11 +50,13 @@ export async function removeStrayRoutines(store: InboxStore, owner: string) {
     looked.add(owner);
     try {
         const binding = accountVaultInventory();
-        if (!binding) return;
-        for (const { workspaceId, consumerId } of accountScopes(binding, owner)) {
+        const scopes = binding ? accountScopes(binding, owner) : embeddedInventory()?.ownerScopes(owner);
+        if (!scopes) return;
+        for (const { workspaceId, consumerId } of scopes) {
             const id = consumerId.slice(consumer.length);
             if (!consumerId.startsWith(consumer) || await store.get(id)) continue;
-            forgetScope(binding, await removeKey({ id, owner, workspace: workspaceId }));
+            const scope = await removeKey({ id, owner, workspace: workspaceId });
+            if (binding) forgetScope(binding, scope);
             audit('cleanup', 'ok', id);
         }
     } catch {
@@ -98,18 +100,18 @@ export async function dispatch() {
     const cutoff = Number.isSafeInteger(days) && days > 0 ? Date.now() - days * 86400000 : undefined;
     for (const grant of await store.maintain(generation, cutoff)) {
         // One stuck vault entry must not hold up everyone else's alerts. The next pass tries again.
-        if (app.dot || app.muse) { await store.cleaned(grant.id); continue; }
+        if (app.dot || app.muse || app.grok) { await store.cleaned(grant.id); continue; }
         try { await removeRoutine(store, grant); }
         catch { audit('cleanup', 'unavailable', grant.id); }
     }
-    if (!dispatchEnabled() || (app.muse && !app.dot)) return;
+    if (!dispatchEnabled() || ((app.muse || app.grok) && !app.dot)) return;
     const alert = await store.claim();
     if (!alert) return;
     let sent = false;
     try {
         const { grant } = await authorize(alert.id, false, store);
-        if (isMuse(grant.binding)) {
-            // The shared store schedules all ready grants. Muse only pulls.
+        if (isPull(grant.binding)) {
+            // The shared store schedules all ready grants. Pull inboxes need no event.
             await store.finish(alert, 'accepted');
             return;
         }

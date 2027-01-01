@@ -1,5 +1,6 @@
 import type { OpenRouterModel } from '../openrouter/types';
 import type { OpenRouterReasoningEffort } from '../openrouter/reasoning';
+import { readResponseJsonWithIdleDeadline } from '../openrouter/deadlines';
 
 /** Direct-OpenAI model IDs. The prefix keeps them apart from OpenRouter's `openai/…` routes. */
 export const OPENAI_MODEL_PREFIX = '@openai/';
@@ -84,7 +85,8 @@ export async function fetchOpenAiCatalog(apiKey: string, baseUrl: unknown, signa
     const response = await fetch(url, { redirect: 'error', headers: { Authorization: `Bearer ${apiKey}` },
         signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
     if (!response.ok) throw new Error(`OpenAI model list failed with ${response.status}.`);
-    const body = await response.json() as { data?: unknown };
+    // OpenAI lists about a hundred models; compatible gateways list more.
+    const body = await readResponseJsonWithIdleDeadline<{ data?: unknown }>(response, { maxBytes: 8 * 1024 * 1024 });
     if (!Array.isArray(body.data)) throw new Error('OpenAI model list was malformed.');
     return mapOpenAiModels(body.data.filter((entry): entry is { id: string; created?: number } =>
         !!entry && typeof (entry as { id?: unknown }).id === 'string'));

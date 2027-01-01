@@ -33,38 +33,7 @@ import { cp, mkdir, rm } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-
-type Flags = Record<string, string | boolean>;
-
-function parseFlags(argv: string[]): Flags {
-    const flags: Flags = {};
-
-    for (let i = 0; i < argv.length; i += 1) {
-        const part = argv[i];
-        if (!part || !part.startsWith('--')) continue;
-
-        const key = part.slice(2);
-        const next = argv[i + 1];
-        if (!next || next.startsWith('--')) {
-            flags[key] = true;
-            continue;
-        }
-
-        flags[key] = next;
-        i += 1;
-    }
-
-    return flags;
-}
-
-function getStringFlag(flags: Flags, key: string): string | undefined {
-    const value = flags[key];
-    return typeof value === 'string' ? value : undefined;
-}
-
-function getBoolFlag(flags: Flags, key: string): boolean {
-    return flags[key] === true;
-}
+import { parseFlags, toBooleanFlag, toStringFlag } from './flags';
 
 function usage(): void {
     console.log(`
@@ -149,9 +118,9 @@ function runBunInstall(cwd: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-    const flags = parseFlags(process.argv.slice(2));
+    const { flags } = parseFlags(process.argv.slice(2));
 
-    if (getBoolFlag(flags, 'help')) {
+    if (toBooleanFlag(flags, 'help')) {
         usage();
         return;
     }
@@ -159,7 +128,7 @@ async function main(): Promise<void> {
     const repoRoot = resolve(import.meta.dir, '../..');
     const or3Root = resolve(repoRoot, '..');
     const defaultSource = resolve(or3Root, 'or3-sandbox', 'sandbox3');
-    const sourceFlag = getStringFlag(flags, 'source')?.trim();
+    const sourceFlag = toStringFlag(flags, 'source')?.trim();
     if (!sourceFlag && !existsSync(defaultSource)) {
         console.log(
             'No default sandbox template was found at ../or3-sandbox/sandbox3.'
@@ -172,14 +141,14 @@ async function main(): Promise<void> {
     const source = resolve(sourceFlag || defaultSource);
 
     const name =
-        getStringFlag(flags, 'name')?.trim() || `tmp-sandbox-${formatStamp()}`;
+        toStringFlag(flags, 'name')?.trim() || `tmp-sandbox-${formatStamp()}`;
 
     const dest = resolve(
-        getStringFlag(flags, 'dest') ?? resolve(dirname(source), name)
+        toStringFlag(flags, 'dest') ?? resolve(dirname(source), name)
     );
 
-    const shouldInstall = !getBoolFlag(flags, 'no-install');
-    const force = getBoolFlag(flags, 'force');
+    const shouldInstall = !toBooleanFlag(flags, 'no-install');
+    const force = toBooleanFlag(flags, 'force');
 
     if (!existsSync(source)) {
         throw new Error(`Source sandbox not found: ${source}`);

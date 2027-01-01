@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installJobRuntime, jobRoutes, jobUsage, resetMemoryJobs } from './memory-fixture';
 import * as h3 from 'h3';
-import { memoryJobProvider, clearAllJobs } from '../../../utils/background-jobs/providers/memory';
+import { memoryJobProvider } from '../../../utils/background-jobs/providers/memory';
 import { resetJobProvider } from '../../../utils/background-jobs/store';
 import type { BackgroundJobExecution, CreateJobParams } from '../../../utils/background-jobs/types';
 import { backgroundClientToolDigest } from '../../../../shared/chat/background-client-tool-claim';
 import { backgroundJobClientToolIdentity } from '../../../utils/background-jobs/client-tool-identity';
 import type { RequestUsage } from '../../../../shared/chat/compaction';
-import { emitJobDelta, emitJobStatus, hasJobViewers, resetJobViewersForTests } from '../../../utils/background-jobs/viewers';
+import { emitJobDelta, emitJobStatus, hasJobViewers } from '../../../utils/background-jobs/viewers';
 import { createTrustedPluginServerServices } from '../../../utils/background-jobs/plugin-server-services';
 import { registerCloudAccessPolicy } from '../../../cloud/access';
 import { getScopedAdmissionKey } from '../../../utils/background-jobs/admission-cancels';
@@ -34,19 +35,13 @@ import { readToolResultStorage } from '../../../../shared/chat/tool-result-artif
 // canonical project fences have their own scoped-provider integration owner.
 vi.mock('../../../utils/chat/project-policy', () => ({ assertServerProjectExecutionSupported: vi.fn() }));
 
-const usage: RequestUsage = {
-    prompt_tokens: 42, completion_tokens: 7, model: 'test/model',
-    request_id: 'request-1', iteration: 0, measured_at: 1,
-    prefix_message_count: 1, prefix_hash: 'prefix', configuration_hash: 'config',
-    input_estimate_tokens: 40,
-};
+const usage = jobUsage('test/model');
 
 const identity = vi.hoisted(() => ({ session: {
     authenticated: true, user: { id: 'former-member' },
     workspace: { id: 'remaining-workspace' }, role: 'editor',
 } }));
 vi.mock('../../../auth/session', () => ({ resolveSessionContext: async () => identity.session }));
-vi.mock('#imports', () => ({ useRuntimeConfig: () => (globalThis as unknown as { useRuntimeConfig: () => unknown }).useRuntimeConfig() }));
 vi.mock('../../../utils/background-jobs/lifecycle', () => ({ claimAndRunBackgroundJob: vi.fn(async () => true), signalBackgroundStop: vi.fn() }));
 const workspaceLookup = vi.hoisted(() => vi.fn());
 const membership = vi.hoisted(() => ({ role: null as 'owner' | 'editor' | 'viewer' | null,
@@ -55,18 +50,16 @@ vi.mock('../../../auth/store/registry', () => ({
     getAuthWorkspaceStore: () => ({
         listUserWorkspaces: async (userId: string, workspaceId?: string) => {
             workspaceLookup(userId, workspaceId);
-            const captured = membership.captureNextLookup ? [
+            const memberships = () => [
                 ...(membership.role ? [{ id: 'revoked-workspace', name: 'Original', role: membership.role }] : []),
                 ...(membership.active ? [{ id: 'remaining-workspace', name: 'Current', role: 'editor' }] : []),
-            ] : null;
+            ];
+            const captured = membership.captureNextLookup ? memberships() : null;
             membership.captureNextLookup = false;
             const hook = membership.onLookup;
             membership.onLookup = null;
             await hook?.();
-            return captured ?? [
-                ...(membership.role ? [{ id: 'revoked-workspace', name: 'Original', role: membership.role }] : []),
-                ...(membership.active ? [{ id: 'remaining-workspace', name: 'Current', role: 'editor' }] : []),
-            ];
+            return captured ?? memberships();
         },
     }),
 }));
@@ -75,25 +68,27 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     let admissionId: string;
     beforeEach(() => {
         admissionId = crypto.randomUUID();
-        clearAllJobs();
-        resetJobProvider();
-        resetJobViewersForTests();
+        resetMemoryJobs();
+        workspaceLookup.mockClear();
         membership.role = null;
         membership.active = false;
         membership.onLookup = null;
         membership.captureNextLookup = false;
         resetSyncRateLimits();
         vi.stubEnv('DISABLE_RATE_LIMIT', '0');
-        for (const name of ['defineEventHandler', 'getRouterParam', 'getQuery', 'setHeader', 'setResponseStatus', 'sendStream', 'readBody'] as const) {
-            vi.stubGlobal(name, h3[name]);
-        }
-        vi.stubGlobal('useRuntimeConfig', () => ({ auth: { enabled: true }, sync: { provider: 'sqlite' }, security: { proxy: {}, allowedOrigins: [] }, backgroundJobs: { storageProvider: 'memory' } }));
+        installJobRuntime();
         identity.session = {
             authenticated: true, user: { id: 'former-member' },
             workspace: { id: 'remaining-workspace' }, role: 'editor',
         };
     });
-    afterEach(() => { vi.restoreAllMocks(); clearAllJobs(); resetJobProvider(); resetJobViewersForTests(); resetBackgroundJobProviders(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        resetMemoryJobs();
+        resetBackgroundJobProviders();
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+    });
 
     async function createRevokedWorkspaceJob() {
         return memoryJobProvider.createJob({
@@ -117,28 +112,51 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         return { jobId, execution, claimToken };
     }
 
-    async function postTool(jobId: string, operation: 'claim' | 'validate' | 'result', body: Record<string, unknown>) {
+    type ToolOperation = 'claim' | 'validate' | 'result';
+
+    // Same-origin validation and concurrent admission both need a real HTTP listener.
+    async function openToolRoute(operation: ToolOperation, onRequest?: () => void) {
         const handler = operation === 'claim' ? (await import('../[id]/client-tool/claim.post')).default
             : operation === 'validate' ? (await import('../[id]/client-tool/validate.post')).default
                 : (await import('../[id]/client-tool/result.post')).default;
-        const server = createServer(h3.toNodeListener(h3.createApp().use(h3.createRouter().post('/api/jobs/:id/client-tool/' + operation, handler))));
-        await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+        const app = h3.createApp();
+        if (onRequest) app.use(h3.defineEventHandler(onRequest));
+        app.use(h3.createRouter().post('/api/jobs/:id/client-tool/' + operation, handler));
+        const server = createServer(h3.toNodeListener(app));
+        await new Promise<void>((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(0, '127.0.0.1', resolve);
+        });
         const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        return {
+            post(jobId: string, body: Record<string, unknown>) {
+                return fetch(`${origin}/api/jobs/${jobId}/client-tool/${operation}`, {
+                    method: 'POST',
+                    headers: { origin, 'content-type': 'application/json', 'x-or3-tool-intent': operation },
+                    body: JSON.stringify(body),
+                });
+            },
+            async close() {
+                server.closeAllConnections();
+                await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+            },
+        };
+    }
+
+    async function postTool(jobId: string, operation: ToolOperation, body: Record<string, unknown>) {
+        const route = await openToolRoute(operation);
         try {
-            const response = await fetch(`${origin}/api/jobs/${jobId}/client-tool/${operation}`, {
-                method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-or3-tool-intent': operation }, body: JSON.stringify(body),
-            });
+            const response = await route.post(jobId, body);
             return { status: response.status, body: await response.json() };
         } finally {
-            server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+            await route.close();
         }
     }
 
     it('narrows the membership read to the job workspace', async () => {
         membership.role = 'viewer';
         const jobId = await createRevokedWorkspaceJob();
-        const handler = (await import('../[id]/status.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/status', handler)));
+        const send = await jobRoutes('status');
         workspaceLookup.mockClear();
         expect((await send(new Request(`http://chat.test/api/jobs/${jobId}/status`))).status).toBe(200);
         expect(workspaceLookup).toHaveBeenCalledExactlyOnceWith('former-member', 'revoked-workspace');
@@ -162,10 +180,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         ] as CreateJobParams['tool_calls'];
         await memoryJobProvider.updateJob(jobId, { tool_calls: calls });
         await memoryJobProvider.completeJob(jobId, 'done');
-        const status = (await import('../[id]/status.get')).default;
-        const stream = (await import('../[id]/stream.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter()
-            .get('/api/jobs/:id/status', status).get('/api/jobs/:id/stream', stream)));
+        const send = await jobRoutes('status', 'stream');
         const url = `http://chat.test/api/jobs/${jobId}`;
         const view = await (await send(new Request(url + '/status'))).json();
         const frame = await (await send(new Request(url + '/stream'))).text();
@@ -294,10 +309,8 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             const job = (await memoryJobProvider.getJob(jobId, 'former-member'))!;
             const snapshot = { ...job, usage: { ...usage, apiKey: 'must-not-leak' } };
             vi.spyOn(memoryJobProvider, 'getJob').mockResolvedValue(snapshot);
-            const route = endpoint.split('?')[0]!;
-            const handler = route === 'status' ? (await import('../[id]/status.get')).default
-                : (await import('../[id]/stream.get')).default;
-            const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/' + route, handler)));
+            const route = endpoint === 'stream' ? 'stream' : 'status';
+            const send = await jobRoutes(route);
             const response = await send(new Request(`http://chat.test/api/jobs/${jobId}/${endpoint}`));
             const body = await response.text();
             const status = route === 'status' ? JSON.parse(body)
@@ -314,10 +327,8 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             await memoryJobProvider.completeJob(jobId, 'private workspace content');
             const job = (await memoryJobProvider.getJob(jobId, 'former-member'))!;
             vi.spyOn(memoryJobProvider, 'getJob').mockResolvedValue({ ...job, usage: untrustedUsage } as typeof job);
-            for (const endpoint of ['status', 'stream']) {
-                const handler = endpoint === 'status' ? (await import('../[id]/status.get')).default
-                    : (await import('../[id]/stream.get')).default;
-                const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/' + endpoint, handler)));
+            for (const endpoint of ['status', 'stream'] as const) {
+                const send = await jobRoutes(endpoint);
                 const response = await send(new Request(`http://chat.test/api/jobs/${jobId}/${endpoint}`));
                 const body = await response.text();
                 expect(body).toContain('private workspace content');
@@ -332,8 +343,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         const job = (await memoryJobProvider.getJob(jobId, 'former-member'))!;
         const snapshot = { ...job, attempts: 1, usage: undefined as RequestUsage | undefined };
         vi.spyOn(memoryJobProvider, 'getJob').mockResolvedValue(snapshot);
-        const handler = (await import('../[id]/status.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/status', handler)));
+        const send = await jobRoutes('status');
         emitJobStatus(jobId, 'streaming', {
             content: job.content, contentLength: job.content.length, chunksReceived: 0,
             attempt: 1, usage,
@@ -360,12 +370,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             content: 'new', contentLength: 3, reasoning: 'new reason',
             reasoningLength: 10, chunksReceived: 1, attempt: 2, content_reset: true,
         });
-        const statusHandler = (await import('../[id]/status.get')).default;
-        const streamHandler = (await import('../[id]/stream.get')).default;
-        const app = h3.createApp().use(h3.createRouter()
-            .get('/api/jobs/:id/status', statusHandler)
-            .get('/api/jobs/:id/stream', streamHandler));
-        const send = h3.toWebHandler(app);
+        const send = await jobRoutes('status', 'stream');
         const polling = await (await send(new Request(`http://chat.test/api/jobs/${jobId}/status?attempt=1&offset=25`))).json();
         const response = await send(new Request(`http://chat.test/api/jobs/${jobId}/stream?attempt=1&offset=25`));
         const reader = response.body!.getReader();
@@ -381,8 +386,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     it('blocks usage-only live updates after workspace membership is revoked', async () => {
         membership.role = 'editor';
         const jobId = await createRevokedWorkspaceJob();
-        const handler = (await import('../[id]/stream.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/stream', handler)));
+        const send = await jobRoutes('stream');
         const response = await send(new Request(`http://chat.test/api/jobs/${jobId}/stream`));
         const reader = response.body!.getReader();
         await reader.read();
@@ -414,8 +418,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
                 reasoningLength: 10, chunksReceived: 1, attempt: 2, content_reset: true,
             });
         };
-        const handler = (await import('../[id]/status.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/status', handler)));
+        const send = await jobRoutes('status');
         const response = await send(new Request(`http://chat.test/api/jobs/${jobId}/status?attempt=1&offset=25&reasoning_offset=13`));
         const status = await response.json();
         expect(status).toMatchObject({
@@ -430,11 +433,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     it.each(['status', 'stream'] as const)('denies %s reads after the owner loses workspace membership', async (endpoint) => {
         const jobId = await createRevokedWorkspaceJob();
         await memoryJobProvider.completeJob(jobId, 'private workspace content');
-        const handler = endpoint === 'status'
-            ? (await import('../[id]/status.get')).default
-            : (await import('../[id]/stream.get')).default;
-        const router = h3.createRouter().get('/api/jobs/:id/' + endpoint, handler);
-        const send = h3.toWebHandler(h3.createApp().use(router));
+        const send = await jobRoutes(endpoint);
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/${endpoint}`));
         const body = await response.text();
         expect.soft([403, 404]).toContain(response.status);
@@ -449,12 +448,8 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     ] as const)('%s requires write access in the original workspace (%s)', async (endpoint, role, status) => {
         membership.role = role;
         const jobId = await createRevokedWorkspaceJob();
-        const handler = endpoint === 'abort'
-            ? (await import('../[id]/abort.post')).default
-            : (await import('../admission-abort.post')).default;
         const path = endpoint === 'abort' ? `/api/jobs/${jobId}/abort` : '/api/jobs/admission-abort';
-        const route = endpoint === 'abort' ? '/api/jobs/:id/abort' : path;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().post(route, handler)));
+        const send = await jobRoutes(endpoint);
         const response = await send(new Request(`http://chat.example.test${path}`, {
             method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test', 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' },
             body: JSON.stringify({ admissionId, workspaceId: 'revoked-workspace' }),
@@ -468,10 +463,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         membership.role = 'viewer';
         const jobId = await createRevokedWorkspaceJob();
         await memoryJobProvider.completeJob(jobId, 'private workspace content');
-        const handler = endpoint === 'status'
-            ? (await import('../[id]/status.get')).default
-            : (await import('../[id]/stream.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/' + endpoint, handler)));
+        const send = await jobRoutes(endpoint);
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/${endpoint}`));
         expect(response.status).toBe(200);
         expect(await response.text()).toContain('private workspace content');
@@ -480,8 +472,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     it('closes an already-open stream when original workspace access is revoked', async () => {
         membership.role = 'editor';
         const jobId = await createRevokedWorkspaceJob();
-        const handler = (await import('../[id]/stream.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/stream', handler)));
+        const send = await jobRoutes('stream');
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/stream`));
         const reader = response.body!.getReader();
         try {
@@ -497,12 +488,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     it.each(['status', 'stream', 'abort'] as const)('denies a different user at %s as a negative control', async (endpoint) => {
         const jobId = await createRevokedWorkspaceJob();
         identity.session.user.id = 'different-user';
-        const handler = endpoint === 'status' ? (await import('../[id]/status.get')).default
-            : endpoint === 'stream' ? (await import('../[id]/stream.get')).default : (await import('../[id]/abort.post')).default;
-        const router = h3.createRouter();
-        if (endpoint === 'abort') router.post('/api/jobs/:id/abort', handler);
-        else router.get('/api/jobs/:id/' + endpoint, handler);
-        const send = h3.toWebHandler(h3.createApp().use(router));
+        const send = await jobRoutes(endpoint);
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/${endpoint}`, endpoint === 'abort' ? {
             method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
                 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' }, body: '{}',
@@ -560,13 +546,11 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         expect(job?.execution).toEqual({ version: 1, kind: 'workflow', workspaceId: 'revoked-workspace' });
         expect(await memoryJobProvider.claimJob!(jobId, 'chat-worker', Date.now(), Date.now() + 30_000)).toBeNull();
         await memoryJobProvider.completeJob(jobId, 'workflow result');
-        const handler = (await import('../[id]/status.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/status', handler)));
+        const send = await jobRoutes('status');
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/status`));
         expect(response.status).toBe(200);
         expect(await response.text()).toContain('workflow result');
-        const streamHandler = (await import('../[id]/stream.get')).default;
-        const stream = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/stream', streamHandler)));
+        const stream = await jobRoutes('stream');
         const streamResponse = await stream(new Request(`http://chat.example.test/api/jobs/${jobId}/stream`));
         expect(streamResponse.status).toBe(200);
         expect(await streamResponse.text()).toContain('workflow result');
@@ -574,8 +558,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             userId: 'former-member', threadId: 'workflow-thread', messageId: 'second-message',
             model: 'workflow', kind: 'workflow', historyPhase: 'committed', execution: job!.execution,
         });
-        const abortHandler = (await import('../[id]/abort.post')).default;
-        const stop = h3.toWebHandler(h3.createApp().use(h3.createRouter().post('/api/jobs/:id/abort', abortHandler)));
+        const stop = await jobRoutes('abort');
         const stopped = await stop(new Request(`http://chat.example.test/api/jobs/${stopJobId}/abort`, {
             method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
                 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' }, body: '{}',
@@ -597,8 +580,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         if (status === 'complete') await memoryJobProvider.completeJob(jobId, 'done');
         if (status === 'error') await memoryJobProvider.failJob(jobId, 'failed');
         if (status === 'aborted') await memoryJobProvider.abortJob(jobId, 'former-member');
-        const handler = (await import('../admission/[admissionId].get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/admission/:admissionId', handler)));
+        const send = await jobRoutes('admission');
         const request = (workspace = 'revoked-workspace') => new Request(`http://chat.example.test/api/jobs/admission/${admissionId}?workspaceId=${workspace}`);
         const response = await send(request());
         expect(response.status).toBe(200);
@@ -623,8 +605,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             idempotencyKey: getScopedAdmissionKey('former-member', 'revoked-workspace', admissionId),
             historyPhase: 'admission_pending', execution: { workspaceId: 'revoked-workspace',
                 history: { version: 1, ...generation } } as BackgroundJobExecution });
-        const handler = (await import('../admission/[admissionId].get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/admission/:admissionId', handler)));
+        const send = await jobRoutes('admission');
         const query = new URLSearchParams({ workspaceId: 'revoked-workspace', ...generation });
         const response = await send(new Request(`http://chat.example.test/api/jobs/admission/${admissionId}?${query}`));
         expect(await response.json()).toEqual({ status: 'settled', historyVersion: 1, threadId: 't', messageId: 'm' });
@@ -634,8 +615,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     it('does not report provider lookup failure as an absent admission', async () => {
         membership.role = 'viewer';
         vi.spyOn(memoryJobProvider, 'findJobByIdempotencyKey').mockRejectedValue(new Error('Provider offline'));
-        const handler = (await import('../admission/[admissionId].get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/admission/:admissionId', handler)));
+        const send = await jobRoutes('admission');
         expect((await send(new Request(`http://chat.example.test/api/jobs/admission/${admissionId}?workspaceId=revoked-workspace`))).status).toBe(500);
     });
 
@@ -655,8 +635,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             await memoryJobProvider.completeJob(jobId, 'finished');
             return false;
         });
-        const handler = (await import('../[id]/abort.post')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().post('/api/jobs/:id/abort', handler)));
+        const send = await jobRoutes('abort');
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/abort`, {
             method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
                 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' }, body: '{}' }));
@@ -676,8 +655,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             await memoryJobProvider.completeJob(jobId, 'finished');
             return { jobId, aborted: true, pending: false };
         });
-        const handler = (await import('../admission-abort.post')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().post('/api/jobs/admission-abort', handler)));
+        const send = await jobRoutes('admission-abort');
         const response = await send(new Request('http://chat.example.test/api/jobs/admission-abort', {
             method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
                 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' },
@@ -695,8 +673,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             vi.stubGlobal('useRuntimeConfig', () => ({ auth: { enabled: true }, sync: { provider: 'sqlite' },
                 security: { proxy: {}, allowedOrigins: [] }, backgroundJobs: { storageProvider: 'legacy' } }));
         }
-        const handler = (await import('../admission-abort.post')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().post('/api/jobs/admission-abort', handler)));
+        const send = await jobRoutes('admission-abort');
         const response = await send(new Request('http://chat.example.test/api/jobs/admission-abort', {
             method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
                 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' },
@@ -710,8 +687,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         membership.active = true;
         let committedJobId: string | undefined;
         membership.onLookup = async () => { committedJobId = await createRevokedWorkspaceJob(); };
-        const handler = (await import('../admission-abort.post')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().post('/api/jobs/admission-abort', handler)));
+        const send = await jobRoutes('admission-abort');
         const response = await send(new Request('http://chat.example.test/api/jobs/admission-abort', {
             method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
                 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' },
@@ -725,8 +701,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     it('blocks live SSE output immediately after workspace membership removal', async () => {
         membership.role = 'editor';
         const jobId = await createRevokedWorkspaceJob();
-        const handler = (await import('../[id]/stream.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/stream', handler)));
+        const send = await jobRoutes('stream');
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/stream`));
         const reader = response.body!.getReader();
         try {
@@ -743,8 +718,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     it.each(['removed', 'viewer'] as const)('reauthorizes later SSE output when an earlier captured membership read finishes after %s transition', async role => {
         membership.role = 'editor';
         const jobId = await createRevokedWorkspaceJob();
-        const handler = (await import('../[id]/stream.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/stream', handler)));
+        const send = await jobRoutes('stream');
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/stream`));
         const reader = response.body!.getReader();
         let release!: () => void;
@@ -782,8 +756,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
     it('keeps authorized live deltas in order while rechecking membership', async () => {
         membership.role = 'viewer';
         const jobId = await createRevokedWorkspaceJob();
-        const handler = (await import('../[id]/stream.get')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/stream', handler)));
+        const send = await jobRoutes('stream');
         const response = await send(new Request(`http://chat.example.test/api/jobs/${jobId}/stream`));
         const reader = response.body!.getReader();
         try {
@@ -826,8 +799,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         membership.role = 'editor';
         const jobId = await createRevokedWorkspaceJob();
         identity.session.user.id = 'different-user';
-        const handler = (await import('../admission-abort.post')).default;
-        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().post('/api/jobs/admission-abort', handler)));
+        const send = await jobRoutes('admission-abort');
         const response = await send(new Request('http://chat.example.test/api/jobs/admission-abort', {
             method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
                 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' },
@@ -885,27 +857,18 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         vi.stubGlobal('useRuntimeConfig', () => ({ security: { proxy: {}, allowedOrigins: [] },
             backgroundJobs: { storageProvider: 'delayed' },
             limits: { operationRateLimits: { [`chat-tool:${operation}`]: { maxRequests: 2 } } } }));
-        const handler = operation === 'claim' ? (await import('../[id]/client-tool/claim.post')).default
-            : (await import('../[id]/client-tool/result.post')).default;
         let arrivals = 0;
         let arrived!: () => void;
         const thirdArrival = new Promise<void>((resolve) => { arrived = resolve; });
-        const app = h3.createApp().use(h3.defineEventHandler(() => { if (++arrivals === 3) arrived(); }))
-            .use(h3.createRouter().post('/api/jobs/:id/client-tool/' + operation, handler));
-        const server = createServer(h3.toNodeListener(app));
-        await new Promise<void>((resolve, reject) => {
-            server.once('error', reject); server.listen(0, '127.0.0.1', resolve);
-        });
-        const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-        const request = () => new Request(`${origin}/api/jobs/missing/client-tool/${operation}`, {
-            method: 'POST', headers: { origin,
-                'content-type': 'application/json', 'x-or3-tool-intent': operation },
-            body: JSON.stringify({ callId: 'call', deviceId: 'device', claimToken: 'token', result: 'result' }),
+        const route = await openToolRoute(operation, () => { if (++arrivals === 3) arrived(); });
+        const request = () => route.post('missing', {
+            callId: 'call', deviceId: 'device', claimToken: 'token', result: 'result',
         });
         try {
-            const first = fetch(request()); const second = fetch(request());
+            const first = request();
+            const second = request();
             await vi.waitFor(() => expect(entered).toBe(2));
-            const third = fetch(request());
+            const third = request();
             await thirdArrival;
             await new Promise<void>((resolve) => setImmediate(resolve));
             release();
@@ -913,8 +876,8 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             expect(responses.map((response) => response.status)).toEqual([operation === 'claim' ? 404 : 409, operation === 'claim' ? 404 : 409, 429]);
             expect(entered).toBe(2);
         } finally {
-            release(); server.closeAllConnections();
-            await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+            release();
+            await route.close();
             resetBackgroundJobProviders();
         }
     });
@@ -936,21 +899,14 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         const claimToken = `or3ct1.${claimDigest}.d00d76db-9bd0-49e8-974f-e6096b9c2137`;
         if (operation === 'result') execution.clientToolCall!.claimToken = claimToken;
         vi.stubGlobal('useRuntimeConfig', () => ({ sync: { provider: 'sqlite' }, backgroundJobs: { storageProvider: 'memory', encryptionKey: 'test-background-encryption-key-with-32-characters' }, security: { proxy: {}, allowedOrigins: [] } }));
-        const handler = operation === 'claim' ? (await import('../[id]/client-tool/claim.post')).default
-            : (await import('../[id]/client-tool/result.post')).default;
-        const server = createServer(h3.toNodeListener(h3.createApp().use(h3.createRouter().post('/api/jobs/:id/client-tool/' + operation, handler))));
-        await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-        const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const route = await openToolRoute(operation);
         try {
-            const response = await fetch(`${origin}/api/jobs/${jobId}/client-tool/${operation}`, {
-                method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-or3-tool-intent': operation },
-                body: JSON.stringify({ callId: 'call', deviceId: 'device', claimToken, result: 'result' }),
-            });
+            const response = await route.post(jobId, { callId: 'call', deviceId: 'device', claimToken, result: 'result' });
             expect(response.status).toBe(status);
             const current = await memoryJobProvider.getJob(jobId, 'former-member');
             if (status === 403) expect(current?.execution).toEqual(execution);
         } finally {
-            server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+            await route.close();
         }
     });
 
@@ -1024,8 +980,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             expect(persisted?.historyPhase).toBe('committed');
             expect(await provider.claimJob(jobId, 'chat-worker', Date.now(), Date.now() + 30_000)).toBeNull();
             expect(await provider.claimNextJob('chat-worker', Date.now(), Date.now() + 30_000)).toBeNull();
-            const abort = (await import('../[id]/abort.post')).default;
-            const stop = h3.toWebHandler(h3.createApp().use(h3.createRouter().post('/api/jobs/:id/abort', abort)));
+            const stop = await jobRoutes('abort');
             expect((await stop(new Request(`http://chat.example.test/api/jobs/${jobId}/abort`, {
                 method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
                     'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' }, body: '{}',

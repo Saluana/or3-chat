@@ -1,38 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
-
-const getQueryMock = vi.fn();
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    getQuery: (...args: unknown[]) => getQueryMock(...args),
-    getRequestIP: () => '127.0.0.1',
-    createError: (options: {
-        statusCode: number;
-        statusMessage?: string;
-    }) =>
-        Object.assign(new Error(options.statusMessage), {
-            statusCode: options.statusCode,
-        }),
-}));
-
-const requireWorkspaceSessionMock = vi.fn();
-vi.mock('../../workspaces/_helpers', () => ({
-    requireWorkspaceSession: (...args: unknown[]) =>
-        requireWorkspaceSessionMock(...args),
-}));
+import { connectHost, requireWorkspaceSessionMock, resetConnectWorkspace } from './workspace-fixture';
 
 const getAuthorizationMock = vi.fn();
 const listEnvironmentsMock = vi.fn();
-vi.mock('../../../connect/store/require', () => ({
-    requireConnectStore: () => ({
-        getAuthorizationByUserHash: getAuthorizationMock,
-        listEnvironments: listEnvironmentsMock,
-    }),
-}));
-
-vi.mock('../../../connect/config', () => ({
-    getConnectServerConfig: () => ({ encryptionKey: 'encryption-key' }),
-}));
+const store = {
+    getAuthorizationByUserHash: getAuthorizationMock,
+    listEnvironments: listEnvironmentsMock,
+};
 
 const decryptCredentialMock = vi.fn();
 vi.mock('../../../connect/crypto', () => ({
@@ -61,7 +36,6 @@ vi.mock('../../../utils/rate-limit/store', () => ({
 }));
 
 const fetchMock = vi.fn();
-vi.stubGlobal('fetch', fetchMock);
 const health = {
     status: 'ok', runtimeAvailable: true, jobRegistryAvailable: true,
     approvalBrokerAvailable: true, processId: 1, startedAt: '2026-09-26T00:00:00Z',
@@ -72,23 +46,48 @@ const runners = { runners: [{
     auth_status: 'ready', supports: {},
 }] };
 
-const event = { context: {} } as H3Event;
+const CHUNK_BYTES = 64 * 1024;
+
+/**
+ * A chunked response with no Content-Length: the given JSON followed by padding.
+ * It ends after 16 MiB only so that an unbounded reader fails instead of hanging,
+ * and would then parse as a perfectly valid answer.
+ */
+function oversizedResponse(payload: unknown, status = 200) {
+    const observed = { bytes: 0, cancelled: false };
+    const padding = new Uint8Array(CHUNK_BYTES).fill(0x20);
+    const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+            const head = new TextEncoder().encode(JSON.stringify(payload));
+            observed.bytes += head.byteLength;
+            controller.enqueue(head);
+        },
+        pull(controller) {
+            if (observed.bytes >= 16 * 1024 * 1024) return controller.close();
+            observed.bytes += padding.byteLength;
+            controller.enqueue(padding);
+        },
+        cancel() {
+            observed.cancelled = true;
+        },
+    });
+    return { response: new Response(body, { status }), observed };
+}
+
+let event: H3Event;
 const environmentId = 'env-abcdefgh';
-const authorization = {
-    _id: 'authorization-a',
-    status: 'delivering',
-    host: {
-        name: 'Grandma computer',
-        platform: 'darwin',
-        architecture: 'arm64',
-        intern_version: '1.0.0',
-    },
-    approved_user_id: 'user-one',
-    approved_workspace_id: 'workspace-a',
-    environment_id: environmentId,
-    credential_ciphertext: 'authorization-ciphertext',
-    expires_at: Date.now() + 60_000,
-};
+function authorization() {
+    return {
+        _id: 'authorization-a',
+        status: 'delivering',
+        host: connectHost('Grandma computer'),
+        approved_user_id: 'user-one',
+        approved_workspace_id: 'workspace-a',
+        environment_id: environmentId,
+        credential_ciphertext: 'authorization-ciphertext',
+        expires_at: Date.now() + 60_000,
+    };
+}
 const environment = {
     id: environmentId,
     name: 'Grandma computer',
@@ -99,26 +98,40 @@ const environment = {
     status: 'active',
 };
 
-async function statusHandler() {
-    return (await import('../device/status.get')).default as (
-        event: H3Event
-    ) => Promise<unknown>;
+let handler: (event: H3Event) => Promise<unknown>;
+
+function mockProbes(overrides: {
+    readiness?: () => Response;
+    runners?: (init: RequestInit) => Response | Promise<Response>;
+} = {}) {
+    fetchMock.mockImplementation(async (input: string | URL, init: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/internal/v1/health') return Response.json(health);
+        if (path === '/internal/v1/readiness') return overrides.readiness?.() ?? Response.json(readiness);
+        if (path === '/internal/v1/chat-runners') return overrides.runners?.(init) ?? Response.json(runners);
+        throw new Error(`Unexpected probe path: ${path}`);
+    });
+}
+
+function useRunsCredential(runtime: 'openclaw' | 'hermes', basePath: string) {
+    listEnvironmentsMock.mockResolvedValue([
+        { ...environment, runtime: 'openclaw', driver: 'runs', base_path: '/or3/' },
+    ]);
+    decryptCredentialMock.mockImplementation((ciphertext) =>
+        ciphertext === 'authorization-ciphertext'
+            ? { accountId: 'user-one', workspaceId: 'workspace-a', environmentId }
+            : { controlToken: 'paired-device-token', runtime, driver: 'runs', basePath }
+    );
 }
 
 describe('Connect device online status', () => {
-    beforeEach(() => {
-        vi.resetModules();
-        getQueryMock.mockReset().mockReturnValue({
-            code: 'bright-moon-tree-042',
-            environmentId,
+    beforeEach(async () => {
+        vi.stubGlobal('fetch', fetchMock);
+        event = resetConnectWorkspace(store, {
+            query: { code: 'bright-moon-tree-042', environmentId },
         });
-        requireWorkspaceSessionMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-one' },
-            workspace: { id: 'workspace-a' },
-        });
-        getAuthorizationMock.mockReset().mockResolvedValue(authorization);
-        listEnvironmentsMock.mockReset().mockResolvedValue([environment]);
+        getAuthorizationMock.mockResolvedValue(authorization());
+        listEnvironmentsMock.mockResolvedValue([environment]);
         decryptCredentialMock.mockReset().mockImplementation((ciphertext) => {
             if (ciphertext === 'authorization-ciphertext') {
                 return {
@@ -130,24 +143,24 @@ describe('Connect device online status', () => {
             return { controlToken: 'paired-device-token' };
         });
         checkAndRecordMock.mockReset().mockResolvedValue({ allowed: true });
-        fetchMock.mockReset().mockImplementation(async (input: string | URL) => {
-            const path = new URL(String(input)).pathname;
-            if (path === '/internal/v1/health') return Response.json(health);
-            if (path === '/internal/v1/readiness') return Response.json(readiness);
-            if (path === '/internal/v1/chat-runners') return Response.json(runners);
-            throw new Error(`Unexpected probe path: ${path}`);
-        });
+        fetchMock.mockReset();
+        mockProbes();
         probeRunsCapabilitiesMock
             .mockReset()
             .mockResolvedValue({ sessions: true, events: true });
+        handler = (await import('../device/status.get')).default;
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
     });
 
     it('keeps the browser approved while the terminal has not redeemed its credential', async () => {
         getAuthorizationMock.mockResolvedValue({
-            ...authorization,
+            ...authorization(),
             status: 'approved',
         });
-        const handler = await statusHandler();
 
         await expect(handler(event)).resolves.toEqual({ stage: 'approved' });
         expect(listEnvironmentsMock).not.toHaveBeenCalled();
@@ -156,11 +169,10 @@ describe('Connect device online status', () => {
 
     it('keeps durable relay provisioning in the honest approved stage', async () => {
         getAuthorizationMock.mockResolvedValue({
-            ...authorization,
+            ...authorization(),
             status: 'provisioning',
             credential_ciphertext: undefined,
         });
-        const handler = await statusHandler();
 
         await expect(handler(event)).resolves.toEqual({ stage: 'approved' });
         expect(listEnvironmentsMock).not.toHaveBeenCalled();
@@ -168,8 +180,6 @@ describe('Connect device online status', () => {
     });
 
     it('reports online only after an authenticated protected runner probe succeeds', async () => {
-        const handler = await statusHandler();
-
         await expect(handler(event)).resolves.toEqual({
             stage: 'online',
             readiness: true,
@@ -193,52 +203,37 @@ describe('Connect device online status', () => {
     });
 
     it('accepts an unavailable readiness response while requiring healthy authenticated runners', async () => {
-        fetchMock.mockImplementation(async (input: string | URL) => {
-            const path = new URL(String(input)).pathname;
-            if (path === '/internal/v1/health') return Response.json(health);
-            if (path === '/internal/v1/readiness') return Response.json({ status: 'not-ready', ready: false }, { status: 503 });
-            if (path === '/internal/v1/chat-runners') return Response.json(runners);
-            throw new Error(`Unexpected probe path: ${path}`);
+        mockProbes({
+            readiness: () => Response.json({ status: 'not-ready', ready: false }, { status: 503 }),
         });
-        const handler = await statusHandler();
 
         await expect(handler(event)).resolves.toEqual({ stage: 'online', readiness: false });
     });
 
     it('rejects malformed runner status rather than reporting a computer online', async () => {
-        fetchMock.mockImplementation(async (input: string | URL) => {
-            const path = new URL(String(input)).pathname;
-            if (path === '/internal/v1/health') return Response.json(health);
-            if (path === '/internal/v1/readiness') return Response.json(readiness);
-            if (path === '/internal/v1/chat-runners') return Response.json({ runners: [{ ...runners.runners[0], status: 3 }] });
-            throw new Error(`Unexpected probe path: ${path}`);
+        mockProbes({
+            runners: () => Response.json({ runners: [{ ...runners.runners[0], status: 3 }] }),
         });
-        const handler = await statusHandler();
 
         await expect(handler(event)).resolves.toEqual({ stage: 'installing' });
     });
 
     it('bounds a stalled authenticated runner probe', async () => {
-        fetchMock.mockImplementation(async (input: string | URL, init: RequestInit) => {
-            const path = new URL(String(input)).pathname;
-            if (path === '/internal/v1/health') return Response.json(health);
-            if (path === '/internal/v1/readiness') return Response.json(readiness);
-            return await new Promise<Response>((_resolve, reject) => {
+        mockProbes({
+            runners: init => new Promise<Response>((_resolve, reject) => {
                 init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
-            });
+            }),
         });
-        const handler = await statusHandler();
 
         await expect(handler(event)).resolves.toEqual({ stage: 'installing' });
     }, 10_000);
 
     it('keeps probing after the bounded delivery ciphertext is erased', async () => {
         getAuthorizationMock.mockResolvedValue({
-            ...authorization,
+            ...authorization(),
             status: 'consumed',
             credential_ciphertext: undefined,
         });
-        const handler = await statusHandler();
 
         await expect(handler(event)).resolves.toEqual({
             stage: 'online',
@@ -256,40 +251,59 @@ describe('Connect device online status', () => {
         );
     });
 
+    it.each([
+        ['health', health, 64 * 1024, { stage: 'installing' }],
+        ['readiness', readiness, 512 * 1024, { stage: 'online', readiness: false }],
+        ['chat-runners', runners, 4 * 1024 * 1024, { stage: 'installing' }],
+    ])('stops reading an oversized %s response and cancels it', async (endpoint, payload, ceiling, expected) => {
+        const oversized = oversizedResponse(payload);
+        const answer = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation(async (input: string | URL) =>
+            new URL(String(input)).pathname === `/internal/v1/${endpoint}`
+                ? oversized.response
+                : answer(input));
+
+        await expect(handler(event)).resolves.toEqual(expected);
+        expect(oversized.observed.cancelled).toBe(true);
+        expect(oversized.observed.bytes).toBeLessThanOrEqual(ceiling + 3 * CHUNK_BYTES);
+    });
+
+    it('cancels the body of a rejected probe status', async () => {
+        const rejected = oversizedResponse(health, 500);
+        const answer = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation(async (input: string | URL) =>
+            new URL(String(input)).pathname === '/internal/v1/health'
+                ? rejected.response
+                : answer(input));
+
+        await expect(handler(event)).resolves.toEqual({ stage: 'installing' });
+        expect(rejected.observed.cancelled).toBe(true);
+    });
+
+    it('accepts a runner list carrying a large model catalog', async () => {
+        const models = Array.from({ length: 2_000 }, (_, index) => ({
+            id: `provider/model-${index}`, display_name: 'x'.repeat(200),
+        }));
+        const answer = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation(async (input: string | URL) =>
+            new URL(String(input)).pathname === '/internal/v1/chat-runners'
+                ? Response.json({ runners: [{ ...runners.runners[0], models, runtime: { models } }] })
+                : answer(input));
+
+        await expect(handler(event)).resolves.toEqual({ stage: 'online', readiness: true });
+    });
+
     it('stays installing while credential redemption precedes service startup', async () => {
         fetchMock.mockImplementation(async (input: string | URL) => {
             if (new URL(String(input)).pathname === '/internal/v1/chat-runners') throw new Error('tunnel not online');
             return Response.json(health);
         });
-        const handler = await statusHandler();
 
         await expect(handler(event)).resolves.toEqual({ stage: 'installing' });
     });
 
     it('uses the Runs capability probe for an OpenClaw environment', async () => {
-        listEnvironmentsMock.mockResolvedValue([
-            {
-                ...environment,
-                runtime: 'openclaw',
-                driver: 'runs',
-                base_path: '/or3/',
-            },
-        ]);
-        decryptCredentialMock.mockImplementation((ciphertext) =>
-            ciphertext === 'authorization-ciphertext'
-                ? {
-                      accountId: 'user-one',
-                      workspaceId: 'workspace-a',
-                      environmentId,
-                  }
-                : {
-                      controlToken: 'paired-device-token',
-                      runtime: 'openclaw',
-                      driver: 'runs',
-                      basePath: '/or3/',
-                  }
-        );
-        const handler = await statusHandler();
+        useRunsCredential('openclaw', '/or3/');
 
         await expect(handler(event)).resolves.toEqual({ stage: 'online', readiness: true });
         expect(probeRunsCapabilitiesMock).toHaveBeenCalledWith(
@@ -300,30 +314,8 @@ describe('Connect device online status', () => {
     });
 
     it('returns a re-enroll reason when a Runs credential binding disagrees with its environment', async () => {
-        listEnvironmentsMock.mockResolvedValue([
-            {
-                ...environment,
-                runtime: 'openclaw',
-                driver: 'runs',
-                base_path: '/or3/',
-            },
-        ]);
-        decryptCredentialMock.mockImplementation((ciphertext) =>
-            ciphertext === 'authorization-ciphertext'
-                ? {
-                      accountId: 'user-one',
-                      workspaceId: 'workspace-a',
-                      environmentId,
-                  }
-                : {
-                      controlToken: 'paired-device-token',
-                      runtime: 'hermes',
-                      driver: 'runs',
-                      basePath: '/',
-                  }
-        );
+        useRunsCredential('hermes', '/');
         const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        const handler = await statusHandler();
 
         await expect(handler(event)).resolves.toEqual({
             stage: 'error',
@@ -333,7 +325,6 @@ describe('Connect device online status', () => {
             '[connect] device-status environment env-abcdefgh: runtime_binding_mismatch'
         );
         expect(probeRunsCapabilitiesMock).not.toHaveBeenCalled();
-        warning.mockRestore();
     });
 
     it('cannot probe an approved computer through another workspace session', async () => {
@@ -342,7 +333,6 @@ describe('Connect device online status', () => {
             user: { id: 'user-one' },
             workspace: { id: 'workspace-b' },
         });
-        const handler = await statusHandler();
 
         await expect(handler(event)).rejects.toMatchObject({ statusCode: 404 });
         expect(listEnvironmentsMock).not.toHaveBeenCalled();

@@ -1,6 +1,7 @@
 import { provideAgentShortcuts } from '~/composables/search/agentShortcuts';
 import { agentNames } from '~~/shared/agents/names';
 import { nextTick, watch } from 'vue';
+import { useOverlay } from '@nuxt/ui/composables/useOverlay';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { findThisMac } from '../../packages/agent-link/src/providers/this-mac/device';
 import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
@@ -42,9 +43,17 @@ export default defineNuxtPlugin(() => {
     };
     let onPrepare: ((event: Event) => void) | undefined;
     if (macWindow) {
+        const overlay = mac?.managedLocal ? useOverlay() : undefined;
         const prepare = createMacChatPreparer({
             auth: isStaticBuild ? undefined : useSessionContext({ autoLoad: false }),
             session: useAgentSession(), visible, undecided, instanceOff, userEnabled, setUserEnabled,
+            managedLocal: mac?.managedLocal,
+            async confirmEnable() {
+                if (!overlay) return false;
+                const { default: prompt } = await import('~/components/agents/EnableWorkspaceAgents.vue');
+                const dialog = overlay.create(prompt, { destroyOnClose: true });
+                return (await dialog.open().result) === true;
+            },
             refreshPolicy: refreshAgentPolicy, connection: useLinkedConnection, device: useLinkedDevice,
             say: chatError, revealUnlock: revealAgentSetup,
         });
@@ -61,7 +70,7 @@ export default defineNuxtPlugin(() => {
                 ...page, component: { render: () => null },
                 async canActivate(): Promise<'handled'> {
                     // This page may already use them, so asking for Agents is all it takes.
-                    if (macWindow && instanceEnabled.value && !userEnabled.value && await isLinked()) {
+                    if (macWindow && !mac.managedLocal && instanceEnabled.value && !userEnabled.value && await isLinked()) {
                         await setUserEnabled(true);
                         await nextTick();
                         if (visible.value) {

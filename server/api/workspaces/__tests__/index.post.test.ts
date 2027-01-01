@@ -1,135 +1,116 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { H3Event } from 'h3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    resetWorkspaceRoute,
+    resolveSessionContext,
+    store,
+    workspaceEvent,
+    workspaceSession,
+} from './route-fixture';
+import { resetSyncRateLimits } from '../../../utils/sync/rate-limiter';
 
-const readBodyMock = vi.fn();
+const provisionWorkspaceDefaults = vi.hoisted(() =>
+    vi.fn<typeof import('../../../workspaces/provisioning').provisionWorkspaceDefaults>()
+);
+vi.mock('../../../workspaces/provisioning', () => ({ provisionWorkspaceDefaults }));
 
-vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
-
-vi.mock('h3', () => ({
-    setResponseHeader: vi.fn(),
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: (...args: unknown[]) => readBodyMock(...args),
-    getHeader: (event: H3Event, key: string) => event.node?.req?.headers?.[key],
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
-
-const requireWorkspaceSessionMock = vi.fn();
-const createWorkspaceMock = vi.fn();
-const provisionWorkspaceDefaultsMock = vi.fn();
-vi.mock('../_helpers', () => ({
-    requireWorkspaceSession: (...args: unknown[]) => requireWorkspaceSessionMock(...args),
-    resolveWorkspaceStore: () => ({
-        createWorkspace: (...args: unknown[]) => createWorkspaceMock(...args),
-    }),
-}));
-vi.mock('../../../workspaces/provisioning', () => ({
-    provisionWorkspaceDefaults: (...args: unknown[]) => provisionWorkspaceDefaultsMock(...args),
-}));
-
-function makeEvent(): H3Event {
-    return { context: {} } as H3Event;
-}
+const { default: handler } = await import('../index.post');
+const create = (body: unknown) => handler(workspaceEvent('POST', body));
 
 describe('POST /api/workspaces', () => {
-    it('rejects invalid field types and oversized bodies', async () => {
-        const handler = (await import('../index.post')).default;
-        readBodyMock.mockResolvedValue({ name: 123 });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
-        readBodyMock.mockResolvedValue({ name: 'a'.repeat(9000) });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 413 });
+    beforeEach(() => {
+        resetWorkspaceRoute();
+        provisionWorkspaceDefaults.mockReset().mockResolvedValue({ warnings: [] });
+    });
+    afterEach(() => {
+        resetSyncRateLimits();
+        vi.unstubAllEnvs();
     });
 
-    beforeEach(() => {
-        readBodyMock.mockReset();
-        requireWorkspaceSessionMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
-        });
-        createWorkspaceMock.mockReset().mockResolvedValue({ workspaceId: 'ws-created' });
-        provisionWorkspaceDefaultsMock.mockReset().mockResolvedValue(undefined);
+    it('rejects invalid field types and oversized bodies', async () => {
+        await expect(create({ name: 123 })).rejects.toMatchObject({ statusCode: 400 });
+        await expect(create({ name: 'a'.repeat(9000) })).rejects.toMatchObject({ statusCode: 413 });
+        expect(store.createWorkspace).not.toHaveBeenCalled();
+        expect(provisionWorkspaceDefaults).not.toHaveBeenCalled();
+    });
+
+    it('rejects missing mutation intent before resolving the session or creating a workspace', async () => {
+        const event = workspaceEvent('POST', { name: 'New workspace' });
+        delete event.node.req.headers['x-or3-cloud-intent'];
+
+        await expect(handler(event)).rejects.toMatchObject({ statusCode: 403 });
+        expect(resolveSessionContext).not.toHaveBeenCalled();
+        expect(store.createWorkspace).not.toHaveBeenCalled();
+        expect(provisionWorkspaceDefaults).not.toHaveBeenCalled();
     });
 
     it('limits concurrent workspace creation attempts per account before provisioning', async () => {
-        const handler = (await import('../index.post')).default;
-        readBodyMock.mockResolvedValue({ name: 'New workspace' });
-        requireWorkspaceSessionMock.mockResolvedValue({ user: { id: 'rapid-creator' } });
-        const responses = await Promise.allSettled(Array.from({ length: 11 }, () => handler(makeEvent())));
+        vi.stubEnv('DISABLE_RATE_LIMIT', '0');
+        resolveSessionContext.mockResolvedValue(workspaceSession('rapid-creator'));
+        const events = Array.from({ length: 11 }, () => workspaceEvent('POST', { name: 'New workspace' }));
+        const responses = await Promise.allSettled(events.map(event => handler(event)));
+
         expect(responses.filter(r => r.status === 'rejected')).toMatchObject([{ reason: { statusCode: 429 } }]);
-        expect(createWorkspaceMock).toHaveBeenCalledTimes(10);
-        expect(provisionWorkspaceDefaultsMock).toHaveBeenCalledTimes(10);
-        requireWorkspaceSessionMock.mockResolvedValue({ user: { id: 'another-creator' } });
-        await expect(handler(makeEvent())).resolves.toMatchObject({ id: 'ws-created' });
+        const limited = events[responses.findIndex(r => r.status === 'rejected')]!;
+        expect(Number(limited.node.res.getHeader('retry-after'))).toBeGreaterThan(0);
+        expect(store.createWorkspace).toHaveBeenCalledTimes(10);
+        expect(provisionWorkspaceDefaults).toHaveBeenCalledTimes(10);
+
+        resolveSessionContext.mockResolvedValue(workspaceSession('another-creator'));
+        await expect(create({ name: 'New workspace' })).resolves.toMatchObject({ id: 'ws-created' });
+        expect(store.createWorkspace).toHaveBeenLastCalledWith(expect.objectContaining({ userId: 'another-creator' }));
     });
 
     it('returns 400 for missing/blank name', async () => {
-        const handler = (await import('../index.post')).default as (event: H3Event) => Promise<unknown>;
-
-        readBodyMock.mockResolvedValue({ name: '' });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
-
-        readBodyMock.mockResolvedValue({ name: '   ' });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
+        await expect(create({})).rejects.toMatchObject({ statusCode: 400 });
+        await expect(create({ name: '' })).rejects.toMatchObject({ statusCode: 400 });
+        await expect(create({ name: '   ' })).rejects.toMatchObject({ statusCode: 400 });
+        expect(store.createWorkspace).not.toHaveBeenCalled();
     });
 
     it('returns 400 for overlong name and description', async () => {
-        const handler = (await import('../index.post')).default as (event: H3Event) => Promise<unknown>;
-
-        readBodyMock.mockResolvedValue({ name: 'a'.repeat(101) });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
-
-        readBodyMock.mockResolvedValue({ name: 'ok', description: 'd'.repeat(1001) });
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
+        await expect(create({ name: 'a'.repeat(101) })).rejects.toMatchObject({ statusCode: 400 });
+        await expect(create({ name: 'ok', description: 'd'.repeat(1001) })).rejects.toMatchObject({ statusCode: 400 });
+        expect(store.createWorkspace).not.toHaveBeenCalled();
     });
 
     it('trims whitespace and passes normalized payload to store', async () => {
-        const handler = (await import('../index.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({
-            name: '  New Workspace  ',
-            description: '  Desc  ',
-        });
+        const event = workspaceEvent('POST', { name: '  New Workspace  ', description: '  Desc  ' });
+        await expect(handler(event)).resolves.toEqual({ id: 'ws-created' });
 
-        await expect(handler(makeEvent())).resolves.toEqual({ id: 'ws-created' });
-
-        expect(createWorkspaceMock).toHaveBeenCalledWith({
+        expect(store.createWorkspace).toHaveBeenCalledWith({
             userId: 'user-1',
             name: 'New Workspace',
             description: 'Desc',
         });
-        expect(provisionWorkspaceDefaultsMock).toHaveBeenCalledWith(
-            expect.any(Object),
+        expect(provisionWorkspaceDefaults).toHaveBeenCalledWith(
+            event,
             'ws-created',
             { name: 'New Workspace', ownerUserId: 'user-1' }
         );
     });
 
     it('returns 401 when session user is missing', async () => {
-        const handler = (await import('../index.post')).default as (event: H3Event) => Promise<unknown>;
-        requireWorkspaceSessionMock.mockResolvedValue({ authenticated: true, user: undefined });
-        readBodyMock.mockResolvedValue({ name: 'Valid Name' });
+        resolveSessionContext.mockResolvedValue(workspaceSession(null));
 
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
+        await expect(create({ name: 'Valid Name' })).rejects.toMatchObject({ statusCode: 401 });
+        expect(store.createWorkspace).not.toHaveBeenCalled();
+        expect(provisionWorkspaceDefaults).not.toHaveBeenCalled();
     });
 
     it('surfaces store errors predictably', async () => {
-        const handler = (await import('../index.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ name: 'Valid Name' });
-        createWorkspaceMock.mockRejectedValue(new Error('store failed'));
+        store.createWorkspace.mockRejectedValue(new Error('store failed'));
 
-        await expect(handler(makeEvent())).rejects.toThrow('store failed');
+        await expect(create({ name: 'Valid Name' })).rejects.toThrow('store failed');
+        expect(provisionWorkspaceDefaults).not.toHaveBeenCalled();
     });
 
     it('returns the created workspace when plugin provisioning fails', async () => {
-        const handler = (await import('../index.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ name: 'Valid Name' });
-        provisionWorkspaceDefaultsMock.mockRejectedValue(new Error('provision failed'));
+        provisionWorkspaceDefaults.mockRejectedValue(new Error('provision failed'));
 
-        await expect(handler(makeEvent())).resolves.toMatchObject({ id: 'ws-created', provisioningWarning: expect.stringContaining('ws-created') });
+        await expect(create({ name: 'Valid Name' })).resolves.toMatchObject({
+            id: 'ws-created',
+            provisioningWarning: expect.stringContaining('ws-created'),
+        });
+        expect(store.createWorkspace).toHaveBeenCalledTimes(1);
     });
 });

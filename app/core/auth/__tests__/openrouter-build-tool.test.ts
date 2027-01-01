@@ -391,18 +391,17 @@ describe('buildOpenRouterMessages tool history', () => {
         ]);
     });
 
-    // A failed or stopped-empty reply is not replayed, which left the failed
-    // question and the next one as two user turns in a row.
+    // Imported messages and explicit continuations can still have adjacent user turns.
     it('sends adjacent user messages as one user turn, keeping every part in order', async () => {
         const result = await buildOpenRouterMessages([
             { role: 'system', content: 'Instructions' },
             { role: 'user', content: 'First question' },
             { role: 'assistant', content: 'First answer' },
-            { role: 'user', content: 'Question whose reply failed' },
+            { role: 'user', content: 'Earlier context' },
             { role: 'user', content: [{ type: 'text', text: 'Next question' }, { type: 'text', text: 'with context' }] },
         ]);
         expect(result.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'user']);
-        expect(result[3]!.content).toEqual([{ type: 'text', text: 'Question whose reply failed' },
+        expect(result[3]!.content).toEqual([{ type: 'text', text: 'Earlier context' },
             { type: 'text', text: 'Next question' }, { type: 'text', text: 'with context' }]);
     });
 

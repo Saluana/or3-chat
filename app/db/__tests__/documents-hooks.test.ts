@@ -1,96 +1,29 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installTestHooks } from './fixtures/hooks';
+import { posts, workspace } from './fixtures/posts';
+import * as util from '../util';
+import { createDocument, updateDocument, type DocumentRow } from '../documents';
 
-// Mock errors FIRST before any other imports - mock both path variations
+vi.mock('../client', () => import('./fixtures/posts'));
+
 vi.mock('~/utils/errors', () => ({
     reportError: vi.fn(),
     err: vi.fn((_code: string, _message: string, meta: any) => meta),
 }));
 
-vi.mock('../../utils/errors', () => ({
-    reportError: vi.fn(),
-    err: vi.fn((_code: string, _message: string, meta: any) => meta),
-}));
+let hookEngine: ReturnType<typeof installTestHooks>;
 
-import type { DocumentRow } from '../documents';
-
-// Keep the real hook engine and typed registration wrapper at the document emitter.
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-
-const hookEngine = createTypedHookEngine(createHookEngine());
-
-// Mock Nuxt app
-vi.mock('#app', () => ({ useNuxtApp: () => ({ $hooks: hookEngine }) }));
-
-// Hoisted table state
-const tableState = vi.hoisted(() => {
-    const rows = new Map<string, any>();
-    return {
-        rows,
-        clear() {
-            rows.clear();
-        },
-        clone<T>(value: T): T {
-            return JSON.parse(JSON.stringify(value));
-        },
-    };
+beforeEach(() => {
+    hookEngine = installTestHooks();
+    posts.rows.clear();
+    workspace.generation = 0;
+    let idCounter = 0;
+    vi.spyOn(util, 'newId').mockImplementation(() => `doc-${++idCounter}`);
+    vi.spyOn(util, 'nowSec').mockReturnValue(1000);
 });
-
-// Mock DB client
-vi.mock('../client', () => {
-    const state = tableState;
-    const posts = {
-        __rows: state.rows,
-        __clear: () => state.clear(),
-        __clone: (value: any) => state.clone(value),
-        async put(row: any) {
-            state.rows.set(row.id, state.clone(row));
-            return row.id;
-        },
-        async get(id: string) {
-            const value = state.rows.get(id);
-            return value ? state.clone(value) : undefined;
-        },
-        isOpen: () => true,
-    };
-    const db = { posts, isOpen: () => true };
-    return {
-        db,
-        getDb: () => db,
-    };
-});
-
-// Mock util functions
-vi.mock('../util', async (importOriginal) => ({
-    newId: vi.fn(
-        () => `doc-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    ),
-    nowSec: vi.fn(() => Math.floor(Date.now() / 1000)),
-    nextClock: vi.fn((clock?: number) => (clock ?? 0) + 1),
-    getWriteTxTableNames: vi.fn((await importOriginal<typeof import('../util')>()).getWriteTxTableNames),
-}));
-
-import { createDocument, updateDocument } from '../documents';
-import { db } from '../client';
-import { newId, nowSec } from '../util';
-
-const postsTable = db.posts as any;
-const newIdMock = vi.mocked(newId);
-const nowSecMock = vi.mocked(nowSec);
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('document hooks integration', () => {
-    beforeEach(() => {
-        hookEngine.removeAllCallbacks();
-        postsTable.__clear();
-        newIdMock.mockClear();
-        nowSecMock.mockClear();
-
-        // Set up default mock implementations
-        let idCounter = 0;
-        newIdMock.mockImplementation(() => `doc-${++idCounter}`);
-        nowSecMock.mockReturnValue(1000);
-    });
-
     it('createDocument applies title filter and fires hooks in order', async () => {
         const events: string[] = [];
         const contexts: any[] = [];
@@ -153,7 +86,7 @@ describe('document hooks integration', () => {
         expect(contexts[0]!.ctx.id).toBe(document.id);
         expect(contexts[0]!.ctx.phase).toBe('create');
 
-        const stored = (await postsTable.get(document.id)) as DocumentRow;
+        const stored = (await posts.get(document.id)) as DocumentRow;
         expect(stored.title).toBe('HELLO WORLD');
         expect(JSON.parse(stored.content)).toEqual({
             type: 'doc',
@@ -177,7 +110,7 @@ describe('document hooks integration', () => {
             updated_at: 10,
             deleted: false,
         };
-        postsTable.__rows.set(existing.id, postsTable.__clone(existing));
+        await posts.put(existing);
 
         const events: string[] = [];
         const seenContexts: any[] = [];
@@ -252,7 +185,7 @@ describe('document hooks integration', () => {
         expect(seenContexts[0]!.id).toBe('doc-1');
         expect(seenContexts[0]!.existing.id).toBe('doc-1');
 
-        const stored = (await postsTable.get('doc-1')) as DocumentRow;
+        const stored = (await posts.get('doc-1')) as DocumentRow;
         expect(stored.title).toBe('PATCHED TITLE!');
         expect(JSON.parse(stored.content)).toEqual({
             type: 'doc',
@@ -295,7 +228,7 @@ describe('document hooks integration', () => {
             updated_at: 10,
             deleted: false,
         };
-        postsTable.__rows.set(existing.id, postsTable.__clone(existing));
+        await posts.put(existing);
 
         let capturedContext: any = null;
 
