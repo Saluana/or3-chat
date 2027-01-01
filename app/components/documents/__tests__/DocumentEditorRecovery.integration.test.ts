@@ -59,6 +59,25 @@ afterEach(async () => {
     vi.restoreAllMocks();
 });
 
+it('retries the original manual checkpoint after both title and body change', async () => {
+    await mountEditor();
+    await wrapper.get('[aria-label="Outline & info"]').trigger('click');
+    const checkpoint = wrapper.getComponent(DocumentInspector).props('createCheckpoint') as (retry?: boolean) => Promise<void>;
+    controls.checkpoint.mockRejectedValueOnce(new Error('Storage busy'));
+    await expect(checkpoint(false)).rejects.toThrow('Storage busy');
+    await wrapper.get('textarea').setValue('New title');
+    editor.commands.setContent(content('New body'));
+    await checkpoint(true);
+    expect(controls.checkpoint.mock.calls[1]![0]).toMatchObject({
+        title: 'Current title', content: content('Current saved body'), source: 'manual',
+    });
+    expect(editor.getText()).toBe('New body');
+    await checkpoint(false);
+    expect(controls.checkpoint.mock.calls[2]![0]).toMatchObject({
+        title: 'New title', content: content('New body'), source: 'manual',
+    });
+});
+
 it('preserves intervening typing while history restore prepares its checkpoint', async () => {
     await mountEditor();
     let resume!: () => void;
@@ -76,6 +95,52 @@ it('preserves intervening typing while history restore prepares its checkpoint',
     expect(editor.getText()).toContain('NEW TYPING WHILE RESTORING');
     expect((await db.posts.get(id))?.content).not.toContain('Historical body');
     expect(JSON.stringify(controls.checkpoint.mock.calls[0]![0])).not.toContain('NEW TYPING');
+});
+
+it('restores both fields when a local draft has no competing pane', async () => {
+    await mountEditor();
+    editor.commands.setContent(content('Local unsaved edit'), { emitUpdate: true });
+    await wrapper.get('[aria-label="Outline & info"]').trigger('click');
+    wrapper.getComponent(DocumentInspector).vm.$emit('restore', {
+        manifest: { documentId: id, revisionId: 'old-version' }, snapshot: { title: 'Historical title', content: content('Historical body') },
+    });
+    await vi.waitFor(async () => {
+        const row = await db.posts.get(id);
+        expect(row?.title).toBe('Historical title');
+        expect(row?.content).toContain('Historical body');
+    });
+    expect(editor.getText()).toBe('Historical body');
+    expect(JSON.stringify(controls.checkpoint.mock.calls[0]![0])).toContain('Local unsaved edit');
+});
+
+it('does not turn a pane conflict into historical text and a staged historical title during restore', async () => {
+    await mountEditor();
+    editor.commands.setContent(content('Local unsaved edit'), { emitUpdate: true });
+    let resume!: () => void;
+    controls.checkpoint.mockReturnValueOnce(new Promise<void>(resolve => { resume = resolve; }));
+    await wrapper.get('[aria-label="Outline & info"]').trigger('click');
+    wrapper.getComponent(DocumentInspector).vm.$emit('restore', {
+        manifest: { documentId: id, revisionId: 'old-version' }, snapshot: { title: 'Historical title', content: content('Historical body') },
+    });
+    await vi.waitFor(() => expect(controls.checkpoint).toHaveBeenCalledTimes(1));
+    setDocumentContent(id, content('Peer pane edit'), db);
+    await nextTick();
+    resume();
+    await vi.waitFor(() => expect(editor.isEditable).toBe(true));
+    expect.soft(editor.getText()).toBe('Local unsaved edit');
+    expect(wrapper.text()).toContain('This document changed in another tab or pane');
+    await flush(id, db);
+    const row = await db.posts.get(id);
+    expect.soft(row?.title).toBe('Current title');
+    expect(row?.content).toContain('Peer pane edit');
+    const recover = () => wrapper.findAll('button').find(button => button.text() === 'Save local copy and reload')!.trigger('click');
+    await recover();
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Your local edits were saved as'));
+    expect(wrapper.text()).toContain('The original has been reloaded.');
+    await vi.waitFor(() => expect(editor.getText()).toBe('Peer pane edit'));
+    const copies = await db.posts.where('postType').equals('doc').and(item => item.id !== id).toArray();
+    expect(copies).toHaveLength(1);
+    expect(copies[0]!.content).toContain('Local unsaved edit');
 });
 
 it('warns on unload only while AI edits await review and never commits the proposal', async () => {
@@ -297,4 +362,28 @@ it('discards a failed draft only after confirmation and reloads the current save
     await vi.waitFor(() => expect(editor.getText()).toBe('Current saved body'));
     expect(wrapper.getComponent(Title).props('modelValue')).toBe('Remote winner');
     expect(wrapper.text()).not.toContain('Discard local edits');
+});
+
+it.each([
+    { name: 'empty body', body: { type: 'doc', content: [] } },
+    { name: 'final heading', body: { type: 'doc', content: [
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Original heading' }] },
+    ] } },
+])('recovers a title-only conflict with a normalized $name', async ({ body }) => {
+    await mountEditor(JSON.stringify(body));
+    await vi.waitFor(() => expect(editor.isEditable).toBe(true));
+    const visibleBody = editor.getJSON();
+    await wrapper.get('textarea').setValue('My renamed draft');
+    expect(useDocumentState(id, db).pendingContent).toBeUndefined();
+    await db.posts.update(id, { title: 'Peer title', content: JSON.stringify(content('Peer edit')), clock: 10 });
+    await expect(getActiveDocumentEditorSession(id, 'audit-tab')!.ensureLocalDurability()).rejects.toThrow();
+    await nextTick();
+    await wrapper.findAll('button').find(button => button.text() === 'Save local copy and reload')!.trigger('click');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('The original has been reloaded'));
+    expect(editor.getText()).toBe('Peer edit');
+    expect(wrapper.getComponent(Title).props('modelValue')).toBe('Peer title');
+    const copies = await db.posts.where('postType').equals('doc').and(row => row.id !== id).toArray();
+    expect(copies).toHaveLength(1);
+    expect(copies[0]!.title).toBe('My renamed draft (recovered copy)');
+    expect(JSON.parse(copies[0]!.content)).toEqual(visibleBody);
 });

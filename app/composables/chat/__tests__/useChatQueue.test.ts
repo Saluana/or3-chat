@@ -142,6 +142,40 @@ describe('ordinary chat follow-ups', () => {
             expect(q.items.value[0]?.state).toBe('held');
         });
 
+    it('transfers a dirty queue edit once, preserving the original until Save and clearing it on sign-out', async () => {
+        const a = mountQueue();
+        const reply = pending();
+        a.enqueue(draft('original'), reply.promise);
+        const id = a.items.value[0]!.id;
+        a.edit(id);
+        a.updateEdit(id, 'unfinished');
+        const peer = mountQueue(a.thread);
+        expect(peer.editing.value).toBeUndefined();
+        a.account.value = 'B';
+        expect(a.editing.value).toBeUndefined();
+        expect(peer.editing.value?.text).toBe('unfinished');
+        expect(peer.items.value[0]?.text).toBe('original');
+        reply.resolve(complete); await flushPromises();
+        expect(a.send).not.toHaveBeenCalled();
+        expect(peer.send).not.toHaveBeenCalled();
+        peer.finishEdit('revised');
+        expect(peer.items.value[0]?.text).toBe('revised');
+        peer.edit(id);
+        peer.updateEdit(id, 'only while signed in');
+        peer.close();
+        const restored = mountQueue(a.thread);
+        expect(restored.editing.value?.text).toBe('only while signed in');
+        const key = CHAT_QUEUE_PREFIX + JSON.stringify(['workspace-A', a.thread]);
+        const saved = sessionStorage.getItem(key)!;
+        expect(saved).not.toContain('only while signed in');
+        restored.close();
+        clearChatQueueSession();
+        sessionStorage.setItem(key, saved);
+        const login = mountQueue(a.thread);
+        expect(login.editing.value).toBeUndefined();
+        expect(login.items.value[0]?.text).toBe('revised');
+    });
+
     it('requires manual send after remount, preserves quoted text and prevents duplicate consumers', async () => {
         const q = mountQueue();
         const first = pending();
@@ -181,6 +215,54 @@ describe('ordinary chat follow-ups', () => {
         expect(b.items.value.map(row => row.state)).toEqual(rows);
         b.close();
         expect(mountQueue(q.thread).items.value.map(row => row.state)).toEqual(rows);
+    });
+
+    it.each(['saved', 'refused', 'unknown'] as const)('releases a %s follow-up if storage fails after dispatch', async outcome => {
+        const q = mountQueue();
+        const reply = pending();
+        q.send.mockReturnValueOnce(reply.promise);
+        q.enqueue(draft('first'), Promise.resolve(complete));
+        q.enqueue(draft('second'), Promise.resolve(complete));
+        await flushPromises();
+        const outgoing = q.items.value[0]!;
+        expect(outgoing.state).toBe('sending');
+        const failure = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Full'); });
+        try {
+            if (outcome === 'saved') q.send.mock.calls[0]![0].accepted(complete);
+            reply.resolve(outcome === 'saved' ? complete : outcome === 'unknown'
+                ? { status: 'detached', reason: 'detached', requestId: 'r' }
+                : { status: 'failed', reason: 'stream_error', requestId: 'r', error: 'refused' });
+            await flushPromises();
+            expect(q.items.value.map(row => [row.text, row.state])).toEqual(outcome === 'saved'
+                ? [['second', 'held']]
+                : [['first', outcome === 'unknown' ? 'unsure' : 'held'], ['second', 'held']]);
+            expect(q.warn).toHaveBeenCalledWith(expect.stringContaining('storage'));
+            if (outcome === 'saved') expect(q.warn).toHaveBeenCalledOnce();
+        } finally { failure.mockRestore(); }
+        q.dispatch(outgoing.id);
+        await flushPromises();
+        expect(q.send).toHaveBeenCalledTimes(outcome === 'saved' ? 1 : 2);
+    });
+
+    it('keeps an oversized queue edit open and the original recoverable across remounts', async () => {
+        const q = mountQueue();
+        const first = pending();
+        q.enqueue(draft('original'), first.promise);
+        const id = q.items.value[0]!.id;
+        first.resolve(stopped);
+        await flushPromises();
+        q.edit(id);
+        q.finishEdit('x'.repeat(500_000));
+        const openEditor = q.editing.value?.id;
+        q.close();
+        const restored = mountQueue(q.thread);
+        expect(restored.items.value).toMatchObject([{ id, text: 'original', state: 'held' }]);
+        expect(openEditor).toBe(id);
+        expect(q.warn).toHaveBeenCalledOnce();
+        restored.edit(id);
+        restored.finishEdit('shorter');
+        restored.close();
+        expect(mountQueue(q.thread).items.value).toMatchObject([{ id, text: 'shorter' }]);
     });
 
     it('fails closed if the queue cannot be saved', async () => {

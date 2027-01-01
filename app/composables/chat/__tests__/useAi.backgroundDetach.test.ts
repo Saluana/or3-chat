@@ -251,6 +251,7 @@ vi.mock('~/utils/chat/uiMessages', () => ({
         ...message,
         text: typeof message.content === 'string' ? message.content : '',
         pending: Boolean(message.pending),
+        ...(Array.isArray(message.data?.tool_calls) ? { toolCalls: message.data.tool_calls } : {}),
     }),
     recordRawMessage: vi.fn(),
 }));
@@ -1447,6 +1448,32 @@ describe('useChat background detach race', () => {
         }
     });
 
+    it('retires discarded tool cards when a replacement attempt has no tools', async () => {
+        vi.resetModules();
+        holdBackgroundCompletion = true;
+        const row = { id: 'partial', role: 'assistant', thread_id: 'thread-1', pending: true,
+            data: { content: '', background_job_id: 'running', background_job_attempt: 1 } };
+        messageStore.set(row.id, row);
+        messagesByThreadMock.mockResolvedValue([row]);
+        const { useChat } = await import('~/composables/chat/useAi');
+        const chat = useChat([{ id: row.id, role: 'assistant', content: '', pending: true }],
+            row.thread_id, undefined, { historyAlreadyLoaded: true });
+        try {
+            await waitForCall(subscribeBackgroundJobMock);
+            const subscriber = subscribeBackgroundJobMock.mock.calls[0]![1];
+            const tool = { id: 'old', name: 'lookup', status: 'pending', waitingOtherDevice: true };
+            subscriber.onUpdate({ content: '', delta: '', status: { status: 'streaming', attempt: 1, tool_calls: [tool] } });
+            subscriber.onUpdate({ content: 'part', delta: 'part', status: { status: 'streaming', attempt: 1 } });
+            expect(chat.messages.value[0]?.toolCalls).toMatchObject([tool]);
+            subscriber.onUpdate({ content: 'new', delta: '', replace: true,
+                status: { status: 'streaming', attempt: 2, content_reset: true } });
+            expect(chat.messages.value[0]?.text).toBe('new');
+            expect(chat.messages.value[0]?.toolCalls ?? []).toEqual([]);
+            subscriber.onUpdate({ content: 'late', delta: '', status: { status: 'streaming', attempt: 1, tool_calls: [tool] } });
+            expect(chat.messages.value[0]?.toolCalls ?? []).toEqual([]);
+        } finally { chat.dispose(); }
+    });
+
     it('shows validated delegated child metadata in background updates', async () => {
         holdBackgroundCompletion = true;
         vi.resetModules();
@@ -2206,6 +2233,41 @@ describe('useChat background detach race', () => {
                 data: { content: 'visible suffix', reasoning_text: 'longer reasoning' } });
             expect(storage.read()).toBeUndefined();
         } finally { chat.dispose(); storage.clear(); }
+    });
+
+    it.each(['same', 'newer', 'tools-only'] as const)('shows the live %s attempt when reattaching before storage catches up', async attempt => {
+        vi.resetModules();
+        holdBackgroundCompletion = true;
+        const saved = 'earlier partial';
+        const live = attempt === 'same' ? saved + ' plus the last paragraph' : attempt === 'tools-only' ? saved : 'new';
+        const reasoning = attempt === 'same' ? 'longer thought' : attempt === 'tools-only' ? 'old' : '';
+        const tool = { id: 'stale-call', name: 'lookup', status: 'pending' as const, waitingOtherDevice: true };
+        const expectedTools = attempt === 'same' ? [tool] : [];
+        const row = { id: 'lagging', role: 'assistant', thread_id: 'thread-1', pending: true,
+            data: { content: saved, reasoning_text: 'old', tool_calls: [tool], background_job_attempt: 1, background_job_id: 'running' } };
+        messageStore.set(row.id, row);
+        messagesByThreadMock.mockResolvedValue([row]);
+        const createTracker = ensureBackgroundJobTrackerMock.getMockImplementation()!;
+        const tracker = Object.assign(createTracker({ jobId: 'running', messageId: row.id, threadId: row.thread_id }), {
+            lastAttempt: attempt === 'same' ? 1 : 2, lastContent: live, lastReasoning: reasoning, streaming: true,
+        });
+        ensureBackgroundJobTrackerMock.mockImplementationOnce(params => Object.assign(tracker, { userId: params.userId }));
+        const { useChat } = await import('~/composables/chat/useAi');
+        const chat = useChat([{ id: row.id, role: 'assistant', content: saved, reasoning_text: 'old', data: row.data, pending: true }],
+            row.thread_id, undefined, { historyAlreadyLoaded: true });
+        const initial = chat.messages.value;
+        try {
+            await vi.waitFor(() => expect(tracker.subscribers.size).toBe(1));
+            expect(chat.messages.value[0]).toMatchObject({ text: live, reasoning_text: reasoning, toolCalls: expectedTools });
+            if (attempt === 'tools-only') expect(chat.messages.value).not.toBe(initial);
+            tracker.subscribers.values().next().value.onUpdate({ content: live, delta: '',
+                status: { status: 'streaming', attempt: tracker.lastAttempt } });
+            expect(chat.messages.value[0]?.toolCalls).toEqual(expectedTools);
+            const status = { trackingInterrupted: true, trackingInterruptedKind: 'missing' };
+            tracker.subscribers.values().next().value.onTransportError({ status });
+            tracker.resolveCompletion(status);
+            expect(chat.messages.value[0]).toMatchObject({ text: live, reasoning_text: reasoning, error: 'stream_interrupted' });
+        } finally { chat.dispose(); }
     });
 
     it('releases paused tracking controls and binds a new subscriber on reconnect', async () => {

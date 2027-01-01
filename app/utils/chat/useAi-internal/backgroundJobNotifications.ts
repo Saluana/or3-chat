@@ -12,6 +12,7 @@ import { resolveNotificationUserId } from '~/core/notifications/notification-use
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { getDb, getActiveWorkspaceId } from '~/db/client';
 import { newId } from '~/db/util';
+import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import type { BackgroundJobStatus } from '~/utils/chat/openrouterStream';
 import type { BackgroundJobTracker } from './types';
 
@@ -78,19 +79,26 @@ export async function emitBackgroundComplete(
         if (!session?.authenticated || !session.user?.id) return !authenticatedAtStart;
         return session.user.id === tracker.userId;
     };
-    if (!belongsToCurrentAccount()) return;
-
-    const hasSubscribers = tracker.subscribers.size > 0;
-    if (tracker.preferServerNotifications && !hasSubscribers) return;
-
-    const isTabHidden =
-        typeof document !== 'undefined' &&
-        document.visibilityState === 'hidden';
-    if (hasSubscribers && !isTabHidden) return;
+    // The mute read, plugin filters and deduplication can all outlive the
+    // current viewer. Check the same policy again just before insertion.
+    const shouldNotify = () => {
+        if (!belongsToCurrentAccount()) return false;
+        if (tracker.subscribers.size) return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        if (tracker.preferServerNotifications) return false;
+        // A finished row no longer reattaches. Its pane may already have
+        // marked this thread read while the notification filter was pending.
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            const sameWorkspace = tracker.workspaceId
+                ? tracker.workspaceId === (getActiveWorkspaceId() ?? 'local')
+                : originDb === getDb();
+            const panes = getGlobalMultiPaneApi()?.panes;
+            if (sameWorkspace && panes?.value.some(pane => pane.mode === 'chat' && pane.threadId === tracker.threadId)) return false;
+        }
+        return true;
+    };
+    if (!shouldNotify()) return;
     if (await isThreadMuted(tracker.threadId, tracker.userId, originDb)) return;
-    // A completion can outlive the account that admitted it, including while
-    // the mute lookup awaits IndexedDB. Never hand its payload to a new user.
-    if (!belongsToCurrentAccount()) return;
+    if (!shouldNotify()) return;
 
     const hooks = resolveNotificationHooks();
     if (!hooks) return;
@@ -137,6 +145,7 @@ export async function emitBackgroundComplete(
             resolveNotificationUserId(session);
         await new NotificationService(originDb, hooks, userId).create(payload, {
             idempotencyKey: `background-job:${tracker.jobId}`,
+            isCurrent: shouldNotify,
         });
     } catch {
         // Notifications are best-effort and must never fail job finalization.

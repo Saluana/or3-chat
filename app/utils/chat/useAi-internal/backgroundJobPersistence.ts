@@ -81,6 +81,12 @@ export function isBackgroundUsageReset(
         isOlderAttempt(previousAttempt, status.attempt);
 }
 
+type BackgroundMessagePatch = {
+    pending?: boolean;
+    error?: string | null;
+    data?: Record<string, unknown>;
+};
+
 /**
  * Apply browser-only metadata after canonical admission without advancing the
  * row revision or creating an outbox operation. The server owns the next clock.
@@ -88,11 +94,7 @@ export function isBackgroundUsageReset(
 export async function projectCanonicalBackgroundMessage(
     db: Or3DB,
     messageId: string,
-    patch: {
-        pending?: boolean;
-        error?: string | null;
-        data?: Record<string, unknown>;
-    },
+    update: BackgroundMessagePatch | ((current: StoredMessage) => BackgroundMessagePatch | undefined),
     expected?: { generationId?: string; jobId?: string; admissionId?: string; current?: (row: StoredMessage) => boolean }
 ): Promise<boolean> {
     return await db.transaction(
@@ -126,6 +128,8 @@ export async function projectCanonicalBackgroundMessage(
                         data.background_job_id !== expected.jobId))
             )
                 return false;
+            const patch = typeof update === 'function' ? update(existing) : update;
+            if (!patch) return false;
             await invalidateFirstBindEligibility(db);
             await db.messages.put({
                 ...existing,
@@ -266,13 +270,56 @@ export async function persistBackgroundTrackingInterruption(
 ): Promise<void> {
     if (!isClientRuntime()) return;
     const db = tracker.originDb ?? getDb();
-    const existing = await db.messages.get(tracker.messageId) as StoredMessage | undefined;
-    const data = existing?.data;
-    if (!existing?.pending || !data || data.background_job_id !== tracker.jobId) return;
+    // Reattachment can advance the shared tracker while a legacy hook awaits.
+    // Keep this interruption bound to the attempt that actually stopped.
+    const checkpoint = { ...tracker };
+    const build = (row: StoredMessage) => interruptionPatch(row, checkpoint, options);
+    if (tracker.canonicalHistory) {
+        // The current row can advance between a preliminary read and the
+        // final write. Derive the checkpoint inside the projection transaction.
+        await projectCanonicalBackgroundMessage(db, tracker.messageId, build);
+        return;
+    }
+    // Legacy writes prepare plugin filters outside the transaction. Keep
+    // ownership of the unsaved checkpoint while a peer advances the same
+    // pending row. Back off after the immediate retries, then recheck both
+    // before preparation and under the write lock on every subsequent pass.
+    for (let attempt = 0; ; attempt++) {
+        if (attempt >= 3) {
+            const delay = Math.min(1000, 50 * 2 ** Math.min(attempt - 3, 5));
+            await new Promise<void>(resolve => setTimeout(resolve, delay));
+        }
+        const existing = await db.messages.get(tracker.messageId) as StoredMessage | undefined;
+        if (!existing) return;
+        const patch = build(existing);
+        if (!patch) return;
+        const state = { changed: false };
+        await updateMessageRecord(db, tracker.messageId, patch, existing, latest => {
+            const row = latest as StoredMessage | undefined;
+            if (!row || !build(row)) return false;
+            state.changed = row.data?.background_job_attempt !== existing.data?.background_job_attempt ||
+                row.data?.content !== existing.data?.content || row.data?.reasoning_text !== existing.data?.reasoning_text ||
+                !sameSnapshot(row.data?.tool_calls, existing.data?.tool_calls);
+            return !state.changed;
+        });
+        if (!state.changed) return;
+    }
+}
+
+function interruptionPatch(
+    existing: StoredMessage,
+    tracker: BackgroundJobTracker,
+    options: Parameters<typeof persistBackgroundTrackingInterruption>[1]
+) {
+    const data = existing.data;
+    if (!existing.pending || existing.deleted || !data || data.background_job_id !== tracker.jobId ||
+        isReplacedReply(data) || (tracker.generationId && data.generation_id !== tracker.generationId) ||
+        isOlderAttempt(tracker.lastAttempt ?? 0, data.background_job_attempt)) return;
     const error = options.interrupt ? 'stream_interrupted' : options.message;
     const tools = durableTools(options.tools);
     const storedContent = data.content ?? (typeof existing.content === 'string' ? existing.content : '');
     const storedReasoning = data.reasoning_text ?? existing.reasoning_text ?? '';
+    const replacesAttempt = isOlderAttempt(data.background_job_attempt, tracker.lastAttempt);
     const storedTools = Array.isArray(data.tool_calls) ? data.tool_calls : [];
     const newerTools = tools && tools.length >= storedTools.length && storedTools.every((old, i) => {
         const next = tools[i];
@@ -280,36 +327,26 @@ export async function persistBackgroundTrackingInterruption(
             (old.status !== 'complete' && old.status !== 'error' ||
                 (next.status === old.status && (old.result == null || next.result === old.result)));
     });
-    const patch = {
+    return {
         pending: !options.interrupt,
         error,
         data: {
             ...(options.interrupt ? { background_job_status: 'error' as const, generation_state: 'interrupted' } : {}),
             background_job_error: error,
             error,
-            // A different tab may have accepted a shorter server reset. A paused
-            // tracker can extend a checkpoint but cannot replace divergent text.
-            ...(tracker.lastContent.length > storedContent.length && tracker.lastContent.startsWith(storedContent)
+            // If the reset never reached storage, this may be the last copy
+            // of the new attempt. Within one attempt, only extend a prefix.
+            ...(replacesAttempt ? {
+                background_job_attempt: tracker.lastAttempt,
+                usage: tracker.lastUsage,
+                tool_calls: tools ?? [],
+            } : newerTools ? { tool_calls: tools } : {}),
+            ...(replacesAttempt || (tracker.lastContent.length > storedContent.length && tracker.lastContent.startsWith(storedContent))
                 ? { content: tracker.lastContent } : {}),
-            ...(tracker.lastReasoning.length > storedReasoning.length && tracker.lastReasoning.startsWith(storedReasoning)
+            ...(replacesAttempt || (tracker.lastReasoning.length > storedReasoning.length && tracker.lastReasoning.startsWith(storedReasoning))
                 ? { reasoning_text: tracker.lastReasoning } : {}),
-            ...(newerTools ? { tool_calls: tools } : {}),
         },
     };
-    const current = (latest: StoredMessage | undefined) => {
-        const next = latest?.data;
-        return latest?.pending === true && !latest.deleted && !!next &&
-            next.background_job_id === tracker.jobId && !isReplacedReply(next) &&
-            (!tracker.generationId || next.generation_id === tracker.generationId) &&
-            !(typeof next.background_job_attempt === 'number' && next.background_job_attempt > (tracker.lastAttempt ?? 0)) &&
-            next.content === data.content && next.reasoning_text === data.reasoning_text &&
-            JSON.stringify(next.tool_calls) === JSON.stringify(data.tool_calls);
-    };
-    if (tracker.canonicalHistory) {
-        await projectCanonicalBackgroundMessage(db, tracker.messageId, patch, { current });
-    } else {
-        await updateMessageRecord(db, tracker.messageId, patch, existing, latest => current(latest as StoredMessage | undefined));
-    }
 }
 
 export async function persistBackgroundJobUpdate(
@@ -342,8 +379,13 @@ export async function persistBackgroundJobUpdate(
     const usageFingerprint = usage ? JSON.stringify(usage) : undefined;
     const usageChanged = usageFingerprint !== undefined &&
         usageFingerprint !== tracker.lastPersistedUsageFingerprint;
-    const resetUsage = isBackgroundUsageReset(status, previousAttempt) ||
-        tracker.usageResetPending === true;
+    if (isBackgroundUsageReset(status, previousAttempt)) {
+        // A fresh same-attempt reset supersedes an earlier failed transition.
+        tracker.pendingCatchUpAttempt = isOlderAttempt(previousAttempt, status.attempt)
+            ? status.attempt : undefined;
+        tracker.usageResetPending = true;
+    }
+    const resetUsage = tracker.usageResetPending === true;
     const statusChanged = status.status !== tracker.status;
     const attemptChanged =
         typeof status.attempt === 'number' &&
@@ -442,11 +484,15 @@ export async function persistBackgroundJobUpdate(
                 existing.data && typeof existing.data === 'object'
                     ? (existing.data as Record<string, unknown>)
                     : {};
-            const resetsStoredUsage = resetUsage || isBackgroundUsageReset(
+            // A poll from attempt 1 receives reset flags on its first frame
+            // of attempt 2, even when a peer has already saved attempt 2.
+            const catchingUp = tracker.pendingCatchUpAttempt !== undefined &&
+                tracker.pendingCatchUpAttempt === status.attempt && baseData.background_job_attempt === status.attempt;
+            const resetsStoredUsage = !catchingUp && (resetUsage || isBackgroundUsageReset(
                 status,
                 typeof baseData.background_job_attempt === 'number'
                     ? baseData.background_job_attempt : undefined
-            );
+            ));
             const previousUsage = readRequestUsage(baseData.usage);
             const acceptedUsage = !resetsStoredUsage && previousUsage &&
                 (!usage || usage.iteration < previousUsage.iteration)
@@ -454,10 +500,19 @@ export async function persistBackgroundJobUpdate(
             const usageCleared = resetsStoredUsage && !acceptedUsage;
             const preservedData = { ...baseData };
             if (usageCleared) delete preservedData.usage;
-            // A replacement attempt can legitimately start with no calls.
-            // Do not resurrect the discarded attempt's tools from the local row.
-            if (!persistedToolCalls && isOlderAttempt(baseData.background_job_attempt, status.attempt))
+            // A failed reset write can leave storage an attempt behind the
+            // live tracker. Empty output on the new attempt is authoritative.
+            const replacesStoredAttempt = isOlderAttempt(baseData.background_job_attempt, status.attempt);
+            if (!persistedToolCalls && replacesStoredAttempt)
                 delete preservedData.tool_calls;
+            // A second tab may already have saved more of this attempt. A
+            // delayed streaming prefix must not truncate its recovery copy.
+            const sameStream = status.status === 'streaming' && !resetsStoredUsage &&
+                baseData.background_job_id === tracker.jobId &&
+                typeof status.attempt === 'number' && baseData.background_job_attempt === status.attempt;
+            const checkpoint = (stored: unknown, incoming: string, replace: boolean) =>
+                sameStream && (catchingUp || !replace) && typeof stored === 'string' &&
+                stored.length > incoming.length && stored.startsWith(incoming) ? stored : incoming;
             const incomingWorkflowState =
                 status.workflow_state &&
                 typeof status.workflow_state === 'object'
@@ -484,12 +539,12 @@ export async function persistBackgroundJobUpdate(
                     ...preservedData,
                     ...(includeWorkflowState ? workflowState : {}),
                     content:
-                        replaceContent || content.length > 0
-                            ? content
+                        replacesStoredAttempt || replaceContent || content.length > 0
+                            ? checkpoint(baseData.content, content, replaceContent)
                             : ((baseData.content as string | undefined) ?? ''),
-                    ...(reasoning !== undefined &&
-                    (replaceReasoning || reasoning.length > 0)
-                        ? { reasoning_text: reasoning }
+                    ...(replacesStoredAttempt || (reasoning !== undefined &&
+                        (replaceReasoning || reasoning.length > 0))
+                        ? { reasoning_text: checkpoint(baseData.reasoning_text, reasoning ?? '', replaceReasoning) }
                         : {}),
                     background_job_id: tracker.jobId,
                     background_job_status: status.status,
@@ -537,6 +592,7 @@ export async function persistBackgroundJobUpdate(
             ? JSON.stringify(persistedResult.usage) : undefined;
     }
     tracker.usageResetPending = false;
+    tracker.pendingCatchUpAttempt = undefined;
     if (workflowChanged) tracker.persistedWorkflow = structuredClone(persistedResult.workflowState);
     if (persistedResult.workflowVersion >= tracker.lastWorkflowVersion) {
         tracker.lastWorkflowVersion = persistedResult.workflowVersion;

@@ -56,13 +56,15 @@ Choose a model with the capabilities your request needs. For an image or file, u
 
 ### Send a follow-up while the model replies
 
-While a reply is streaming, typing replaces **Stop generation** with the send arrow. Choose **Send after this reply** to queue your message. Clear the input or queue the message to bring **Stop generation** back. You can also press **Enter** if that normally sends your message. Follow-ups appear above the input. You can edit or remove them before they send. Each one waits for the previous reply to finish.
+While a reply is streaming, typing replaces **Stop generation** with the send arrow. Choose **Send after this reply** to queue your message. Clear the input or queue the message to bring **Stop generation** back. You can also press **Enter** if that normally sends your message. Follow-ups appear above the input. You can edit or remove them before they send. While editing a queued message, press **Ctrl+Enter** or **Command+Enter** to save. Plain **Enter** adds a line. **Escape** cancels the edit unless your keyboard is still composing text. If an edit is too large to save, it stays open so you can shorten it. The previous version stays in the queue. Switching chats on this page keeps unfinished edits separate from that version. Return to the chat to save or cancel the edit. Save before reloading the page. Each follow-up waits for the previous reply to finish.
 
 Choose **Send now** beside a queued message to stop the current reply and send that message first. Your draft stays in the input.
 
 To change direction immediately, press and hold the same send arrow, then release. On desktop you can also click it while holding Command or Ctrl. OR3 stops the current reply, keeps the partial text and sends your instruction as a new message before the other follow-ups. This starts a new model request and may cost extra.
 
 **Stop generation** pauses the queue. A failed reply or an unconfirmed stop also leaves messages unsent. If you leave the chat or reload this browser tab, check the queue when you return. Use the arrow beside a paused message to send it. Check the conversation before resending a message marked **May have been sent**.
+
+If browser storage fails after sending starts, the queue pauses. A message already saved in the chat leaves the open queue. After reloading, check the chat before resending because the browser may still have an older copy of the queue.
 
 The queue stays in this browser tab until you close it or sign out. Attachments depend on the original files remaining available.
 

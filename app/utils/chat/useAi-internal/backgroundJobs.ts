@@ -1098,7 +1098,23 @@ async function applyBackgroundStatus(
                     : 'onError',
             update
         );
-        await emitBackgroundComplete(tracker, nextStatus);
+        // Preserve prompt notification delivery before completion, but never
+        // let a blocked mute lookup or plugin hold the final write retry.
+        // Delivery can still finish once, with its original scope checks.
+        const grace = new AbortController();
+        try {
+            await Promise.race([
+                emitBackgroundComplete(tracker, nextStatus),
+                abortableDelay(BACKGROUND_JOB_POLL_INTERVAL_ACTIVE_MS, grace.signal),
+            ]);
+        } catch (error) {
+            bgStreamWarn('completion-notification-failed', {
+                jobId: tracker.jobId,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        } finally {
+            grace.abort();
+        }
         if (
             nextStatus.status === 'complete' &&
             nextStatus.workflow_state &&

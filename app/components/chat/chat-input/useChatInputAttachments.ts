@@ -55,10 +55,13 @@ export function useChatInputAttachments(
     let disposed = false;
     let intakeController = new AbortController();
     const pendingTextImports = ref(0);
+    const pendingProgrammaticFiles = ref(0);
+    const pendingImports = computed(() => pendingTextImports.value + pendingProgrammaticFiles.value);
     const attachmentControllers = new WeakMap<UploadedImage, AbortController>();
     function invalidateIntake() {
         intakeController.abort();
         pendingTextImports.value = 0;
+        pendingProgrammaticFiles.value = 0;
         intakeController = new AbortController();
     }
     // Removed thumbnails keep their image while they fade out, so their blob
@@ -129,7 +132,7 @@ export function useChatInputAttachments(
     }
 
     function warnIfAttachmentLimitReached() {
-        const full = attachments.value.length + pendingTextImports.value +
+        const full = attachments.value.length + pendingImports.value +
             largeTextBlocks.value.filter(block => block.fileId).length >= options.maxFiles;
         if (full) {
             toast.add({
@@ -243,11 +246,29 @@ export function useChatInputAttachments(
         }
     }
 
-    async function processStoredAttachment(reference: StoredAttachmentSource) {
+    async function processProgrammaticAttachment(
+        source: { file: File } | { reference: StoredAttachmentSource },
+        ready: () => Promise<boolean>
+    ) {
         const owner = captureIntake();
-        const stored = await loadStoredAttachment(reference, owner);
-        owner.assertCurrent();
-        return processAttachment(stored.file, stored.meta.name, owner, stored);
+        if (warnIfAttachmentLimitReached()) return;
+        // Resolve the original in parallel with draft loading. Do not insert
+        // a placeholder or start a write until the originating draft is ready.
+        pendingProgrammaticFiles.value++;
+        let stored: StoredAttachment | undefined;
+        let file: File;
+        try {
+            if ('file' in source) file = source.file;
+            else {
+                stored = await loadStoredAttachment(source.reference, owner);
+                file = stored.file;
+            }
+            if (!await ready()) return;
+            owner.assertCurrent();
+        } finally {
+            if (!owner.signal.aborted) pendingProgrammaticFiles.value--;
+        }
+        return processAttachment(file, stored?.meta.name, owner, stored);
     }
 
     async function processFiles(files: FileList | File[] | null) {
@@ -372,6 +393,7 @@ export function useChatInputAttachments(
 
     return {
         pendingTextImports,
+        pendingImports,
         attachments,
         uploadedImages,
         largeTextBlocks,
@@ -379,7 +401,7 @@ export function useChatInputAttachments(
         isDragging,
         processAttachment,
         processFiles,
-        processStoredAttachment,
+        processProgrammaticAttachment,
         removeImage,
         removeTextBlock,
         clearAll,

@@ -871,6 +871,29 @@ describe('durable workspace tab drafts', () => {
         expect((await second.drafts.load('tab-1'))?.text).toBe('account A secret');
     });
 
+    it('limits a temporary unsent export to the captured workspace and account', async () => {
+        session.userId = 'user-a';
+        const { client, drafts } = await reload();
+        const owner = drafts.scope();
+        session.userId = 'user-b';
+        await drafts.archiveUnsent('oversize', draft('x'.repeat(510_000)), owner);
+        expect(await drafts.listVersions()).toHaveLength(0);
+        session.userId = 'user-a';
+        const [copy] = await drafts.listVersions();
+        expect(copy?.memoryOnly).toBe(true);
+        expect(drafts.needsUnloadConfirmation()).toBe(true);
+        client.setActiveWorkspaceDb('workspace-b');
+        expect((await drafts.listVersions()).some(row => row.id === copy!.id)).toBe(false);
+        await expect(drafts.discardVersion(copy!)).rejects.toThrow('Draft changed');
+        client.setActiveWorkspaceDb(null);
+        expect((await drafts.listVersions())[0]).toBe(copy);
+        await drafts.discardVersion(copy!);
+        expect(drafts.needsUnloadConfirmation()).toBe(false);
+        await drafts.archiveUnsent('oversize', draft('x'.repeat(510_000)), owner);
+        drafts.clear();
+        expect(await drafts.listVersions()).toHaveLength(0);
+    });
+
     it('files a late write under the scope it was captured in, not the new account', async () => {
         session.userId = 'user-a';
         const { drafts, flush } = await reload();

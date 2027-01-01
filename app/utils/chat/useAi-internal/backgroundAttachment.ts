@@ -301,61 +301,41 @@ export function createBackgroundAttachmentCoordinator(ports: {
         if (params.isReattach && typeof params.initialContent === 'string') {
             tracker.lastPersistAt = 0;
             const target = resolveUiMessage(params.messageId);
-            if (target) {
+            // A detached poll can advance beyond the throttled local checkpoint.
+            // Reuse the scoped tracker's merged snapshot without waiting for a
+            // new frame (there may be none while offline or after a 404).
+            const live = tracker.active && !tracker.canonicalFinalized && !tracker.terminalStatus &&
+                !(tracker.staleThroughAttempt !== undefined && tracker.lastAttempt !== undefined &&
+                    tracker.lastAttempt <= tracker.staleThroughAttempt);
+            const trackerAhead = live && isOlderAttempt(params.initialAttempt, tracker.lastAttempt);
+            const replaced = trackerAhead || isOlderAttempt(priorTrackerAttempt, params.initialAttempt);
+            if (target && request.ownsView() &&
+                (live || !isOlderAttempt(params.initialAttempt, priorTrackerAttempt))) {
                 const previousText = target.text;
                 const previousReasoning = target.reasoning_text;
-                const incomingAttempt = params.initialAttempt;
-                const isNewerAttempt = isOlderAttempt(priorTrackerAttempt, incomingAttempt);
-                const isStaleAttempt = isOlderAttempt(incomingAttempt, priorTrackerAttempt);
-                if (
-                    !isStaleAttempt &&
-                    (isNewerAttempt ||
-                        params.initialContent.length > target.text.length)
-                ) {
-                    target.text = params.initialContent;
-                    if (isNewerAttempt) {
-                        syncTailAccumulator(
-                            params.messageId,
-                            params.initialContent,
-                            ''
-                        );
-                    }
-                }
-                if (
-                    typeof params.initialReasoning === 'string' &&
-                    params.initialReasoning.length > 0 &&
-                    !isStaleAttempt
-                ) {
-                    target.reasoning_text = params.initialReasoning;
-                }
-                if (target.text !== previousText || target.reasoning_text !== previousReasoning)
+                const text = live ? tracker.lastContent : params.initialContent;
+                const reasoning = live ? tracker.lastReasoning : params.initialReasoning;
+                if (replaced || text.length > target.text.length) target.text = text;
+                if (typeof reasoning === 'string' && (replaced || reasoning.length > (previousReasoning?.length ?? 0)))
+                    target.reasoning_text = reasoning;
+                // The loaded cards belong to the stored attempt. The first
+                // ordinary delta already sees the newer request.lastAttempt.
+                const staleTools = trackerAhead && Boolean(target.toolCalls?.length);
+                if (staleTools) target.toolCalls = [];
+                if (staleTools || target.text !== previousText || target.reasoning_text !== previousReasoning)
                     publishMessage(target);
+                if (tailAssistant.value?.id === params.messageId) {
+                    streamAcc.reset();
+                    if (target.text) streamAcc.append(target.text, { kind: 'text' });
+                    if (target.reasoning_text) streamAcc.append(target.reasoning_text, { kind: 'reasoning' });
+                }
             }
             logBgStream('attach-bg-job-reattach-seed', {
                 jobId: params.jobId,
                 messageId: params.messageId,
                 trackerContentLength: tracker.lastContent.length,
-                targetLength:
-                    resolveUiMessage(params.messageId)?.text.length ?? 0,
+                targetLength: target?.text.length ?? 0,
             });
-        }
-        if (params.isReattach && tailAssistant.value?.id === params.messageId) {
-            // Seed stream accumulator with current content
-            streamAcc.reset();
-            if (
-                typeof params.initialContent === 'string' &&
-                params.initialContent.length > 0
-            ) {
-                streamAcc.append(params.initialContent, { kind: 'text' });
-            }
-            if (
-                typeof params.initialReasoning === 'string' &&
-                params.initialReasoning.length > 0
-            ) {
-                streamAcc.append(params.initialReasoning, {
-                    kind: 'reasoning',
-                });
-            }
         }
         const finalizeBackground = async (update: BackgroundJobUpdate) => {
             // Subscriber delivery and the completion promise can carry the
@@ -430,6 +410,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     ) {
                         return;
                     }
+                    const newAttempt = isOlderAttempt(request.lastAttempt, status.attempt);
                     if (typeof status.attempt === 'number')
                         request.lastAttempt = status.attempt;
                     const target = resolveUiMessage(params.messageId);
@@ -448,9 +429,10 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         target.reasoning_text = reasoning;
                     }
 
-                    const nextToolCalls = normalizeBackgroundToolCalls(
-                        status.tool_calls
-                    );
+                    // Missing tool metadata can accompany an ordinary delta,
+                    // but a new attempt must not inherit the old tool cards.
+                    const nextToolCalls = normalizeBackgroundToolCalls(status.tool_calls) ??
+                        (newAttempt && target.toolCalls?.length ? [] : undefined);
                     const hasToolUpdate = nextToolCalls !== undefined;
                     const toolsChanged = hasToolUpdate && !sameToolCalls(target.toolCalls, nextToolCalls);
                     if (toolsChanged) {

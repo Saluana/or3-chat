@@ -32,7 +32,9 @@ The original stored content is preserved, with **Download original document** an
 
 When a save conflicts, **Save local copy and reload** first saves the local draft
 as a separate document in Files, then reloads the original with the other tab
-or pane’s saved edits. Use **Open recovered copy** to review your local edits.
+or pane’s saved edits. This also works when you only changed the title of a
+blank document or one ending in a heading, list, or image. Use **Open recovered
+copy** to review your local edits.
 If the original cannot reload, the link stays available and your draft stays open.
 Retrying in the same session reuses the saved copy if both the draft and the copy
 are unchanged. If verification fails, the editor hides the link and keeps your
@@ -202,8 +204,20 @@ The mounted editor shows a persistent save-failure banner with **Retry document 
 Clean split panes showing the same document follow the latest title and body.
 If a synced update replaces a recently edited body in an open editor before its
 automatic checkpoint runs, the displaced local text is saved in **History**.
+If sync replaces another local edit while a version is still saving, both
+edits are queued in order, even if you close the tab during the first save.
+Closing retries a failed checkpoint once and continues with the other versions.
+If storage still fails, the editor keeps that version in memory for another
+attempt when you reopen the document with the same workspace database open.
+If you reopen it immediately, recovery waits for the previous save to finish
+and checks for failed versions without requiring another reopen.
+History lists versions by successful save time. Reloading the app can lose
+versions that have never reached storage.
 The current document still follows normal sync ordering; the saved version can
 be inspected and restored through the existing History controls.
+Saving a local copy can finish in one attempt if a background refresh returns
+the same original record during recovery. A changed original still keeps the
+draft available for review and retry.
 Conflict comparisons normalize the editor's automatically appended empty paragraph
 after a final code block, list or other non-paragraph block. That structural
 normalization does not count as another writer's edit or block the first save of
@@ -216,7 +230,10 @@ in the origin workspace's in-memory document state while switching workspaces;
 they are restored when that tab returns. They are not a committed save, so the
 same unsaved-change confirmation applies before refreshing or leaving.
 
-Find matches span inline formatting such as bold and links. Replace and All
+Find matches span inline formatting such as bold and links. In the Find field,
+press **Enter** for the next match or **Shift+Enter** for the previous one.
+The field keeps focus as the document scrolls to the match. **Escape** closes
+Find and returns focus to the toolbar. Replace and All
 insert literal text, including angle brackets, and refresh the result count as
 the document changes. Replacement, table editing and image controls respect
 the editor's read-only state. Image controls remain usable at reduced widths.
@@ -236,6 +253,10 @@ query, preventing a stale command from deleting the wrong range.
 
 ## Document AI proposals
 
+Document AI keeps the latest saved prompt for each document. Completing a review
+in one pane leaves a newer draft in another pane intact even if the two prompts
+have identical wording. Attachments and selection details are not recovered.
+
 The document AI composer accepts a request, attachments, saved/plugin slash actions, and document/chat references. Slash actions insert a prompt without immediately sending it. References are deduplicated and resolved again before submission; a missing/deleted reference or a reference to the current document is refused.
 
 Document AI pauses network generation while the browser reports offline. The
@@ -243,7 +264,22 @@ composer keeps its draft, attachments and references, and shows an offline
 message. Disconnecting during preparation or generation cancels that run and
 unlocks the editor; late results cannot replace a newer request. Reconnecting
 enables Send again, but does not replay requests automatically. Send the retained
-request again to retry. Saved/plugin quick actions use this same submission path.
+request again to retry. Saved and plugin quick actions use this same submission path.
+If you have a draft, references or attachments, choosing a quick action adds
+its instructions to the prompt for review. Press Send when ready. With an empty
+composer and an online connection, **Use** still runs the action directly.
+
+In **Document AI settings → Quick actions**, **Duplicate** and **Remove**
+apply to the action you chose even if another tab has rearranged the list.
+Each operation saves together with your edits in the original workspace.
+Switching workspaces cannot repeat it in the next workspace.
+You can edit several actions before choosing **Done**. Each action keeps its
+draft, and saving a prompt preserves a label changed in another tab.
+If another tab removes an action while you edit it, **Done** saves the other
+edits and keeps the missing action’s draft in the panel. Choose **Save as new**
+to create a separate action or **Discard draft** to let the edit go.
+Blank fields keep their saved values. To delete an action, use **Remove**.
+If saving fails, your edits stay in the open panel. Choose **Done** to retry.
 
 Existing suggestions can still be accepted or rejected offline, including their
 local revision checkpoints and saves. Offline revision reads/writes use the
@@ -273,13 +309,18 @@ Document image node views capture their database, workspace generation and accou
 When an image is selected, adding another image or a table places it directly
 after the selected image. This also applies when a document opens with its
 first image selected. If you choose several images together, the editor keeps
-them in the order you chose them.
+them in the order you chose them. If you keep typing or select other text
+while an image loads, the editor tracks the original insertion point and
+leaves your newer selection intact.
 
 Selecting an image shows its own toolbar; the text-formatting popup appears only
 for a nonempty text selection. Image controls include alt text, a labeled Resize
 slider with a percentage, and left/center/right alignment buttons. Alignment is
 stored on the native `or3Image` node as `align` and defaults to center for older
 documents. The toolbar wraps within the document column at narrow widths.
+
+If you switch documents or workspaces while the image picker is open, its
+selection is ignored. Open the picker again in the destination document.
 
 Image intake uses the file API ownership callback bound to the mounted editor, document, database, account and workspace generation. An upload paused before commit is canceled if its editor closes or changes scope. A local storage rejection shows a persistent "Image could not be added" banner and leaves the document intact; selecting the file again retries intake. The file API and its transaction contracts are unchanged.
 

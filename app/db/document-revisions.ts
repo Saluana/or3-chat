@@ -287,6 +287,8 @@ export async function createDocumentRevision(input: {
     title: string;
     content: TipTapDocument;
     source: DocumentRevisionSource;
+    /** Keep the previewed version through this pre-restore retention pass. */
+    preserveRevisionId?: string;
 }, db = getDb()): Promise<DocumentRevisionManifest | null> {
     const prepared = await prepareDocumentRevision(input);
     const deduplicate: { unreadableId?: string } = {};
@@ -299,7 +301,7 @@ export async function createDocumentRevision(input: {
         if (await readDocumentRevision(duplicate, db)) return null;
         deduplicate.unreadableId = duplicate.revisionId;
     }
-    await pruneDocumentRevisions(input.documentId, db);
+    await pruneDocumentRevisions(input.documentId, db, input.source === 'restore' ? input.preserveRevisionId : undefined);
     return prepared.manifest;
 }
 
@@ -340,7 +342,7 @@ export function selectRevisionIdsForRetention(
     return preferred;
 }
 
-export async function pruneDocumentRevisions(documentId: string, db = getDb()): Promise<{
+export async function pruneDocumentRevisions(documentId: string, db = getDb(), preserveRevisionId?: string): Promise<{
     removed: number;
     overBudget: boolean;
 }> {
@@ -370,6 +372,9 @@ export async function pruneDocumentRevisions(documentId: string, db = getDb()): 
         return { removed: 0, overBudget: true };
     }
     const retained = selectRevisionIdsForRetention(assessed.filter(item => item.complete).map(item => item.manifest));
+    // Writing the safety checkpoint must not evict the selected restore
+    // target before the editor can finish its conflict and availability checks.
+    if (preserveRevisionId) retained.add(preserveRevisionId);
     // Allow partial sync/import deliveries to finish before reclaiming their rows.
     const graceStart = nowSec() - 7 * 24 * 60 * 60;
     for (const item of assessed) {

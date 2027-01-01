@@ -173,6 +173,55 @@ describe('workspace backup export reliability', () => {
         expect(restored?.blob.size).toBe(STATIC_FILE_CEILING);
         await expect(computeHashHex(restored!.blob, 'sha256')).resolves.toBe(originalHash.slice('sha256:'.length));
     });
+    it('splits a page of large documents into bounded records that restore together', async () => {
+        const db = new Or3DB(`backup-large-docs-${crypto.randomUUID()}`);
+        databases.push(db);
+        await db.open();
+        // A full page of 500 such documents would exceed the 128 Mi character reader limit.
+        const content = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph',
+            content: [{ type: 'text', text: 'x'.repeat(280 * 1024) }] }] });
+        const posts = Array.from({ length: 5 }, (_, index) => ({
+            id: `doc-${index}`, postType: 'doc', title: 'Draft', content,
+            created_at: 1, updated_at: 1, deleted: false, clock: 1,
+        }));
+        await db.posts.bulkPut(posts);
+        const chunks: Uint8Array[] = [];
+        await streamWorkspaceExportToWritable({
+            db,
+            writable: new WritableStream<Uint8Array>({ write(chunk) { chunks.push(chunk); } }).getWriter(),
+        });
+        const file = createBlob(chunks);
+        await db.posts.clear();
+        await importWorkspaceStream({ db, file, clearTables: true, overwriteValues: true });
+        expect(await db.posts.toArray()).toMatchObject(posts);
+        const lines = (await file.text()).split('\n').filter(line => line.includes('"type":"rows","table":"posts"'));
+        expect(lines.length).toBeGreaterThan(1);
+        expect(lines.every(line => line.length <= 1024 * 1024)).toBe(true);
+    });
+
+    it.each(['sha256', 'md5', 'bare-md5'] as const)('aborts export when stored bytes disagree with the %s original', async algorithm => {
+        const db = new Or3DB(`backup-damaged-original-${crypto.randomUUID()}`);
+        databases.push(db);
+        await db.open();
+        const hex = await computeHashHex(createBlob(['original']), algorithm === 'sha256' ? 'sha256' : 'md5');
+        const hash = algorithm === 'bare-md5' ? hex : `${algorithm}:${hex}`;
+        // Both snapshot reads see identical data, but restore would reject it.
+        await db.file_blobs.put({ hash, blob: createBlob(['damaged!']) });
+        const chunks: Uint8Array[] = [];
+        const abort = vi.fn();
+        const close = vi.fn();
+        await expect(streamWorkspaceExportToWritable({
+            db,
+            writable: new WritableStream<Uint8Array>({
+                write(chunk) { chunks.push(chunk); }, abort, close,
+            }).getWriter(),
+        })).rejects.toThrow(hash);
+        expect(abort).toHaveBeenCalledOnce();
+        expect(close).not.toHaveBeenCalled();
+        expect(await createBlob(chunks).text()).not.toContain('{"type":"end"}');
+        expect(await (await db.file_blobs.get(hash))!.blob.text()).toBe('damaged!');
+    });
+
     it.each(['sha256', 'md5', 'bare-md5'] as const)('verifies %s original bytes and rolls back a corrupted replacement', async algorithm => {
         const db = new Or3DB(`backup-checksum-${crypto.randomUUID()}`);
         databases.push(db);

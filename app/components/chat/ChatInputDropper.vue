@@ -32,7 +32,7 @@
                 @send="sendQueuedMessage" @edit="chatQueue.edit" @remove="removeQueued">
                 <template #editor>
                     <ChatQueuedEditor v-if="queueEditor" :key="queueEditor.id" :item="queueEditor"
-                        @finish="chatQueue.finishEdit" />
+                        :focus="!queueEditor.resumed" @draft="chatQueue.updateEdit" @finish="chatQueue.finishEdit" />
                 </template>
             </ChatQueuedMessages>
         </Teleport>
@@ -1484,7 +1484,7 @@ const MAX_IMAGES = or3Config.limits.maxFilesPerMessage;
 const composerShell = ref<{ rootElement: HTMLElement | null } | null>(null);
 
 const {
-    pendingTextImports,
+    pendingImports,
     attachments,
     uploadedImages,
     largeTextBlocks,
@@ -1498,8 +1498,7 @@ const {
     replaceDraft,
     handlePaste: handleWorkspacePaste,
     openFileDialog,
-    processAttachment,
-    processStoredAttachment,
+    processProgrammaticAttachment,
 } = useChatInputAttachments({
     maxFiles: MAX_IMAGES,
     privateIntake: () => agentMode.value ? agentComposer.addFiles : undefined,
@@ -1709,7 +1708,7 @@ function requestConnectorStarter(text?: string) {
         pendingStarter = text;
         return;
     }
-    if (editor.value.isEmpty && !promptText.value && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !pendingTextImports.value)
+    if (editor.value.isEmpty && !promptText.value && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !pendingImports.value)
         setText(text);
 }
 watch([() => props.paneId, () => props.tabId, () => props.threadId, draftAccountId, inputActive],
@@ -1794,7 +1793,7 @@ async function restoreSavedVersion(row: import('~/db/client').WorkspaceDraftVers
 
 async function flushConnectorRecoveryDraft(): Promise<() => boolean> {
     if (agentMode.value) throw new Error('Open an ordinary chat to do this.');
-    const readyAttachments = () => pendingTextImports.value === 0 && attachments.value.every(attachment => attachment.status === 'ready' && !!attachment.hash);
+    const readyAttachments = () => pendingImports.value === 0 && attachments.value.every(attachment => attachment.status === 'ready' && !!attachment.hash);
     if (!readyAttachments()) throw new Error('Wait for draft attachments to finish saving or remove files that could not be saved.');
     const tabId = props.tabId;
     if (!tabId || !draftScope.db || draftContentLoading || restoringDraft.value || draftRestoreFailed)
@@ -1932,7 +1931,7 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
         } else if (draft && draft.text !== promptText.value) {
             tabDrafts.preserveUnreadVersion(tabId, scope);
         }
-        if (!editedDuringRestore && !pendingTextImports.value) {
+        if (!editedDuringRestore && !pendingImports.value) {
             replaceDraft(draft?.attachments ?? [], draft?.largeTextBlocks ?? []);
         } else {
             // Keep the intake controller and pending uploads owned by this composer.
@@ -2446,7 +2445,7 @@ const sendBusy = computed(() => agentMode.value
     ? agentComposer.sending.value || agentComposer.readingFiles.value
     : composerMounted.value && (
         props.historyLoading || (loading.value && !canQueue.value) || toolPolicyPending.value ||
-        pendingTextImports.value > 0 || getPendingAttachmentCount(attachments.value) > 0
+        pendingImports.value > 0 || getPendingAttachmentCount(attachments.value) > 0
     ));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
@@ -2668,7 +2667,7 @@ const performSend = async (
     }
     if (
         !independent && !queued && !guardPendingAttachmentSend(attachments.value, failedAttachmentNames.value.length ? null : toast, {
-            pendingTextImports: pendingTextImports.value,
+            pendingTextImports: pendingImports.value,
             description: 'Please wait for attachments to finish before sending.',
             duration: 2600,
         })
@@ -2762,13 +2761,17 @@ const performSend = async (
             [formatQuotes(submittedQuotes), submittedText, fileLabels].filter(Boolean).join('\n\n');
         // Programmatic sends, queued follow-ups and previews never own the live draft.
         const ownsDraft = !independent && !queued && !decision.inspectLossyRequest;
-        if (ownsDraft) {
-            captureDraft();
-            clearSubmittedDraft();
-        }
+        if (ownsDraft) captureDraft();
+        const saved = ownsDraft ? tabDrafts.peek(submittedTabId, submittedScope) : undefined;
+        // The live slot can be replaced while a hook is awaiting admission.
+        // Keep this send's document and trays with its captured account and database.
+        const pendingDraft = saved && {
+            ...saved, editorJson: draftDoc, attachments: submittedAttachments,
+            largeTextBlocks: submittedLargeTexts, quotes: submittedQuotes,
+        };
+        if (ownsDraft) clearSubmittedDraft();
         const cleared = { tabId: submittedTabId, revision: composerRevision };
         if (ownsDraft) pendingClear = cleared;
-        const saved = ownsDraft ? tabDrafts.peek(submittedTabId, submittedScope) : undefined;
         const tabRevision = submittedTabId && tabContentRevisions.get(submittedTabId);
         const submission: { result?: Promise<SendResult>; acceptance?: Promise<SendResult> } = {};
         const admit = async (): Promise<SendResult> => {
@@ -2825,7 +2828,43 @@ const performSend = async (
         const sameView = sameScope && !componentDisposed && !agentMode.value && props.tabId === submittedTabId &&
             (!submittedThreadId || props.threadId === submittedThreadId);
         const untouched = sameView && composerRevision === cleared.revision;
+        function offerArchiveRetry() {
+            if (componentDisposed || submittedWorkspaceGeneration !== getWorkspaceGeneration() ||
+                submittedScope.key !== tabDrafts.scope().key) return;
+            toast.add({
+                title: 'Couldn’t save the earlier message',
+                description: 'Check browser storage and available space in Saved drafts.',
+                color: 'warning', duration: 0,
+                actions: [{ label: 'Retry save', onClick: archive }],
+            });
+        }
+        let pendingCopy: Awaited<ReturnType<typeof tabDrafts.archiveUnsent>>;
+        const archive = async () => {
+            if (!submittedTabId || !pendingDraft) return;
+            try {
+                if (pendingCopy) {
+                    if (submittedScope.key === tabDrafts.scope().key) await tabDrafts.retryUnsent(pendingCopy);
+                    return;
+                }
+                pendingCopy = await tabDrafts.archiveUnsent(submittedTabId, pendingDraft, submittedScope);
+                if (!pendingCopy) return;
+                if (pendingCopy.retryable) return offerArchiveRetry();
+                if (!componentDisposed && submittedScope.key === tabDrafts.scope().key) {
+                    toast.add({
+                        title: 'Earlier message too large to save',
+                        description: 'Download it from Settings → Saved drafts before closing this page.',
+                        color: 'warning',
+                    });
+                }
+            } catch {
+                offerArchiveRetry();
+            }
+        };
         if (pendingClear === cleared) pendingClear = undefined;
+        if (ownsDraft && !sameScope && submittedTabId && saved &&
+            !hasDurableSendAcceptance(acceptance) && tabDrafts.peek(submittedTabId, submittedScope) !== saved) {
+            await archive();
+        }
         if (ownsDraft && (sameScope || !submittedTabId)) {
             // Save intervening edits before releasing previews from the submitted draft.
             if (sameView && !untouched && submittedTabId && tabContentRevisions.get(submittedTabId) !== tabRevision)
@@ -2847,6 +2886,10 @@ const performSend = async (
                     clearSubmittedDraft();
                 tabDrafts.discard(submittedTabId, submittedScope);
             } else if (!current || current !== saved) {
+                if (submittedTabId && saved && current && !hasDurableSendAcceptance(acceptance)) {
+                    // A later edit owns the live slot. Keep the refused message in Saved drafts.
+                    await archive();
+                }
                 // Detached attachment URLs no longer belong to a saved draft.
                 for (const file of submittedAttachments) {
                     if (!current?.attachments.some(item => item.url === file.url) &&
@@ -2856,22 +2899,41 @@ const performSend = async (
         }
         if (!accepted || !submission.result) return acceptance;
         const sendResult = submission.result;
-        if (!sameScope) return await sendResult;
-        void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
-        if (!ownsDraft || !untouched) return await sendResult;
+        if (sameScope) void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
+        if (!ownsDraft) return await sendResult;
         const clearedRevision = composerRevision;
         const clearedThread = props.threadId;
         try {
             const result = await sendResult;
-            if (result.status === 'failed' && result.recoverPrompt && (submittedText || files.length) &&
-                !componentDisposed && submittedWorkspaceGeneration === getWorkspaceGeneration() &&
-                submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
-                props.threadId === clearedThread && composerRevision === clearedRevision &&
-                !promptText.value && !attachments.value.length && !largeTextBlocks.value.length) {
+            if (result.status === 'failed' && result.recoverPrompt &&
+                (submittedText || submittedQuotes.length || submittedLargeTexts.length)) {
+                const stillOwnsEditor = sameView && !componentDisposed && !agentMode.value &&
+                    submittedWorkspaceGeneration === getWorkspaceGeneration() &&
+                    submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
+                    props.threadId === clearedThread;
+                if (!stillOwnsEditor) {
+                    // The missing-row check can precede a slow error hook. Never
+                    // touch the replacement editor or revive removed history.
+                    const db = submittedScope.db;
+                    const originThread = submittedThreadId ?? (sameView ? clearedThread : undefined);
+                    const messageId = result.userMessageId;
+                    if (db && messageId && await db.transaction('r', db.threads, db.messages, async () =>
+                        !(originThread && (await db.threads.get(originThread))?.deleted) &&
+                        !await db.messages.get(messageId)
+                    ).catch(() => false)) await archive();
+                    return result;
+                }
+                if (!untouched || composerRevision !== clearedRevision || hasSendableDraft.value || promptText.value) {
+                    // The confirmed missing turn has no saved Retry target.
+                    // Keep its original draft separate from subsequent typing.
+                    await archive();
+                    return result;
+                }
                 // Keep a recoverable draft, never a second persisted turn.
                 if (editor.value) editor.value.commands.setContent(contentForEditor(draftDoc, editor.value as Editor), { emitUpdate: true });
                 else setText(submittedText);
-                largeTextBlocks.value = files;
+                quotes.value = submittedQuotes;
+                largeTextBlocks.value = submittedLargeTexts;
             }
             return result;
         } catch (error) {
@@ -2972,33 +3034,29 @@ function sendText(text: string): Promise<SendResult> {
 }
 async function insertReference(reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText = ''): Promise<boolean> {
     if (agentMode.value || !isMentionSourceEnabled(reference.source === 'chat' ? 'conversations' : 'documents')) return false;
-    const tab = props.tabId;
-    const generation = getWorkspaceGeneration();
-    if (!editor.value) await ensureEditorInitialized();
-    if (componentDisposed || props.tabId !== tab || generation !== getWorkspaceGeneration()) return false;
-    const current = editor.value;
-    if (!current?.schema.nodes.mention) return false;
-    const inserted = current.chain().focus('end').insertContent([
-        { type: 'mention', attrs: reference }, { type: 'text', text: ` ${afterText}` },
-    ]).run();
-    if (inserted) captureDraft();
-    return inserted;
+    return insertIntoRestoredDraft(current => {
+        if (!current.schema.nodes.mention) return false;
+        return current.chain().focus('end').insertContent([
+            { type: 'mention', attrs: reference }, { type: 'text', text: ` ${afterText}` },
+        ]).run();
+    });
 }
-async function attachFile(file: File): Promise<boolean> {
+async function attachToRestoredDraft(source: { file: File } | { reference: StoredAttachmentSource }): Promise<boolean> {
     if (agentMode.value) return false;
-    const initiatingTab = props.tabId;
-    const attachment = await processAttachment(file);
-    if (componentDisposed || props.tabId !== initiatingTab || attachment?.status !== 'ready') return false;
+    const current = captureDraftOwner();
+    const attachment = await processProgrammaticAttachment(source, async () => {
+        await draftRestoration;
+        return current();
+    });
+    if (!current() || attachment?.status !== 'ready') return false;
     captureDraft();
     return true;
 }
-async function attachStoredFile(reference: StoredAttachmentSource): Promise<boolean> {
-    if (agentMode.value) return false;
-    const initiatingTab = props.tabId;
-    const attachment = await processStoredAttachment(reference);
-    if (componentDisposed || props.tabId !== initiatingTab || attachment?.status !== 'ready') return false;
-    captureDraft();
-    return true;
+function attachFile(file: File) {
+    return attachToRestoredDraft({ file });
+}
+function attachStoredFile(reference: StoredAttachmentSource) {
+    return attachToRestoredDraft({ reference });
 }
 async function attachMentionImage(id: string): Promise<void> {
     const initiatingTab = props.tabId;
@@ -3017,29 +3075,43 @@ async function attachMentionImage(id: string): Promise<void> {
         }
     }
 }
-async function appendWidgetPrompt(text: string) {
-    if (agentMode.value) return;
+function captureDraftOwner() {
     const owner = registeredInput;
+    const tab = props.tabId;
     const generation = getWorkspaceGeneration();
     const revision = draftRestoreRevision;
     const scope = tabDrafts.scope();
     function current() {
         const active = tabDrafts.scope();
-        return !componentDisposed && inputActive.value && owner && owner === registeredInput &&
-            owner.paneId === props.paneId && owner.tabId === props.tabId && getPaneInputTabId(owner.paneId) === owner.tabId &&
+        return !componentDisposed && inputActive.value && !agentMode.value && tab === props.tabId &&
+            owner === registeredInput && (owner
+                ? owner.paneId === props.paneId && owner.tabId === tab && getPaneInputTabId(owner.paneId) === tab
+                : !props.paneId) &&
             generation === getWorkspaceGeneration() && revision === draftRestoreRevision &&
             draftHydrated && !draftRestoreFailed && !restoringDraft.value &&
             scope.key === draftScope.key && scope.db === draftScope.db &&
             scope.key === active.key && scope.db === active.db;
     }
+    return current;
+}
+async function insertIntoRestoredDraft(insert: (editor: Editor) => boolean): Promise<boolean> {
+    if (agentMode.value || !registeredInput) return false;
+    const current = captureDraftOwner();
     // An insert counts as typing and would otherwise supersede the unread draft.
     await draftRestoration;
-    if (!current()) return;
+    if (!current()) return false;
     await ensureEditorInitialized();
-    if (!current() || !editor.value || editor.value.isDestroyed) return;
-    const chain = editor.value.chain().focus('end', { scrollIntoView: false });
-    if (!editor.value.isEmpty) chain.insertContent({ type: 'paragraph' });
-    if (chain.insertContent({ type: 'text', text }).run()) captureDraft();
+    if (!current() || !editor.value || editor.value.isDestroyed) return false;
+    const inserted = insert(editor.value as Editor);
+    if (inserted) captureDraft();
+    return inserted;
+}
+async function appendWidgetPrompt(text: string) {
+    await insertIntoRestoredDraft(current => {
+        const chain = current.chain().focus('end', { scrollIntoView: false });
+        if (!current.isEmpty) chain.insertContent({ type: 'paragraph' });
+        return chain.insertContent({ type: 'text', text }).run();
+    });
 }
 // Only the agent pane can put a prior message back in the private composer.
 function reuseAgentText(text: string) {

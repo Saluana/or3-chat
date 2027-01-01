@@ -194,6 +194,34 @@ describe('background projection ownership across tabs', () => {
         expect(projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript([stored]))[0]?.data?.usage).toBeUndefined();
     });
 
+    it.each(['', 'new reply'])('does not revive discarded fields if saving the attempt reset failed (reply=%s)', async content => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'discarded reply', reasoning_text: 'discarded reasoning',
+                generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1,
+                tool_calls: [{ name: 'lookup', status: 'complete', result: 'discarded' }], usage: measurement() } });
+        const tracker = { ...trackerFor(db), canonicalHistory: true };
+        const reset = { ...statusFor(), attempt: 2, content_reset: true, reasoning_reset: true };
+        const quota = () => { throw new DOMException('quota', 'QuotaExceededError'); };
+        db.messages.hook('updating', quota);
+        await expect(persistBackgroundJobUpdate(tracker, reset, '', true, '', true))
+            .rejects.toMatchObject({ name: 'QuotaExceededError' });
+        db.messages.hook('updating').unsubscribe(quota);
+
+        // The live tracker has already accepted attempt 2. The next frame no
+        // longer carries reset flags, while the durable row is still attempt 1.
+        tracker.lastAttempt = 2;
+        tracker.usageResetPending = true;
+        const terminal = { ...statusFor(undefined, content ? 'complete' : 'error'), attempt: 2 };
+        await persistBackgroundJobUpdate(tracker, terminal, content, false, '');
+        db.close();
+        await db.open();
+        const saved = await db.messages.get('assistant');
+        expect(saved).toMatchObject({ pending: false, data: { content, reasoning_text: '', background_job_attempt: 2 } });
+        expect(saved?.data).not.toHaveProperty('tool_calls');
+        expect(saved?.data).not.toHaveProperty('usage');
+    });
+
     it('accepts a measured recovery checkpoint even when its iteration precedes the discarded attempt', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 1, pending: true, deleted: false,
@@ -259,6 +287,127 @@ describe('background projection ownership across tabs', () => {
         expect((await db.messages.get('assistant'))?.data).toMatchObject({ tool_calls: [{ result: 'new' }] });
     });
 
+    it.each([true, false])('keeps the longer checkpoint when a delayed tab saves a prefix then loses the job (canonical=%s)', async canonicalHistory => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: '', background_job_attempt: 1, generation_id: 'generation', background_job_id: 'job' } });
+        const fast = { ...trackerFor(db), canonicalHistory, lastPersistAt: 0 };
+        const slow = { ...trackerFor(db), canonicalHistory, lastPersistAt: 0,
+            lastContent: 'part', lastReasoning: 'why' };
+        await persistBackgroundJobUpdate(fast, statusFor(), 'partial reply', false, 'why this works');
+        await persistBackgroundJobUpdate(slow, statusFor(), slow.lastContent, false, slow.lastReasoning);
+        await persistBackgroundTrackingInterruption(slow, { interrupt: true });
+        const saved = await db.messages.get('assistant');
+        expect(saved).toMatchObject({ pending: false, error: 'stream_interrupted',
+            data: { content: 'partial reply', reasoning_text: 'why this works' } });
+    });
+
+    it.each([undefined, measurement(1)])('preserves a peer checkpoint when a late tab catches up via an attempt reset (%j)', async usage => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'discarded', background_job_attempt: 1, generation_id: 'generation', background_job_id: 'job' } });
+        const fast = { ...trackerFor(db), canonicalHistory: true };
+        const slow = { ...trackerFor(db), canonicalHistory: true, lastContent: 'part', lastReasoning: 'why' };
+        const reset = { ...statusFor(), attempt: 2, content_reset: true, reasoning_reset: true };
+        await persistBackgroundJobUpdate(fast, { ...reset, usage: measurement(2) },
+            'partial reply', true, 'why this works', true, { previousAttempt: 1 });
+        slow.lastAttempt = 2;
+        slow.usageResetPending = true;
+        await persistBackgroundJobUpdate(slow, { ...reset, usage },
+            slow.lastContent, true, slow.lastReasoning, true, { previousAttempt: 1 });
+        await persistBackgroundTrackingInterruption(slow, { interrupt: true });
+        expect(await db.messages.get('assistant')).toMatchObject({
+            pending: false, error: 'stream_interrupted', data: { background_job_attempt: 2,
+                content: 'partial reply', reasoning_text: 'why this works', usage: measurement(2) },
+        });
+    });
+
+    it.each([false, true])('protects peer progress on retry of a failed catch-up unless explicitly reset again (%s)', async explicit => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'old', background_job_attempt: 1, generation_id: 'generation', background_job_id: 'job' } });
+        const fast = { ...trackerFor(db), canonicalHistory: true };
+        const slow = { ...trackerFor(db), canonicalHistory: true, lastAttempt: 2, usageResetPending: true };
+        const reset = { ...statusFor(), attempt: 2, content_reset: true, reasoning_reset: true };
+        await persistBackgroundJobUpdate(fast, { ...reset, usage: measurement(2) },
+            'partial reply', true, 'why this works', true, { previousAttempt: 1 });
+        const quota = () => { throw new DOMException('quota', 'QuotaExceededError'); };
+        db.messages.hook('updating', quota);
+        await expect(persistBackgroundJobUpdate(slow, reset, 'part', true, 'why', true, { previousAttempt: 1 }))
+            .rejects.toMatchObject({ name: 'QuotaExceededError' });
+        db.messages.hook('updating').unsubscribe(quota);
+        expect(slow.usageResetPending).toBe(true);
+        slow.lastContent = 'parti'; slow.lastReasoning = 'why t';
+        await persistBackgroundJobUpdate(slow, explicit ? reset : { ...statusFor(), attempt: 2 },
+            slow.lastContent, explicit, slow.lastReasoning, explicit, { previousAttempt: 2 });
+        expect(slow.usageResetPending).toBe(false);
+        await persistBackgroundTrackingInterruption(slow, { interrupt: true });
+        const row = await db.messages.get('assistant');
+        expect(row).toMatchObject({ pending: false, data: { background_job_attempt: 2,
+            content: explicit ? 'parti' : 'partial reply', reasoning_text: explicit ? 'why t' : 'why this works' } });
+        if (explicit) expect(row?.data).not.toHaveProperty('usage');
+        else expect(row?.data).toMatchObject({ usage: measurement(2) });
+    });
+
+    it('still accepts an explicit same-attempt reset to shorter prefixes', async () => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'partial reply', reasoning_text: 'why this works',
+                background_job_attempt: 1, generation_id: 'generation', background_job_id: 'job' } });
+        await persistBackgroundJobUpdate(trackerFor(db), { ...statusFor(), content_reset: true, reasoning_reset: true },
+            'part', true, 'why', true);
+        expect((await db.messages.get('assistant'))?.data).toMatchObject({ content: 'part', reasoning_text: 'why' });
+    });
+
+    it.each([true, false])('saves the current attempt when tracking ends before the reset reaches storage (missing=%s)', async interrupt => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'long discarded response', reasoning_text: 'discarded reasoning',
+                generation_id: 'generation', background_job_id: 'job', background_job_status: 'streaming',
+                background_job_attempt: 1, usage: measurement(),
+                tool_calls: [{ name: 'old', status: 'complete', result: 'discarded' }] } });
+        const tracker = { ...trackerFor(db), canonicalHistory: true, lastAttempt: 2,
+            lastContent: 'fresh', lastReasoning: '' };
+        await persistBackgroundTrackingInterruption(tracker, { interrupt, message: 'Sign in again' });
+        db.close();
+        await db.open();
+        const saved = await db.messages.get('assistant') as StoredMessage | undefined;
+        expect(saved).toMatchObject({ clock: 7, pending: !interrupt,
+            data: { background_job_attempt: 2, content: 'fresh', reasoning_text: '',
+                background_job_status: interrupt ? 'error' : 'streaming' } });
+        expect(saved?.data?.tool_calls ?? []).toEqual([]);
+        expect(saved?.data?.usage).toBeUndefined();
+    });
+
+    it.each(['progress', 'terminal', 'newer', 'deleted', 'superseded'] as const)(
+        'merges a missing-job checkpoint against peer %s at the write boundary', async change => {
+            const old = { id: 'assistant', thread_id: 'thread', role: 'assistant' as const, index: 1,
+                created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+                data: { content: 'part', generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1 } };
+            await db.messages.put(old);
+            const peer = { ...old, clock: 8, pending: change !== 'terminal', deleted: change === 'deleted',
+                data: { ...old.data, content: 'partial from peer', background_job_attempt: change === 'newer' ? 3 : 1,
+                    generation_id: change === 'superseded' ? 'other' : 'generation' } };
+            const tracker = { ...trackerFor(db), canonicalHistory: true, lastAttempt: 2,
+                lastContent: 'fresh', lastReasoning: 'new thought' };
+            const transaction = db.transaction.bind(db);
+            // A peer advances the row just before the interruption opens its write transaction.
+            const gate = vi.spyOn(db, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+                await db.messages.put(peer);
+                return Reflect.apply(transaction, db, args);
+            }) as typeof db.transaction);
+            try {
+                await persistBackgroundTrackingInterruption(tracker, { interrupt: true });
+                const saved = await db.messages.get('assistant');
+                if (change === 'progress') expect(saved).toMatchObject({
+                    pending: false, clock: 8, error: 'stream_interrupted',
+                    data: { content: 'fresh', reasoning_text: 'new thought', background_job_attempt: 2 },
+                });
+                else expect(saved).toEqual(peer);
+            } finally { gate.mockRestore(); }
+        }
+    );
+
     it('preserves a shorter server reset when a stale tab pauses tracking', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
@@ -269,6 +418,39 @@ describe('background projection ownership across tabs', () => {
         await persistBackgroundTrackingInterruption(tracker, { interrupt: false, message: 'Sign in again' });
         expect(await db.messages.get('assistant')).toMatchObject({ pending: true,
             data: { content: 'new', reasoning_text: 'reset' } });
+    });
+
+    it.each([1, 3, 4])('retries a legacy interruption when peer progress wins during the preparation hook %i times', async conflicts => {
+        const old = { id: 'assistant', thread_id: 'thread', role: 'assistant' as const, index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'part', generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1 } };
+        await db.messages.put(old);
+        for (let i = 0; i < conflicts; i++) {
+            beforePatch.mockImplementationOnce(async () => {
+                await db.messages.put({ ...old, data: { ...old.data, content: 'partial from peer' + '.'.repeat(i) } });
+            });
+        }
+        await persistBackgroundTrackingInterruption({ ...trackerFor(db), lastAttempt: 2, lastContent: 'new' }, { interrupt: true });
+        expect(await db.messages.get('assistant')).toMatchObject({
+            pending: false, error: 'stream_interrupted', data: { content: 'new', background_job_attempt: 2 },
+        });
+    });
+
+    it('does not transfer a delayed legacy interruption to a newer reattached attempt', async () => {
+        const tracker = { ...trackerFor(db), lastAttempt: 2, lastContent: 'second' };
+        const old = { id: 'assistant', thread_id: 'thread', role: 'assistant' as const, index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'first', generation_id: 'generation', background_job_id: 'job', background_job_attempt: 1 } };
+        await db.messages.put(old);
+        const newer = { ...old, data: { ...old.data, content: 'third', background_job_attempt: 3 } };
+        beforePatch.mockImplementationOnce(async () => {
+            await db.messages.put(newer);
+            // Reopening a pending chat can advance the reused tracker's cursor.
+            tracker.lastAttempt = 3;
+            tracker.lastContent = 'third';
+        });
+        await persistBackgroundTrackingInterruption(tracker, { interrupt: true });
+        expect(await db.messages.get('assistant')).toEqual(newer);
     });
 
     it('does not interrupt a replacement job committed while the old lost-job patch awaits a hook', async () => {

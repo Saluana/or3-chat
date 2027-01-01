@@ -82,13 +82,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, inject, watch } from 'vue';
+import { computed, ref, inject, onBeforeUnmount, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useIcon } from '~/composables/useIcon';
 import { useHooks } from '~/core/hooks/useHooks';
 import type { Notification, NotificationAction } from '~/db/schema';
 import { NOTIFICATION_POPOVER_CLOSE_KEY } from './notification-popover';
-import { getActiveWorkspaceId } from '~/db/client';
+import { getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
 import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import { getWorkspaceResourceNavigationApi } from '~/utils/workspaceResourceNavigation';
 
@@ -180,8 +180,9 @@ const formattedTime = computed(() => {
 
 const markReadOnce = async (): Promise<void> => {
     if (!isUnread.value || hasMarkedRead.value) return;
-    hasMarkedRead.value = true;
-    await props.onMarkRead(props.notification.id);
+    const id = props.notification.id;
+    await props.onMarkRead(id);
+    if (props.notification.id === id) hasMarkedRead.value = true;
 };
 
 function actionIsCurrent(action: NotificationAction): boolean {
@@ -189,27 +190,31 @@ function actionIsCurrent(action: NotificationAction): boolean {
     return typeof workspaceId !== 'string' || workspaceId === (getActiveWorkspaceId() ?? 'local');
 }
 
-async function handleClick() {
-    const scopedAction = props.notification.actions?.find(a => a.kind === 'navigate');
-    if (scopedAction && !actionIsCurrent(scopedAction)) return;
-    await markReadOnce();
-    closePopover?.();
+function handleClick() {
+    return handleActionClick(props.notification.actions?.find(a => a.kind === 'navigate'));
+}
 
-    // If there's a default navigate action, execute it
-    const navigateAction = props.notification.actions?.find(
-        (a) => a.kind === 'navigate'
-    );
-    if (navigateAction) {
-        await handleActionClick(navigateAction);
+// A slow mark-read transaction leaves the row interactive. Keep the activation
+// tied to the notification the user selected, even if its group updates.
+let activating: string | undefined;
+onBeforeUnmount(() => { activating = undefined; });
+async function handleActionClick(action?: NotificationAction) {
+    const { id, user_id } = props.notification;
+    if (activating === id || (action && !actionIsCurrent(action))) return;
+    const generation = getWorkspaceGeneration();
+    activating = id;
+    try {
+        await markReadOnce();
+        if (activating !== id || generation !== getWorkspaceGeneration() || props.notification.id !== id ||
+            props.notification.user_id !== user_id || (action && !actionIsCurrent(action))) return;
+        closePopover?.();
+        if (action) await executeAction(action);
+    } finally {
+        if (activating === id) activating = undefined;
     }
 }
 
-async function handleActionClick(action: NotificationAction) {
-    if (!actionIsCurrent(action)) return;
-    await markReadOnce();
-    if (!actionIsCurrent(action)) return;
-    closePopover?.();
-
+async function executeAction(action: NotificationAction) {
     if (action.kind === 'navigate') {
         const target = (action.target ?? {}) as {
             route?: string;

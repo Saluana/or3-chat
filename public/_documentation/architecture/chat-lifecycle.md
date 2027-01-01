@@ -41,7 +41,7 @@ not modify an existing chat or deploy the change.
 
 ## Quoting assistant passages
 
-Select text within an assistant reply. On desktop, choose **Quote**, optionally add a comment and choose **Add to draft**. On touch screens, tap **Quote** in the composer, even if you opened the keyboard after selecting the passage. This queues the quote without sending. Repeat to collect more passages. Scroll within a long quote list. Faded edges indicate more passages above or below. Open an excerpt to read it. Choose **Reply** to add a comment, **Edit** to change it and **Done** to save it. Send includes only queued passages. Highlighting a passage or removing it from the queue leaves it out of your message. The queue belongs to the current draft. Choose **Send** to submit the passages, their comments and your message together. With quotes queued, Enter in the editor inserts a line break. If the rich text editor cannot load, you can still type and send plain text.
+Select text within an assistant reply. On desktop, choose **Quote**, optionally add a comment and choose **Add to draft**. On touch screens, tap **Quote** in the composer, even if you opened the keyboard after selecting the passage. This queues the quote without sending. Repeat to collect more passages. Scroll within a long quote list. Faded edges indicate more passages above or below. Open an excerpt to read it. Choose **Reply** to add a comment, **Edit** to change it and **Done** to save it. Send includes only queued passages. Highlighting a passage or removing it from the queue leaves it out of your message. The queue belongs to the current draft. References added from Files wait for that draft to load before appending a mention. Switching tabs during the wait cancels the insertion. Choose **Send** to submit the passages, their comments and your message together. With quotes queued, Enter in the editor inserts a line break. If the rich text editor cannot load, you can still type and send plain text.
 
 ## Admission, durability, and completion
 
@@ -49,11 +49,15 @@ A send moves through admission, durable user-message persistence, response strea
 
 When you send from the native composer, the chat immediately shows your message and scrolls it into view, even if you were reading earlier messages. You can scroll back up while the reply streams. The pending bubble keeps its identity when the message is saved. If admission fails before the save, the bubble disappears and the draft stays in the composer.
 
-The native composer clears submitted text and attachments once the matching request saves its user turn, without waiting for the provider, with a comparison that preserves edits made while preparation was pending. A refusal before that save, such as `context_full` or unavailable model metadata during admission, keeps the draft. After the save, a final filter or the provider can still refuse the request; Retry on the saved turn owns that recovery, so the composer is not restored. Accepted, completed, failed, aborted and detached remain distinct outcomes. See [send-result types](/documentation/types/chat-types#sending-and-request-state).
+The native composer clears submitted text and attachments once the matching request saves its user turn, without waiting for the provider, with a comparison that preserves edits made while preparation was pending. A refusal before that save, such as `context_full` or unavailable model metadata during admission, keeps the draft. If you already started another draft, it stays in the composer. Open **Settings → Saved drafts** to recover the earlier unsent message. After the save, a final filter or the provider can still refuse the request; Retry on the saved turn owns that recovery, so the composer is not restored. If the local turn disappears during generation and OR3 confirms the user message is missing, an untouched composer recovers the text, quotes with comments, pasted blocks and file references for review. If you have started a new draft when the saved turn disappears, the original is available in **Settings → Saved drafts**. Check Files for media before sending again. OR3 never resends automatically. Accepted, completed, failed, aborted and detached remain distinct outcomes. See [send-result types](/documentation/types/chat-types#sending-and-request-state).
+
+Adding a saved image or other stored attachment reserves a slot while OR3 reads the original. Send waits for the file to load. Files added from another panel join the restored draft after its existing attachments. Switching tabs cancels that pending addition.
 
 When a pane plugin sends text through the native composer, the request uses the supplied text and the pane’s chat settings. The composer keeps its unsent text, mentions, large pasted blocks and attachments for the user’s next send.
 
 Create `useChat()` during component setup and dispose it on unmount. A disposed controller rejects new sends and retries and ignores continuation requests. Thread switching waits for foreground settlement but applies only if that navigation still owns the controller, account and workspace. Saved retry recovery checks the same origin again after reading the saved attempt. Reuse the existing `ChatContainer.vue` send and acceptance handling when extending product actions: it watches the matching request's `persisted` or `streaming` state, then the terminal result, and fences draft clearing against text edits and navigation. `hasDurableSendAcceptance()` identifies the same saved user row.
+
+Reopening a chat while a reply runs in the background shows the latest partial text and reasoning already received on this device, even if the next update cannot arrive. When the server starts a newer attempt, its shorter reply can replace an older partial reply. Tool cards from the discarded attempt disappear when the replacement starts streaming. Even if the first save of the new attempt fails, later saves discard the previous attempt's text and reasoning. If tracking pauses or the job disappears before another update, recovery keeps the latest numbered attempt received on this device. When two tabs follow the same attempt, a delayed update containing only the beginning of the reply preserves the longer saved checkpoint.
 
 History synchronization and background-job recovery use browser-local storage.
 They must remain client-only even when a native chat route renders its shell on
@@ -339,7 +343,7 @@ reducing that work remains part of performance qualification.
 
 ### Cancellation and terminal writes
 
-`abort()` requests cancellation. `dispose()` releases view listeners/subscriptions and can leave admitted generation tracking detached. It does not delete saved messages. `clearConversation({ persistence: 'preserve' })` clears in-memory projections and preserves durable rows. Do not use teardown as a destructive conversation operation or report it as a completed cancellation.
+`abort()` requests cancellation. For background replies, Stop uses the configured admission timeout for response headers and again for the confirmation body. A timeout leaves cancellation unconfirmed. Check the saved reply before trying again. `dispose()` releases view listeners/subscriptions and can leave admitted generation tracking detached. It does not delete saved messages. `clearConversation({ persistence: 'preserve' })` clears in-memory projections and preserves durable rows. Do not use teardown as a destructive conversation operation or report it as a completed cancellation.
 
 Foreground intake checks cancellation before buffered events and after awaited
 processing. Cancellation during the final incoming filter preserves accepted
@@ -348,6 +352,8 @@ The successful terminal claim is synchronous; later cancellation cannot rewrite
 that claimed outcome. Tool-result insertion validates the captured thread, parent
 assistant and generation under the same write transaction as its append, so a
 hard deletion cannot leave a later orphan result.
+
+A delayed background notification cannot hold up a finished reply indefinitely. After one active polling interval, completion and any local save retry proceed while notification delivery finishes separately.
 
 Each terminal write must retain request/generation identity so late results from an older retry or workspace cannot overwrite current work. Preparation hooks run before final persistence; a callback or notification finishing is not proof that the database write succeeded. Use the existing tracker and persister recovery paths.
 
@@ -446,6 +452,10 @@ and Marketplace listings without the keyboard covering the list. Tap a field to
 type. Choosing Search, Find, Rename or Edit still takes you straight to the input.
 With workspace tabs enabled, opening a chat or document notification focuses
 its existing tab or opens a new one. Unsent text stays in the original tab.
+Repeated taps while an alert opens run its action once. If a new notification
+replaces the row before it opens, select the new alert to open it.
+Returning to a visible chat before its local completion alert is stored
+suppresses that alert.
 
 Sidebar and tab resource selection stays within the mounted workspace shell.
 Direct chat/document URLs mount that shell immediately and use its initial
@@ -537,9 +547,17 @@ and workspace, including those left by older app versions. They can include
 unsent text from another browser tab. **Restore** copies a saved version into the active composer and archives its prior content. Wait for pending attachments to finish before restoring. Choose **Discard copy** and **Confirm
 discard** to remove only the version you reviewed. Changes made after review
 require a fresh confirmation. Open drafts are managed in their editors.
+If you start another draft and an earlier rejected message exceeds the storage
+limit, **Download draft** saves its text, pasted blocks, quotes, editor data and
+file references as JSON. This temporary copy is available only in the original
+workspace and account on this page. Download it before reloading or closing the
+page. The download leaves your current draft intact and excludes file bytes.
+
 The default limit is 200 versions with content. Empty composers and discard
 markers retain their sequence numbers without consuming capacity. If the
-archive fills, discard an unneeded copy and retry. A full archive still allows
+archive fills, a rejected message stays available as a temporary copy in the
+original workspace. Download it or discard an unneeded version and choose
+**Retry save** before leaving the page. A full archive still allows
 reads, including recovery from a journal that cannot be imported.
 Restoring an imported journal reuses its writer head rather than publishing a
 duplicate recovery version. Recapturing unchanged durable content, including an

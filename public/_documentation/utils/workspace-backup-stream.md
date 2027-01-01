@@ -12,7 +12,9 @@ records, then a required `end` marker. The format ID is
 `or3-backup-stream`.
 
 Export streams rows instead of collecting the whole database in memory. The
-default batch size is 500 rows. `file_blobs` batches contain at most 20 rows
+default read batch is 500 rows. Export splits non-blob batches into lines
+of up to 1 Mi characters. A larger row gets its own line and export stops
+if even that line exceeds the reader's 128 Mi character limit. `file_blobs` batches contain at most 20 rows
 and flush at about 256 KiB of serialized blob data; a single large blob can
 make a line exceed that threshold. Blob bytes are encoded as base64 with their
 MIME type. Export excludes sync/transport-internal tables (`pending_ops`,
@@ -28,6 +30,10 @@ Current OR3 workspace tables use inline key paths.
 Export checks each original's byte length before encoding it and aborts the
 destination if it exceeds the local restore limit of 50 MiB. The error
 identifies the original by filename when available and by its content hash.
+
+Export also verifies recognized SHA-256 and legacy MD5 file identities against
+the original bytes before encoding them. A mismatch aborts the backup even
+when two successive reads return identical bytes.
 
 Before writing the terminal marker or committing the destination, export checks
 its SHA-256 fingerprint against a second read in one database transaction.

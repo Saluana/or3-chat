@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
-import { importChatTextAttachment, persistAttachment } from '../file-upload-utils';
+import { importChatTextAttachment, loadStoredAttachment, persistAttachment, type StoredAttachment } from '../file-upload-utils';
 import { config, mount, enableAutoUnmount, flushPromises, type ComponentMountingOptions, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
@@ -15,7 +15,7 @@ import Mention from '@tiptap/extension-mention';
 import type { SendResult } from '~/utils/chat/types';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { clearPanePendingPrompt, getPanePendingPrompt, setPanePendingPrompt } from '~/composables/core/usePanePrompt';
-import { programmaticSend } from '~/composables/chat/useChatInputBridge';
+import { programmaticAttachFile, programmaticAttachStoredFile, programmaticInsertReference, programmaticSend } from '~/composables/chat/useChatInputBridge';
 
 const mockEnsureAiSettingsLoaded = vi.fn().mockResolvedValue(undefined);
 vi.mock('~/composables/chat/useAiSettings', () => ({
@@ -122,6 +122,7 @@ vi.mock('~/core/hooks/useHooks', () => ({
 
 vi.mock('../file-upload-utils', () => ({
     importChatTextAttachment: vi.fn(),
+    loadStoredAttachment: vi.fn(),
     getMaxFileBytes: () => 1024,
     validateFile: () => ({ ok: true, kind: 'image' }),
     persistAttachment: vi.fn().mockResolvedValue({ hash: 'test-hash' })
@@ -391,6 +392,42 @@ describe('ChatInputDropper', () => {
         mockIsOverDropZone.value = false;
         mockEnsureAiSettingsLoaded.mockResolvedValue(undefined);
         useWorkspaceTabDrafts().clear();
+    });
+
+    it('recovers unfinished queue typing after switching chats without sending or changing the saved message', async () => {
+        const previous = process.client; process.client = true;
+        const reply = deferred<SendResult>();
+        const threadId = crypto.randomUUID();
+        const noticesTarget = document.createElement('div');
+        const wrapper = mountComposer({
+            props: { noticesTarget, loading: true, streaming: true, threadId, queueAfter: reply.promise },
+        });
+        const field = () => noticesTarget.querySelector<HTMLTextAreaElement>('[aria-label="Queued message"]');
+        try {
+            await flushPromises();
+            (wrapper.vm as unknown as { setText(text: string): void }).setText('Original follow-up');
+            await vi.waitFor(() => expect(wrapper.get<HTMLButtonElement>('[aria-label="Send after this reply"]').element.disabled).toBe(false));
+            await wrapper.get('[aria-label="Send after this reply"]').trigger('click');
+            await vi.waitFor(() => expect(noticesTarget.textContent).toContain('Original follow-up'));
+            noticesTarget.querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click();
+            await flushPromises();
+            field()!.value = 'Long correction in progress';
+            field()!.dispatchEvent(new Event('input', { bubbles: true }));
+            await wrapper.setProps({ threadId: 'different', streaming: false, loading: false, queueAfter: undefined });
+            expect(field()).toBeNull();
+            reply.resolve({ status: 'complete', requestId: 'first', userMessageId: 'u', assistantMessageId: 'a' });
+            await flushPromises();
+            await wrapper.setProps({ threadId });
+            expect(field()?.value).toBe('Long correction in progress');
+            expect(wrapper.emitted('send')).toBeUndefined();
+            field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            await flushPromises();
+            expect(noticesTarget.textContent).toContain('Original follow-up');
+            expect(noticesTarget.querySelector('[data-status="held"]')).not.toBeNull();
+            noticesTarget.querySelector<HTMLButtonElement>('[aria-label="Remove queued message"]')!.click();
+        } finally {
+            wrapper.unmount(); process.client = previous;
+        }
     });
 
     it('never injects a queued follow-up into a new conversation during an asynchronous send hook', async () => {
@@ -1071,6 +1108,148 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it.each(['loading draft', 'ready draft', 'switched tab', 'read failed'] as const)(
+        'reserves a saved image while the original is being read (%s)', async scenario => {
+            const previous = process.client; process.client = true;
+            const tabId = crypto.randomUUID(), paneId = crypto.randomUUID();
+            const drafts = useWorkspaceTabDrafts();
+            const blobRead = deferred<undefined>();
+            const reading = vi.spyOn(getDb().file_blobs, 'get').mockImplementation(() => blobRead.promise as never);
+            const image = deferred<StoredAttachment>();
+            vi.mocked(loadStoredAttachment).mockReturnValueOnce(image.promise);
+            vi.mocked(persistAttachment).mockImplementation(async file => {
+                file.hash = 'selected'; file.status = 'ready';
+            });
+            drafts.write(tabId, {
+                version: 1, text: 'Describe this', attachments: [], largeTextBlocks: [], updatedAt: Date.now(),
+                attachmentRefs: [{ hash: 'held', name: 'held.png', mime: 'image/png', kind: 'image' }],
+            });
+            const wrapper = mountComposer({ props: { loading: false, tabId, paneId } });
+            const selected = { file: new File(['photo'], 'selected.png', { type: 'image/png' }),
+                meta: { name: 'selected.png' } } as StoredAttachment;
+            try {
+                await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+                const ready = async () => {
+                    blobRead.resolve(undefined);
+                    await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).props('editor')?.getText()).toBe('Describe this'));
+                    await waitForSendEnabled(wrapper);
+                };
+                if (scenario !== 'loading draft') await ready();
+                const adding = programmaticAttachStoredFile(paneId, { id: 'selected', workspaceId: 'local', generation: 0 });
+                await vi.waitFor(() => expect(loadStoredAttachment).toHaveBeenCalledOnce());
+                if (scenario === 'loading draft') {
+                    blobRead.resolve(undefined);
+                    await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).props('editor')?.getText()).toBe('Describe this'));
+                }
+                const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; setText(text: string): void };
+                if (scenario === 'read failed') {
+                    image.reject(new Error('Original unavailable'));
+                    expect((await adding).status).toBe('unavailable');
+                    await waitForSendEnabled(wrapper);
+                    expect(drafts.read(tabId)?.text).toBe('Describe this');
+                    return;
+                }
+                if (scenario === 'ready draft') {
+                    await vm.triggerSend();
+                    expect(wrapper.emitted('send')).toBeUndefined();
+                } else if (scenario === 'switched tab') {
+                    await wrapper.setProps({ tabId: 'other' });
+                    vm.setText('Other draft');
+                    await waitForSendEnabled(wrapper);
+                }
+                image.resolve(selected);
+                if (scenario === 'switched tab') {
+                    expect((await adding).status).toBe('unavailable');
+                    expect(persistAttachment).not.toHaveBeenCalled();
+                    return;
+                }
+                expect((await adding).status).toBe('ready');
+                await waitForSendEnabled(wrapper);
+                expect(drafts.read(tabId)).toMatchObject({ text: 'Describe this', attachments: [{ hash: 'selected' }] });
+            } finally {
+                blobRead.resolve(undefined); image.resolve(selected); reading.mockRestore(); wrapper.unmount();
+                drafts.discard(tabId); drafts.discard('other'); process.client = previous;
+            }
+        }
+    );
+
+    it.each(['stored', 'local'] as const)('merges a fast %s image after the older draft blob finishes', async kind => {
+        const previous = process.client; process.client = true;
+        const tabId = crypto.randomUUID(), paneId = crypto.randomUUID();
+        const drafts = useWorkspaceTabDrafts();
+        const blobRead = deferred<{ hash: string; blob: Blob }>();
+        const reading = vi.spyOn(getDb().file_blobs, 'get').mockImplementation(() => blobRead.promise as never);
+        const file = new File(['selected'], 'selected.png', { type: 'image/png' });
+        const selected = { file, meta: { name: file.name } } as StoredAttachment;
+        if (kind === 'stored') vi.mocked(loadStoredAttachment).mockResolvedValueOnce(selected);
+        vi.mocked(persistAttachment).mockImplementationOnce(async attachment => {
+            attachment.hash = 'selected'; attachment.status = 'ready';
+        });
+        drafts.write(tabId, {
+            version: 1, text: 'Original notes', attachments: [], largeTextBlocks: [], updatedAt: Date.now(),
+            attachmentRefs: [{ hash: 'original', name: 'original.png', mime: 'image/png', kind: 'image' }],
+        });
+        const wrapper = mountComposer({ props: { loading: false, tabId, paneId } });
+        const release = () => blobRead.resolve({ hash: 'original', blob: new Blob(['original'], { type: 'image/png' }) });
+        try {
+            await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const adding = kind === 'stored' ? programmaticAttachStoredFile(paneId, selected) : programmaticAttachFile(paneId, file);
+            await flushPromises();
+            release();
+            expect((await adding).status).toBe('ready');
+            await waitForSendEnabled(wrapper);
+            expect(drafts.read(tabId)).toMatchObject({
+                text: 'Original notes', attachments: [{ hash: 'original' }, { hash: 'selected' }],
+            });
+            await (wrapper.vm as unknown as { triggerSend(): Promise<SendResult> }).triggerSend();
+            expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({
+                text: 'Original notes', attachments: [{ hash: 'original' }, { hash: 'selected' }],
+            });
+        } finally {
+            release(); reading.mockRestore(); wrapper.unmount(); drafts.discard(tabId); process.client = previous;
+        }
+    });
+
+    it.each(['same tab', 'switched tab'])('waits for the saved draft before adding a Files reference (%s)', async scenario => {
+        const previous = process.client; process.client = true;
+        editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
+        const tabId = crypto.randomUUID();
+        const paneId = crypto.randomUUID();
+        const drafts = useWorkspaceTabDrafts();
+        const blobRead = deferred<undefined>();
+        const reading = vi.spyOn(getDb().file_blobs, 'get').mockImplementation(() => blobRead.promise as never);
+        drafts.write(tabId, {
+            version: 1, text: 'Unsent notes', attachments: [], largeTextBlocks: [], updatedAt: Date.now(),
+            attachmentRefs: [{ hash: 'held-blob', name: 'held.png', mime: 'image/png', kind: 'image' }],
+        });
+        const wrapper = mountComposer({ props: { loading: false, tabId, paneId } });
+        try {
+            await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const reference = { id: 'notes', source: 'document' as const, label: 'Notes' };
+            const adding = programmaticInsertReference(paneId, reference);
+            await flushPromises();
+            if (scenario === 'switched tab') await wrapper.setProps({ tabId: 'other' });
+            blobRead.resolve(undefined);
+            const result = await adding;
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            if (scenario === 'switched tab') {
+                expect(result.status).toBe('unavailable');
+                expect(editor.getText()).toBe('');
+                expect(drafts.read(tabId)?.text).toBe('Unsent notes');
+            } else {
+                expect(result.status).toBe('ready');
+                expect(editor.getText()).toContain('Unsent notes');
+                expect(drafts.read(tabId)?.text).toContain('Unsent notes');
+                expect(JSON.stringify(editor.getJSON())).toContain('"type":"mention"');
+            }
+        } finally {
+            blobRead.resolve(undefined); reading.mockRestore(); wrapper.unmount();
+            drafts.discard(tabId); drafts.discard('other'); editorExtensionsFilter.apply = undefined; process.client = previous;
+        }
+    });
+
     it('keeps text typed while a saved draft is still loading instead of replacing it', async () => {
         const client = process.client; process.client = true;
         const blobRead = deferred<undefined>();
@@ -1704,6 +1883,99 @@ describe('ChatInputDropper', () => {
         wrapper.unmount();
     });
 
+    it.each(['', 'My prompt'])('recovers quotes and pasted blocks with a missing turn (%s)', async text => {
+        const previous = process.client; process.client = true;
+        const tabId = crypto.randomUUID();
+        const drafts = useWorkspaceTabDrafts();
+        const quotes = [{ id: 'q', text: 'A passage', comment: 'My annotation' }];
+        const largeTextBlocks = [{ id: 'p', text: 'Pasted notes', preview: 'Pasted', previewFull: 'Pasted notes', wordCount: 2 }];
+        drafts.write(tabId, { version: 1, text, quotes, largeTextBlocks, attachments: [], updatedAt: Date.now() });
+        const terminal = deferred<SendResult>();
+        const wrapper = mountComposer({
+            props: { loading: false, threadId: 'lost-turn', tabId },
+            attrs: { onSend: (payload: { registerResult(t: Promise<SendResult>, a: Promise<SendResult>): void }) => {
+                payload.registerResult(terminal.promise, Promise.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' }));
+            } },
+        });
+        try {
+            await waitForSendEnabled(wrapper);
+            const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; captureDraft(): void };
+            const pending = vm.triggerSend();
+            await vi.waitFor(() => expect(drafts.peek(tabId)).toBeUndefined());
+            terminal.resolve({ status: 'failed', requestId: 'r', reason: 'stream_error', error: 'missing', recoverPrompt: true });
+            await pending;
+            expect(wrapper.emitted('send')).toHaveLength(1);
+            vm.captureDraft();
+            expect(drafts.read(tabId)).toMatchObject({ text, quotes, largeTextBlocks });
+        } finally {
+            wrapper.unmount(); drafts.discard(tabId); process.client = previous;
+        }
+    });
+
+    it.each(['before acceptance', 'during streaming', 'ordinary failure', 'workspace', 'unmount', 'deleted'] as const)(
+        'keeps the next draft and archives a confirmed missing turn only (%s)', async timing => {
+            const previous = process.client; process.client = true;
+            const workspace = crypto.randomUUID();
+            const db = setActiveWorkspaceDb(workspace); await db.open();
+            const drafts = useWorkspaceTabDrafts();
+            const tabId = crypto.randomUUID();
+            const admission = deferred<SendResult>(), terminal = deferred<SendResult>();
+            const other = crypto.randomUUID();
+            let destination: typeof db | undefined;
+            const wrapper = mountComposer({
+                props: { loading: false, tabId, threadId: 'lost-turn' },
+                attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>, accepted: Promise<SendResult>): void }) =>
+                    payload.registerResult(terminal.promise, admission.promise) },
+            });
+            try {
+                await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
+                await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+                const editor = wrapper.getComponent(EditorContent).props('editor')!;
+                editor.commands.setContent('<p><strong>Original</strong> request</p>');
+                const original = editor.getJSON();
+                await waitForSendEnabled(wrapper);
+                const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; captureDraft(): void };
+                const send = vm.triggerSend();
+                await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+                if (timing === 'before acceptance') editor.commands.setContent('Next draft');
+                admission.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' });
+                if (timing !== 'before acceptance') {
+                    await vi.waitFor(() => expect(drafts.peek(tabId)).toBeUndefined());
+                    editor.commands.setContent('Next draft');
+                }
+                vm.captureDraft();
+                await drafts.flush();
+                // The turn was confirmed missing before the error hook awaited.
+                const failure: SendResult = { status: 'failed', requestId: 'r', userMessageId: 'u',
+                    reason: 'stream_error', error: 'failed', recoverPrompt: timing !== 'ordinary failure' ? true : undefined };
+                if (timing === 'workspace' || timing === 'deleted') {
+                    if (timing === 'deleted') await db.threads.put({ id: 'lost-turn', title: 'Deleted',
+                        created_at: 1, updated_at: 1, clock: 1, deleted: true,
+                        pinned: false, forked: false, status: 'active' });
+                    destination = setActiveWorkspaceDb(other); await destination.open();
+                }
+                if (timing === 'unmount') wrapper.unmount();
+                terminal.resolve(failure);
+                await send;
+                if (destination) {
+                    expect(await drafts.listVersions()).toHaveLength(0);
+                    setActiveWorkspaceDb(workspace);
+                }
+                if (timing !== 'unmount') expect(editor.getText()).toBe('Next draft');
+                expect(drafts.read(tabId)?.text).toBe('Next draft');
+                const copies = (await drafts.listVersions()).filter(row => row.tab_id === tabId && !drafts.isComposerVersion(row));
+                if (timing === 'ordinary failure' || timing === 'deleted') expect(copies).toHaveLength(0);
+                else expect(copies.map(row => row.draft)).toMatchObject([{ text: 'Original request', editorJson: original }]);
+                if (timing !== 'unmount') expect(wrapper.emitted('send')).toHaveLength(1);
+            } finally {
+                if (timing !== 'unmount') wrapper.unmount();
+                await clearDraftFixtures(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
+                evictWorkspaceDb(other); if (destination) await Dexie.delete(destination.name);
+                await Dexie.delete(db.name); process.client = previous;
+            }
+        }
+    );
+
     it('recovers a lost prompt with its mentions and line spacing', async () => {
         const previous = process.client; process.client = true;
         editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
@@ -1803,6 +2075,179 @@ describe('ChatInputDropper', () => {
             }
         }
     );
+
+    it.each(['filtered', 'accepted', 'full'] as const)('keeps an overlapping send with its original workspace during admission (%s)', async outcome => {
+        const previous = process.client; process.client = true;
+        const workspace = crypto.randomUUID(); const other = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const drafts = useWorkspaceTabDrafts();
+        const tabId = crypto.randomUUID();
+        const gate = deferred<void>(); const entered = deferred<void>();
+        if (outcome !== 'accepted') beforeSendAction.apply = async () => { entered.resolve(); await gate.promise; };
+        const wrapper = mountComposer({
+            props: { loading: false, tabId, threadId: 'source' },
+            attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) => {
+                entered.resolve();
+                payload.registerResult(gate.promise.then(() => ({ status: 'accepted', requestId: 'sent', userMessageId: 'turn' })));
+            } },
+        });
+        let destination: typeof db | undefined;
+        try {
+            await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
+            const vm = wrapper.vm as unknown as { setText(text: string): void; triggerSend(): Promise<SendResult>; captureDraft(): void };
+            vm.setText('Original unsent message');
+            await waitForSendEnabled(wrapper);
+            if (outcome === 'full') {
+                vm.captureDraft(); await drafts.flush();
+                const { draftVersionId } = await import('~/db/workspace-draft-recovery');
+                const account = drafts.scope().accountKey;
+                await db.workspace_draft_versions.bulkPut(Array.from({ length: 199 }, (_, i) => ({
+                    id: draftVersionId(account, 'another', String(i)), account_key: account,
+                    tab_id: 'another', writer_id: String(i), sequence: 1, updated_at: i, kind: 'version' as const,
+                    draft: { version: 1 as const, text: String(i), attachments: [], largeTextBlocks: [], updatedAt: i },
+                })));
+                expect(await drafts.listVersions()).toHaveLength(200);
+            }
+            const send = vm.triggerSend(); await entered.promise;
+            vm.setText('Next draft'); vm.captureDraft(); await drafts.flush();
+            destination = setActiveWorkspaceDb(other); await destination.open();
+            gate.resolve(); await send;
+            expect(await drafts.listVersions()).toHaveLength(0);
+            setActiveWorkspaceDb(workspace);
+            expect(drafts.read(tabId)?.text).toBe('Next draft');
+            const versions = (await drafts.listVersions()).filter(row => row.tab_id === tabId);
+            expect(versions.filter(row => drafts.isComposerVersion(row)).map(row => row.draft?.text)).toContain('Next draft');
+            expect(versions.filter(row => !drafts.isComposerVersion(row)).map(row => row.draft?.text))
+                .toEqual(outcome === 'accepted' ? [] : ['Original unsent message']);
+            if (outcome === 'full') {
+                const pending = versions.find(row => row.memoryOnly)!;
+                expect(pending.memoryOnly).toBe(true);
+                expect(drafts.needsUnloadConfirmation()).toBe(true);
+                await expect(drafts.retryUnsent(pending)).rejects.toThrow(/full/);
+                const rows = await drafts.listVersions();
+                expect(rows).toContain(pending);
+                await drafts.discardVersion(rows.find(row => row.tab_id === 'another')!);
+                await drafts.retryUnsent(pending);
+                const saved = await drafts.listVersions();
+                expect(saved).toHaveLength(200);
+                expect(saved.some(row => row.memoryOnly)).toBe(false);
+                expect(saved.filter(row => row.tab_id === tabId).map(row => row.draft?.text).sort())
+                    .toEqual(['Next draft', 'Original unsent message']);
+                expect(drafts.read(tabId)?.text).toBe('Next draft');
+            }
+        } finally {
+            gate.resolve(); beforeSendAction.apply = undefined; wrapper.unmount(); await clearDraftFixtures();
+            setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); evictWorkspaceDb(other);
+            await Dexie.delete(db.name); if (destination) await Dexie.delete(destination.name); process.client = previous;
+        }
+    });
+
+    it('can export a rejected oversized paste after further edits without replacing the current draft', async () => {
+        const previous = process.client; process.client = true;
+        const workspace = crypto.randomUUID(); const tabId = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const drafts = useWorkspaceTabDrafts();
+        const admission = deferred<SendResult>();
+        const downloads = await import('~/utils/download-blob');
+        const download = vi.spyOn(downloads, 'downloadBlob').mockImplementation(() => {});
+        const wrapper = mountComposer({
+            props: { loading: false, tabId, threadId: 'oversized' },
+            attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) => payload.registerResult(admission.promise) },
+        });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            editor.commands.setContent('Review the paste');
+            const content = 'pasted notes '.repeat(40000) + 'last line';
+            const paste = new Event('paste', { bubbles: true, cancelable: true });
+            Object.assign(paste, { clipboardData: { items: [], getData: (type: string) => type === 'text/plain' ? content : '' } });
+            editor.view.dom.dispatchEvent(paste); await waitForSendEnabled(wrapper);
+            const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; captureDraft(): void };
+            const send = vm.triggerSend();
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+            editor.commands.setContent('New draft'); vm.captureDraft();
+            admission.resolve({ status: 'rejected', reason: 'context_full' }); await send;
+            expect(mockToastAdd.mock.calls.some(([value]) => value.actions?.some((a: { label: string }) => a.label === 'Retry save'))).toBe(false);
+            mockToastAdd.mockClear();
+            editor.commands.setContent('New draft edited'); vm.captureDraft(); await drafts.flush();
+            expect((await db.workspace_draft_versions.toArray()).some(row => row.draft?.text === 'Review the paste')).toBe(false);
+            const { default: Page } = await import('../ChatSettingsDraftsPage.vue');
+            const page = mount(Page, { global: { stubs: { UButton: { template: '<button><slot /></button>' } } },
+                props: { restoreVersion: vi.fn() } });
+            const button = (label: string) => page.findAll('button').find(item => item.text() === label);
+            await vi.waitFor(() => expect(button('Download draft')).toBeDefined());
+            expect(button('Restore')).toBeUndefined();
+            await button('Download draft')!.trigger('click');
+            const blob = download.mock.calls[0]![0];
+            const json = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error);
+                reader.readAsText(blob);
+            });
+            const exported = JSON.parse(json);
+            expect(exported.text).toBe('Review the paste');
+            expect(exported.largeTextBlocks[0].text === content).toBe(true);
+            expect(editor.getText()).toBe('New draft edited');
+            await button('Discard copy')!.trigger('click'); await button('Confirm discard')!.trigger('click');
+            await vi.waitFor(() => expect(button('Download draft')).toBeUndefined());
+            expect((await drafts.listVersions()).some(row => row.memoryOnly)).toBe(false);
+            expect(drafts.read(tabId)?.text).toBe('New draft edited');
+            page.unmount();
+        } finally {
+            download.mockRestore(); wrapper.unmount(); await clearDraftFixtures(); setActiveWorkspaceDb(null);
+            evictWorkspaceDb(workspace); await Dexie.delete(db.name); process.client = previous;
+        }
+    });
+
+    it.each(['rejected', 'accepted', 'retry'] as const)('preserves the next draft and archives only unsent work when typing overlaps admission (%s)', async outcome => {
+        const previous = process.client; process.client = true;
+        const workspace = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const drafts = useWorkspaceTabDrafts();
+        const tabId = crypto.randomUUID();
+        const admission = deferred<SendResult>();
+        const wrapper = mountComposer({
+            props: { loading: false, tabId, threadId: 'slow-admission' },
+            attrs: { onSend: (payload: { registerResult(result: Promise<SendResult>): void }) => payload.registerResult(admission.promise) },
+        });
+        try {
+            await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            editor.commands.setContent('<p><strong>First</strong> message</p>');
+            const original = editor.getJSON();
+            await waitForSendEnabled(wrapper);
+            const vm = wrapper.vm as unknown as { triggerSend(): Promise<SendResult>; captureDraft(): void };
+            const send = vm.triggerSend();
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+            editor.commands.setContent('New draft');
+            vm.captureDraft();
+            await drafts.flush();
+            if (outcome === 'retry') {
+                const recovery = await import('~/db/workspace-draft-recovery');
+                const fault = vi.spyOn(recovery, 'commitDraftVersion').mockRejectedValueOnce(new Error('Storage full'));
+                onTestFinished(() => fault.mockRestore());
+            }
+            admission.resolve(outcome !== 'accepted' ? { status: 'rejected', reason: 'context_full' }
+                : { status: 'accepted', requestId: 'r', userMessageId: 'u' });
+            await send;
+            if (outcome === 'retry') {
+                const notice = mockToastAdd.mock.calls.find(([value]) => value.title === 'Couldn’t save the earlier message');
+                expect(notice).toBeDefined();
+                await notice![0].actions[0].onClick();
+            }
+            await drafts.flush();
+            expect(editor.getText()).toBe('New draft');
+            expect(drafts.read(tabId)?.text).toBe('New draft');
+            const copies = (await drafts.listVersions()).filter(row => row.tab_id === tabId && !drafts.isComposerVersion(row));
+            if (outcome === 'accepted') expect(copies).toHaveLength(0);
+            else expect(copies.map(row => row.draft)).toMatchObject([{ text: 'First message', editorJson: original }]);
+            expect(wrapper.emitted('send')).toHaveLength(1);
+        } finally {
+            wrapper.unmount(); await clearDraftFixtures(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
+            await Dexie.delete(db.name); process.client = previous;
+        }
+    });
 
     it('discards the saved draft after durable acceptance without waiting for the stream', async () => {
         const terminal = deferred<SendResult>();

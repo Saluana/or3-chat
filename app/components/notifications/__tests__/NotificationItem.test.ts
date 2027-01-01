@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { computed, ref } from 'vue';
 import Dexie from 'dexie';
 import { evictWorkspaceDb, getActiveWorkspaceId, getDb, setActiveWorkspaceDb } from '~/db/client';
 import { getGlobalMultiPaneApi, setGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import NotificationItem from '../NotificationItem.vue';
+import { NOTIFICATION_POPOVER_CLOSE_KEY } from '../notification-popover';
 import type { Notification } from '~/db/schema';
 
 const pushMock = vi.fn();
@@ -104,6 +105,72 @@ describe('NotificationItem', () => {
             expect(select).not.toHaveBeenCalled(); expect(pushMock).not.toHaveBeenCalled();
             expect(mark).not.toHaveBeenCalled();
         } finally { wrapper.unmount(); setGlobalMultiPaneApi(api); setActiveWorkspaceDb(previous); evictWorkspaceDb(workspace); await Dexie.delete(`or3-db-${workspace}`); }
+    });
+
+    it.each(['navigate', 'callback'] as const)('runs a %s action only once across repeated taps during a slow read', async kind => {
+        const notification = baseNotification();
+        if (kind === 'callback') notification.actions = [{ id: 'run', kind, label: 'Run' }];
+        let release!: () => void;
+        const onMarkRead = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+        const wrapper = mount(NotificationItem, {
+            props: { notification, onMarkRead },
+            global: { stubs: { UButton: { ...UButtonStub, emits: ['click'] }, UIcon: UIconStub } },
+        });
+        try {
+            const target = kind === 'navigate' ? wrapper : wrapper.get('button');
+            await target.trigger('click');
+            await target.trigger('click');
+            release();
+            await flushPromises();
+            expect(onMarkRead).toHaveBeenCalledOnce();
+            expect(kind === 'navigate' ? pushMock : doActionMock).toHaveBeenCalledOnce();
+        } finally { wrapper.unmount(); }
+    });
+
+    it.each(['navigate', 'callback'] as const)('cancels a pending %s when the notification unmounts during mark-read', async kind => {
+        const notification = baseNotification();
+        if (kind === 'callback') notification.actions = [{ id: 'run', kind, label: 'Run' }];
+        const close = vi.fn();
+        let release!: () => void;
+        const onMarkRead = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+        const wrapper = mount(NotificationItem, {
+            props: { notification, onMarkRead },
+            global: {
+                provide: { [NOTIFICATION_POPOVER_CLOSE_KEY]: close },
+                stubs: { UButton: { ...UButtonStub, emits: ['click'] }, UIcon: UIconStub },
+            },
+        });
+        await (kind === 'navigate' ? wrapper : wrapper.get('button')).trigger('click');
+        expect(onMarkRead).toHaveBeenCalledExactlyOnceWith('n1');
+        wrapper.unmount();
+        release();
+        await flushPromises();
+        expect(pushMock).not.toHaveBeenCalled();
+        expect(doActionMock).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
+    });
+
+    it('does not redirect an old activation to a replacement notification while marking read', async () => {
+        let release!: () => void;
+        const onMarkRead = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
+        const wrapper = mount(NotificationItem, {
+            props: { notification: baseNotification(), onMarkRead },
+            global: { stubs: { UButton: UButtonStub, UIcon: UIconStub } },
+        });
+        try {
+            await wrapper.trigger('keydown', { key: 'Enter' });
+            const next = { ...baseNotification(), id: 'n2' };
+            next.actions = [{ id: 'next', kind: 'navigate', label: 'Next', target: { route: '/chat/456' } }];
+            await wrapper.setProps({ notification: next });
+            onMarkRead.mockResolvedValue(undefined);
+            release();
+            await flushPromises();
+            expect(pushMock).not.toHaveBeenCalled();
+            expect(onMarkRead).toHaveBeenCalledExactlyOnceWith('n1');
+            await wrapper.trigger('click');
+            await flushPromises();
+            expect(pushMock).toHaveBeenCalledExactlyOnceWith('/chat/456');
+        } finally { wrapper.unmount(); }
     });
 
     it('marks read once when clicking the item with a navigate action', async () => {

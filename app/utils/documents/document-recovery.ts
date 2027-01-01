@@ -103,9 +103,18 @@ export function listDocumentDraftFileHashes(dbName?: string): Set<string> {
     const hashes = new Set<string>();
     function collect(value: unknown) {
         if (!value || typeof value !== 'object') return;
-        const draft = value as { content?: unknown; provisionalRefs?: Record<string, unknown> };
+        const draft = value as {
+            content?: unknown;
+            title?: unknown;
+            baseline?: { content?: unknown };
+            provisionalRefs?: Record<string, unknown>;
+        };
         for (const hash of Object.keys(draft.provisionalRefs ?? {})) hashes.add(hash);
-        const nodes = [draft.content];
+        // A title-only edit recovers its body from the baseline, even if
+        // another pane has since removed those images from the saved row.
+        // Explicit null content, in contrast, is a staged clear.
+        const nodes = [draft.content === undefined && typeof draft.title === 'string'
+            ? draft.baseline?.content : draft.content];
         while (nodes.length) {
             const node = nodes.pop() as { type?: string; attrs?: { hash?: unknown }; content?: unknown } | undefined;
             if ((node?.type === 'or3Image' || node?.type === 'image') && typeof node.attrs?.hash === 'string')

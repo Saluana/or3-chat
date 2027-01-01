@@ -106,6 +106,7 @@ operation or reporting it as a failed write.
 -   `ref_count` is local derived reference state and can include catalog and project ownership as well as message edges. Use the owning helpers so duplicate or hook-pruned attachments are reconciled automatically.
 -   Hook into `db.files.create:filter:input` to enforce custom size caps or rename files.
 -   Local soft/hard deletion refuses hashes retained by live messages, posts, catalog entries, or revisions, including logically trashed items. It rechecks canonical edges inside the write transaction after before-delete hooks. A zero `ref_count` is insufficient authority to delete bytes.
+-   Unsaved document drafts protect the images needed for recovery. A title-only edit keeps the images in its original body until the edit is resolved or the body changes.
 
 ## Catalog ownership
 

@@ -63,6 +63,9 @@ interface DraftEntry {
     unopened?: boolean;
 }
 
+export type SavedDraftVersion = WorkspaceDraftVersionRow & { readonly memoryOnly?: true; readonly retryable?: boolean };
+let archiving = 0;
+const temporaryVersions = new Map<string, { key: string; row: SavedDraftVersion }>();
 const drafts = new Map<string, DraftEntry>();
 const discardTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const dirty = new Map<string, { scope: WorkspaceDraftScope; tabId: string }>();
@@ -139,8 +142,7 @@ function clearDiscardTimer(key: string): void {
     discardTimers.delete(key);
 }
 
-/** Null means empty; undefined means too large to persist, never a discard. */
-function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft | null | undefined {
+function serializeDraft(draft: WorkspaceChatTabDraft): string | null {
     const attachments: PersistedDraftAttachment[] = [
         ...draft.attachments.flatMap((attachment) =>
             attachment.status === 'ready' && attachment.hash
@@ -161,7 +163,7 @@ function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft |
     });
     if (!draft.text.trim() && !attachments.length && !draft.largeTextBlocks.length && !draft.quotes?.length
         && typeof draft.composer?.pendingPromptId !== 'string') return null;
-    const serialized = JSON.stringify({
+    return JSON.stringify({
         version: 1,
         text: draft.text,
         editorJson: draft.editorJson,
@@ -171,6 +173,12 @@ function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft |
         composer: draft.composer,
         updatedAt: draft.updatedAt,
     } satisfies PersistedWorkspaceTabDraft);
+}
+
+/** Null means empty; undefined means too large to persist, never a discard. */
+function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft | null | undefined {
+    const serialized = serializeDraft(draft);
+    if (serialized === null) return null;
     if (serialized.length > MAX_PERSISTED_DRAFT_CHARS) return undefined;
     // The round trip also strips Vue proxies, which structured clone rejects.
     return JSON.parse(serialized) as PersistedWorkspaceTabDraft;
@@ -546,6 +554,7 @@ function hasUnsavedAttachments(draft: WorkspaceChatTabDraft | undefined): boolea
 
 /** Pending writes need confirmation only when neither a receipt nor the synchronous journal protects their bytes. */
 function needsUnloadConfirmation(): boolean {
+    if (archiving || temporaryVersions.size) return true;
     const pending = new Map<string, { scope: WorkspaceDraftScope; tabId: string }>(dirty);
     for (const [key, entry] of drafts) pending.set(key, entry);
     for (const [key, flight] of inFlightDrafts) pending.set(key, flight);
@@ -724,12 +733,63 @@ export function useWorkspaceTabDrafts() {
     }
 
     function clear(): void {
+        if (temporaryVersions.size) {
+            temporaryVersions.clear();
+            versionsRevision.value++;
+        }
         for (const { scope, tabId } of [...drafts.values()]) discard(tabId, scope);
     }
 
-    async function listVersions(scope = currentWorkspaceDraftScope()): Promise<WorkspaceDraftVersionRow[]> {
-        return scope.db ? listDraftVersions(scope.db, scope.accountKey) : [];
+    async function listVersions(scope = currentWorkspaceDraftScope()): Promise<SavedDraftVersion[]> {
+        const stored = scope.db ? await listDraftVersions(scope.db, scope.accountKey) : [];
+        const temporary = [...temporaryVersions.values()].filter(item => item.key === scope.key).map(item => item.row);
+        return [...temporary.reverse(), ...stored];
     }
+    /** Keep a rejected submission separate from the newer draft in this tab. */
+    async function archiveUnsent(tabId: string, submitted: WorkspaceChatTabDraft, scope: WorkspaceDraftScope) {
+        // Admission can finish while another workspace is active. This local-only
+        // alternative belongs exclusively to the captured account and DB handle.
+        const serialized = serializeDraft(submitted);
+        if (serialized === null) return;
+        const draft = JSON.parse(serialized) as PersistedWorkspaceTabDraft;
+        const current = peek(tabId, scope);
+        const id = newId();
+        function retain(retryable: boolean) {
+            const row: SavedDraftVersion = {
+                id, account_key: scope.accountKey, tab_id: tabId, writer_id: id, sequence: 1,
+                kind: 'version', updated_at: draft.updatedAt, draft, memoryOnly: true, retryable,
+            };
+            temporaryVersions.set(id, { key: scope.key, row });
+            versionsRevision.value++;
+            return row;
+        }
+        if (serialized.length > MAX_PERSISTED_DRAFT_CHARS) return retain(false);
+        if (!scope.db || hasUnsavedAttachments(submitted)) throw new Error('Could not save the unsent message.');
+        const live = current && toPersisted(current);
+        if (live && samePersistedContent(draft, live)) return;
+        archiving++;
+        try {
+            await commitDraftVersion(scope.db, { account: scope.accountKey, tab: tabId,
+                writer: id, sequence: 1, draft, archiveOnly: true });
+        } catch {
+            // The view that initiated the send may already be gone. Keep the
+            // same writer ID across retries so late receipts cannot duplicate it.
+            return retain(true);
+        } finally { archiving--; }
+        notifyVersionsChanged(scope.db, scope.accountKey);
+    }
+
+    async function retryUnsent(row: SavedDraftVersion) {
+        const scope = currentWorkspaceDraftScope();
+        const entry = temporaryVersions.get(row.id);
+        if (!row.retryable || !entry || entry.key !== scope.key || entry.row !== row ||
+            !scope.db || row.account_key !== scope.accountKey || !row.draft) throw new Error('Draft changed.');
+        await commitDraftVersion(scope.db, { account: scope.accountKey, tab: row.tab_id,
+            writer: row.writer_id, sequence: row.sequence, draft: row.draft, archiveOnly: true });
+        temporaryVersions.delete(row.id);
+        notifyVersionsChanged(scope.db, scope.accountKey);
+    }
+
     async function restoreVersion(tabId: string, version: WorkspaceDraftVersionRow, scope = currentWorkspaceDraftScope(), isCurrent: () => boolean = () => true): Promise<void> {
         if (!scope.db || version.account_key !== scope.accountKey) throw new Error('Draft account changed.');
         if (hasUnsavedAttachments(drafts.get(memoryKey(scope, tabId))?.draft)) {
@@ -780,7 +840,14 @@ export function useWorkspaceTabDrafts() {
             (drafts.has(key) && !drafts.get(key)?.unopened) || dirty.has(key) || inFlightDrafts.has(key));
     }
 
-    async function discardVersion(version: WorkspaceDraftVersionRow, scope = currentWorkspaceDraftScope()): Promise<void> {
+    async function discardVersion(version: SavedDraftVersion, scope = currentWorkspaceDraftScope()): Promise<void> {
+        if (version.memoryOnly) {
+            const entry = temporaryVersions.get(version.id);
+            if (entry?.key !== scope.key || entry.row !== version) throw new Error('Draft changed.');
+            temporaryVersions.delete(version.id);
+            versionsRevision.value++;
+            return;
+        }
         if (!scope.db) throw new Error('Browser storage is unavailable.');
         if (isComposerVersion(version, scope)) {
             throw new Error('Clear this draft in its editor and wait for its save before discarding the saved version.');
@@ -796,7 +863,7 @@ export function useWorkspaceTabDrafts() {
     }
 
     return {
-        read, peek, load, isLoaded, preserveUnreadVersion, write, discard, discardAfter, clear, listVersions, restoreVersion, discardVersion, isComposerVersion,
+        read, peek, load, isLoaded, preserveUnreadVersion, write, discard, discardAfter, clear, listVersions, archiveUnsent, retryUnsent, restoreVersion, discardVersion, isComposerVersion,
         versionsRevision: readonly(versionsRevision),
         hasSaveFailure: (tabId: string | undefined, scope = currentWorkspaceDraftScope()) =>
             Boolean(tabId && failedDrafts.has(memoryKey(scope, tabId))),

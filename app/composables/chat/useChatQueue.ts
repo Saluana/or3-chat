@@ -5,7 +5,7 @@ import {
     deserializeWorkspaceDraft, resolveDraftAttachment, serializeWorkspaceDraft,
     type WorkspaceChatTabDraft, type WorkspaceDraftScope,
 } from '~/composables/core/useWorkspaceTabDrafts';
-import { CHAT_QUEUE_PREFIX, chatQueueEpoch } from '~/utils/chat/queue-session';
+import { CHAT_QUEUE_PREFIX, chatQueueEdits, chatQueueEpoch } from '~/utils/chat/queue-session';
 import { newId } from '~/db/util';
 import { getWorkspaceGeneration } from '~/db/client';
 import { hasDurableSendAcceptance, type SendResult } from '~/utils/chat/types';
@@ -28,7 +28,7 @@ interface Queue {
     items: Entry[];
     epoch: number;
     panes: number;
-    editing?: { id: string; pane: symbol };
+    editing?: { id: string; pane: symbol; resumed?: boolean };
     owner?: symbol;
     steer?: string;
 }
@@ -81,11 +81,13 @@ export function useChatQueue(options: {
         const q = queue.value;
         if (q?.editing?.pane !== owner) return;
         const entry = q.items.find(item => item.id === q.editing?.id);
-        return entry && { ...describe(entry), text: entry.draft.text, quotes: entry.draft.quotes };
+        const edit = chatQueueEdits.get(q.key);
+        return entry && { ...describe(entry), text: edit?.id === entry.id ? edit.text : entry.draft.text,
+            quotes: entry.draft.quotes, resumed: q.editing.resumed };
     });
     // Persist before clearing the composer or making a request. A failed write
     // must leave the draft in its original location.
-    function save(q: Queue, entries: Entry[]) {
+    function save(q: Queue, entries: Entry[], settling = false) {
         if (q.epoch !== chatQueueEpoch.value || queues.get(q.key) !== q) return false;
         try {
             if (entries.length) sessionStorage.setItem(q.key, JSON.stringify(entries));
@@ -93,6 +95,10 @@ export function useChatQueue(options: {
             q.items = entries;
             return true;
         } catch {
+            // A dispatched turn has already settled. A storage failure cannot
+            // leave the live row sending or undo a durable chat receipt. The
+            // old session snapshot recovers sending rows as unsure on reload.
+            if (settling) q.items = entries;
             options.warn('Couldn’t save the queue in this tab. Check browser storage.');
             return false;
         }
@@ -113,11 +119,11 @@ export function useChatQueue(options: {
     function release() {
         const q = queue.value;
         if (!q) return;
-        if (q.owner === owner) hold(q);
+        queue.value = undefined;
+        if (q.owner === owner || (q.editing?.pane === owner && chatQueueEdits.has(q.key))) hold(q);
         if (q.editing?.pane === owner) q.editing = undefined;
         q.panes--;
         forgetUnused(q);
-        queue.value = undefined;
     }
     watch([key, chatQueueEpoch], ([id, epoch]) => {
         release();
@@ -131,6 +137,16 @@ export function useChatQueue(options: {
     watch(options.active, active => {
         if (!active && queue.value?.owner === owner) hold();
     }, { flush: 'sync' });
+    // Only an active pane may reclaim the unfinished editor. Never turn the
+    // buffer into a queued send until the user explicitly saves it.
+    watch([queue, options.active, () => queue.value?.editing], () => {
+        const q = queue.value;
+        if (!q || q.editing || !options.active()) return;
+        const edit = chatQueueEdits.get(q.key);
+        if (edit && q.items.some(row => row.id === edit.id && row.state !== 'sending')) {
+            q.editing = { id: edit.id, pane: owner, resumed: true };
+        }
+    }, { immediate: true, flush: 'sync' });
     onScopeDispose(release);
 
     // A resolved send promise, never a change in the loading flag, advances
@@ -170,7 +186,8 @@ export function useChatQueue(options: {
                 const accepted = (receipt: SendResult) => {
                     if (sending !== outgoing || !hasDurableSendAcceptance(receipt)) return;
                     // A persisted turn owns its own retry, even after navigation.
-                    if (save(q, q.items.filter(row => row !== outgoing))) sending = undefined;
+                    sending = undefined;
+                    if (!save(q, q.items.filter(row => row !== outgoing), true) && current()) hold(q);
                 };
                 uncertain = true;
                 result = await options.send({ draft: item.draft, attachments, current, accepted });
@@ -186,7 +203,7 @@ export function useChatQueue(options: {
             if (current()) options.warn('Couldn’t confirm the queued message. Check the chat before sending again.');
         } finally {
             if (sending) save(q, q.items.map(row => row === sending
-                ? { ...row, state: uncertain ? 'unsure' : 'held' } : row));
+                ? { ...row, state: uncertain ? 'unsure' : 'held' } : row), true);
             forgetUnused(q);
             if (q.owner === owner && activeRun === token) hold(q);
         }
@@ -231,13 +248,32 @@ export function useChatQueue(options: {
         if (q && !q.editing && q.items.some(item => item.id === id && item.state !== 'sending'))
             q.editing = { id, pane: owner };
     }
+    function updateEdit(id: string, text: string) {
+        const q = queue.value;
+        if (!q || q.editing?.pane !== owner || q.editing.id !== id || q.epoch !== chatQueueEpoch.value) return;
+        const entry = q.items.find(row => row.id === id);
+        if (!entry) return;
+        if (text === entry.draft.text) chatQueueEdits.delete(q.key);
+        else chatQueueEdits.set(q.key, { id, text });
+    }
     function finishEdit(text?: string) {
         const q = queue.value;
         if (!q || q.editing?.pane !== owner) return;
-        if (text !== undefined && !save(q, q.items.map(item => {
-            if (item.id !== q.editing?.id || item.draft.text === text) return item;
-            return { ...item, draft: { ...item.draft, text, editorJson: undefined } };
-        }))) return;
+        const entry = q.items.find(item => item.id === q.editing?.id);
+        if (entry && text !== undefined && text !== entry.draft.text) {
+            // Apply the same size limit as enqueue and recovery before
+            // replacing the only saved copy of this follow-up.
+            const draft = serializeWorkspaceDraft({
+                ...entry.draft, text, editorJson: undefined,
+                attachments: [], attachmentRefs: entry.draft.attachments,
+            });
+            if (!draft) {
+                options.warn('Couldn’t save the queued edit. Try a shorter message.');
+                return;
+            }
+            if (!save(q, q.items.map(item => item === entry ? { ...item, draft } : item))) return;
+        }
+        chatQueueEdits.delete(q.key);
         q.editing = undefined;
     }
     function remove(id: string) {
@@ -254,7 +290,7 @@ export function useChatQueue(options: {
             save(q, copy);
         };
     }
-    return { items, editing, enqueue, prioritize, send, edit, finishEdit, remove, stop: () => hold(),
+    return { items, editing, enqueue, prioritize, send, edit, updateEdit, finishEdit, remove, stop: () => hold(),
         editingElsewhere: computed(() => !!queue.value?.editing && queue.value.editing.pane !== owner),
         steering: computed(() => !!queue.value?.steer) };
 }
