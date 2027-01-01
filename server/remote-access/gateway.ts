@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { MAX_MESSAGE_BYTES } from '../../packages/agent-link/src/contract/limits';
 import { isAppSecret } from '../../shared/auth/server/app-sign-in';
-import { remoteSlug } from '../../shared/remote-access/hosted';
 import { secret, type RemoteDirectory } from './directory';
 
 /** Staging budgets. The guest never submits a hostname, remote address or port in a frame. */
@@ -20,14 +19,14 @@ interface Peer {
     send(data: string | Uint8Array): unknown;
     terminate(): void;
 }
-type Entry = { kind: 'control' | 'data' } | { kind: 'guest'; slug: string };
+type Entry = { kind: 'control' | 'data' } | { kind: 'guest'; slug: string; alias?: string };
 interface Waiting { kind: 'waiting'; for: 'control' | 'data'; deadline: number; source: string }
 interface Host {
     kind: 'host'; peer: Peer; slug: string; revision: number; generation: number; deadline: number;
     pairs: Map<string, Pair>;
 }
 interface Pair {
-    kind: 'pair'; host: Host; handle: string; guest: Peer; data?: Peer; source: string;
+    kind: 'pair'; alias?: string; host: Host; handle: string; guest: Peer; data?: Peer; source: string;
     deadline: number; confirmed: boolean; bytes: number; first?: Uint8Array;
 }
 const authSchema = z.object({
@@ -66,6 +65,10 @@ export class SharedGateway {
     private readonly awaitingPong = new WeakSet<Peer>();
 
     constructor(private readonly directory: RemoteDirectory, private readonly limits: Limits = guestLimits) {
+        directory.onDisableAddress = slug => {
+            const host = this.hosts.get(slug);
+            if (host) for (const pair of host.pairs.values()) if (pair.alias) this.close(pair.guest);
+        };
         directory.onWithdraw = slug => {
             const host = this.hosts.get(slug);
             if (host) this.close(host.peer);
@@ -74,8 +77,10 @@ export class SharedGateway {
 
     target(url: URL, origin: string | null): Entry | undefined {
         if (!this.directory.shared || url.protocol !== 'https:' || url.search || url.hash || url.username || url.password) return;
-        const slug = remoteSlug(url.host, this.directory.cloudOrigin);
-        if (slug && url.pathname === '/remote-access/guest' && origin === this.directory.origin(slug)) return { kind: 'guest', slug };
+        if (url.pathname === '/remote-access/guest' && origin === url.origin) {
+            const target = this.directory.resolveHost(url.host, Date.now());
+            if (target && !target.legacy) return { kind: 'guest', slug: target.slug, alias: target.alias };
+        }
         if (url.origin !== this.directory.cloudOrigin || origin !== null) return;
         if (url.pathname === '/remote-access/control') return { kind: 'control' };
         if (url.pathname === '/remote-access/data') return { kind: 'data' };
@@ -115,12 +120,13 @@ export class SharedGateway {
             [...this.sockets].filter(([socket, p]) => p.kind === 'pair' && p.guest === socket &&
                 p.source === source).length >= this.limits.sourceConnections) return peer.terminate();
         const pair: Pair = {
-            kind: 'pair', host, guest: peer, source, handle: secret(), confirmed: false, bytes: 0,
+            kind: 'pair', alias: entry.alias, host, guest: peer, source, handle: secret(), confirmed: false, bytes: 0,
             deadline: now + this.limits.loginMs,
         };
         this.sockets.set(peer, pair);
         host.pairs.set(pair.handle, pair);
-        this.send(host.peer, JSON.stringify({ type: 'open', handle: pair.handle }));
+        this.send(host.peer, JSON.stringify({ type: 'open', handle: pair.handle,
+            ...(entry.alias && { origin: this.directory.origin(entry.alias) }) }));
     }
     private send(peer: Peer, frame: string | Uint8Array) {
         try {
@@ -221,6 +227,7 @@ export class SharedGateway {
         }
     }
     stop() {
+        this.directory.onDisableAddress = undefined;
         this.directory.onWithdraw = undefined;
         for (const peer of this.sockets.keys()) this.close(peer);
     }

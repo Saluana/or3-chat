@@ -52,7 +52,7 @@ function fixture(shared = false) {
         const endpoint = owner === 'alice' ? 'a'.repeat(64) : 'b'.repeat(64);
         const route = makeRoute(endpoint, relay);
         const renew = (mode: 'shared' | 'private', sharingGeneration = 1) =>
-            directory.renew(directory.host(auth.credential, revision, now), { mode, sharingGeneration, revision, route }, relay, now);
+            directory.renew(directory.host(auth.credential, revision, now), { mode, sharingGeneration, revision, route }, relay, now, true);
         return { auth, endpoint, renew, slug, requestId, verifier, input };
     }
     return { directory, paid, enroll };
@@ -73,7 +73,7 @@ describe('hosted remote access', () => {
         const mac = enroll('alice');
         const target = directory.origin(mac.slug);
         expect(mac.renew('shared')).toMatchObject({ origin: target, addressName: 'my-mac' });
-        expect(directory.addressTarget('my-mac', now + 600_000)).toBe(target);
+        expect(directory.addressTarget('my-mac', now + 600_000)).toBe(mac.slug);
         set('alice', 'my-mac', false);
         expect(mac.renew('private', 2).addressName).toBeUndefined();
         expect(directory.addressTarget('my-mac', now)).toBeUndefined();
@@ -146,6 +146,15 @@ describe('hosted remote access', () => {
         const control = connect('control', alice.auth);
         const guest = connect('guest');
         const handle = control.handle();
+        directory.setAddress('alice', 'my-mac', true, now);
+        const custom = new URL('/remote-access/guest', 'https://my-mac.or3.test');
+        expect(gateway.target(custom, tenant)).toBeUndefined();
+        const second = new Socket();
+        gateway.open(second, gateway.target(custom, custom.origin), 'test', now);
+        expect(JSON.parse(String(control.sent.at(-1))).origin).toBe(custom.origin);
+        directory.setAddress('alice', 'my-mac', false, now);
+        expect(second.closed).toBe(true);
+        expect(guest.closed).toBe(false);
         const frame = Buffer.from('opaque');
         gateway.message(guest, frame, now);
         expect(connect('data', { ...bob.auth, handle }).closed).toBe(true);
@@ -245,9 +254,9 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     const { session } = await (await validate()).json();
     expect(session).toHaveLength(43);
     expect((await validate()).status).toBe(403);
-    const renew = async () => (await call(origin, api + 'renew', {
+    const renew = async (custom = false) => (await call(origin, api + 'renew', {
         revision, sharingGeneration: 1, mode: 'private', route: makeRoute(mac.endpoint, relay), sessions: [session],
-    }, native)).json();
+    }, custom ? { ...native, 'x-or3-custom-origin': '1' } : native)).json();
     expect((await renew()).expiredSessions).toEqual([]);
     const alias = 'https://my-mac.or3.test';
     const account = { 'x-or3-account-id': 'alice' };
@@ -267,7 +276,27 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     expect((await call(alias, '/', {})).status).toBe(404);
     expect((await call(alias, api + 'device', undefined, headers)).status).toBe(404);
     expect((await call(alias, '/', undefined, { 'x-forwarded-host': 'or3.test' })).status).toBe(404);
-    expect((await renew()).expiredSessions).toEqual([]);
+    expect((await renew(true)).expiredSessions).toEqual([]);
+    for (const path of ['/chat/hello', '/openrouter-callback?code=sample', '/themes/blank.css'])
+        expect((await call(alias, path)).status).toBe(200);
+    expect((await call(alias, api + 'device', undefined, headers)).status).toBe(403);
+    const { requestId: customId } = await (await call(alias, api + 'device/start', { verifierHash: digest(verifier) })).json();
+    const approval = await call(origin, api + 'approve', { requestId: customId }, account);
+    expect((await approval.json()).returnUrl).toBe(alias + '/#device=' + customId);
+    const exchangeInput = { requestId: customId, verifier };
+    expect((await call(tenant, api + 'device/exchange', exchangeInput)).status).toBe(403);
+    const custom = await call(alias, api + 'device/exchange', exchangeInput);
+    const customHeaders = { cookie: custom.headers.get('set-cookie')!.split(';')[0]! };
+    expect((await call(tenant, api + 'device', undefined, customHeaders)).status).toBe(403);
+    const customDevice = { id: 'c'.repeat(64) };
+    const { grant: customProof } = await (await call(alias, api + 'device/admit', customDevice, customHeaders)).json();
+    const accepted = await call(origin, api + 'validate', { revision, grant: customProof }, native);
+    expect((await accepted.json()).origin).toBe(alias);
+    expect((await call(origin, api + 'address', { ...claim, enabled: false }, account)).status).toBe(200);
+    expect((await call(alias, '/')).status).toBe(404);
+    expect((await call(tenant, api + 'device', undefined, headers)).status).toBe(200);
+    expect((await call(origin, api + 'address', claim, account)).status).toBe(200);
+    expect((await call(alias, api + 'device', undefined, customHeaders)).status).toBe(403);
     expect((await call(tenant, api + 'device/logout', {}, headers)).status).toBe(200);
     expect(directory.admits(id, Date.now())).toBe(false);
     expect((await renew()).expiredSessions).toEqual([session]);

@@ -126,7 +126,7 @@ export class WorkspaceHost {
     private async post<T>(action: 'start' | 'exchange' | 'admit' | 'validate' | 'renew' | 'disconnect', body: unknown, token?: string) {
         const response = await fetch(this.#options.directory + REMOTE_API + '/' + action, {
             method: 'POST', body: JSON.stringify(body), credentials: 'omit', redirect: 'error',
-            headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) },
+            headers: { 'content-type': 'application/json', ...(action === 'renew' && { 'x-or3-custom-origin': '1' }), ...(token && { authorization: 'Bearer ' + token }) },
             signal: AbortSignal.timeout(10_000),
         });
         // A missing directory route during a rollout says nothing about the
@@ -456,7 +456,7 @@ export class WorkspaceHost {
         }
         const { binding, sharedSince, keepAwake } = this.#state;
         const ready = this.active() && (!sharedSince || this.#gateway?.online);
-        // Use the friendly address for display, QR and copy only. The link store keeps its original origin.
+        // The lease stays bound to the generated host. Each browser pairs at its own origin.
         const name = this.#lease?.addressName;
         const origin = name && validRemoteName(name)
             ? 'https://' + name + '.' + new URL(this.#options.directory).hostname : binding?.origin;

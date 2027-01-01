@@ -26,13 +26,29 @@ export interface RemoteSettings {
 }
 
 export function remoteSlug(hostname: string, origin: string): string | null {
+    const name = remoteLabel(hostname, origin);
+    return name?.startsWith('m-') ? name : null;
+}
+
+/** Syntax only. The hosted directory must also verify ownership and entitlement. */
+export function remoteLabel(hostname: string, origin: string): string | null {
     if (!origin || !hostname) return null;
     try {
         const url = new URL(origin);
         if (url.protocol !== 'https:' || url.origin !== origin || url.port) return null;
         const [name, ...suffix] = hostname.toLowerCase().split('.');
-        return name && /^m-[0-9a-f]{12}$/.test(name) && suffix.join('.') === url.hostname ? name : null;
+        return name && (/^m-[0-9a-f]{12}$/.test(name) || validRemoteName(name)) && suffix.join('.') === url.hostname ? name : null;
     } catch { return null; }
+}
+
+// The directory supplies the actual browser origin on custom-address admissions.
+// A sibling name is never sufficient without that exact admission.
+export function admittedOrigin(binding: string, supplied: unknown): string | undefined {
+    if (supplied === undefined) return binding;
+    if (typeof supplied !== 'string') return;
+    const suffix = binding.slice(binding.indexOf('.', 'https://'.length));
+    const name = supplied.slice('https://'.length, -suffix.length);
+    if (validRemoteName(name) && supplied === 'https://' + name + suffix) return supplied;
 }
 
 export interface EnrollmentRequest {

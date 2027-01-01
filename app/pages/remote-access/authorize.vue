@@ -4,7 +4,7 @@ import PlainCard from '~/components/desktop/PlainCard.vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { resolveAuthUiAdapter } from '~/core/auth-ui/registry';
 import { directory, DirectoryError } from '~/features/remote-access/directory';
-import { remoteSlug, type ApprovalPreview, type ApprovalResult } from '~~/shared/remote-access/hosted';
+import { remoteLabel, type ApprovalPreview, type ApprovalResult } from '~~/shared/remote-access/hosted';
 
 // Welcome must require sign-in even if guests are allowed. Save the fragment
 // here before redirecting so the request never appears in a sign-in URL.
@@ -82,7 +82,7 @@ async function approve() {
         clearRequest();
         if (request.value.kind === 'device') {
             const destination = new URL(result.returnUrl ?? '');
-            if (destination.origin !== request.value.origin || !remoteSlug(destination.hostname, location.origin)
+            if (destination.origin !== request.value.origin || !remoteLabel(destination.hostname, location.origin)
                 || destination.username || destination.password || destination.pathname !== '/'
                 || destination.search || destination.hash !== '#device=' + requestId) throw new DirectoryError(400);
             location.replace(destination.href);

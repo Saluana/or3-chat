@@ -118,7 +118,7 @@ async function copy(url: string) {
                 <h2>Custom address</h2>
                 <span class="select-all font-medium">{{ customUrl }}</span>
                 <p>{{ address.enabled
-                    ? (binding.origin ? 'Opens your original address so paired devices stay connected.' : 'Reserved for you. Connect your Mac to start using it.')
+                    ? (binding.origin ? 'Pair this browser once at the new address. Your original address still works.' : 'Reserved for you. Connect your Mac to start using it.')
                     : 'Off. This name stays reserved for you.' }}</p>
                 <UButton v-if="address.enabled && binding.origin" block class="access-action" @click="copy(customUrl)">
                     {{ copied === customUrl ? 'Copied' : 'Copy link' }}

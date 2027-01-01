@@ -12,7 +12,9 @@ import { channelKey } from '../../src/remote/host-keys.ts';
 import { DeviceLock } from '../../src/remote/device-lock.ts';
 import { connect, linkedSetup, memoryStore, origin, TestPasskey, until } from './linked-fixture.ts';
 
-test('workspace pairing pins the Mac and only hands off after unlock, until revocation', async t => {
+for (const custom of [false, true]) test('workspace pairing, unlock and revocation on the ' + (custom ? 'custom' : 'original') + ' address', async t => {
+    const site = custom ? 'https://brendon.or3.example' : origin;
+    const binding = custom ? 'https://m-123456789abc.or3.example' : origin;
     const f = fixture(t);
     f.advance(Date.now() - f.store.now());
     const network = new MemoryNetwork();
@@ -20,10 +22,10 @@ test('workspace pairing pins the Mac and only hands off after unlock, until revo
     const key = await channelKey(f.store);
     const active: AbortSignal[] = [];
     const links = new WorkspaceLinks({
-        key, store: f.store, lock: new DeviceLock(f.store, () => {}), origin, active: () => true,
+        key, store: f.store, lock: new DeviceLock(f.store, () => {}), origin: binding, active: () => true,
         async validate(grant) {
             assert.equal(grant, 'g'.repeat(43));
-            return { session: 's'.repeat(43), expiresAt: Date.now() + 60_000 };
+            return { ...(custom && { origin: site }), session: 's'.repeat(43), expiresAt: Date.now() + 60_000 };
         },
         async serve(pipe, { signal }) {
             active.push(signal);
@@ -35,7 +37,7 @@ test('workspace pairing pins the Mac and only hands off after unlock, until revo
         for await (const pipe of host.pipes) void links.receive(pipe).catch(() => pipe.close());
     })();
     const client = (expectedHostKey: string) => createLinkedAccess({
-        provider: { ...network.device, id: 'workspace-iroh' }, origin, expectedHostKey,
+        provider: { ...network.device, id: 'workspace-iroh' }, origin: site, expectedHostKey,
         workspaceGrant: () => 'g'.repeat(43),
         store: memoryStore(), account: () => 'owner',
     });
@@ -52,6 +54,7 @@ test('workspace pairing pins the Mac and only hands off after unlock, until revo
     const tab = await connect(access);
     assert.equal(active.length, 0);
     const passkey = new TestPasskey();
+    passkey.origin = site;
     assert.equal((await tab.passkey(passkey, 'setup')).ok, true);
     await until(() => active.length === 1);
     assert.deepEqual(links.sessions, ['s'.repeat(43)]);

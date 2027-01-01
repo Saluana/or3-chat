@@ -1,4 +1,5 @@
 /** Mac-initiated sockets only. The hosted gateway routes opaque messages and can close a pair. */
+import { admittedOrigin } from '../../../agent-link/src/contract/hosted.ts';
 import { MAX_MESSAGE_BYTES, toBase64Url, type MessagePipe, type PipeEnd } from '../../../agent-link/src/contract/index.ts';
 import { AsyncQueue } from '../../../agent-link/src/queue.ts';
 import { answer } from '../../../agent-link/src/secure/channel.ts';
@@ -82,7 +83,8 @@ export class WorkspaceGateway {
                         resolve();
                     } else if (message.type === 'open' && this.#online && 'handle' in message &&
                         typeof message.handle === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(message.handle)) {
-                        void this.join(message.handle).catch(() => {});
+                        const site = admittedOrigin(options.origin, 'origin' in message ? message.origin : undefined);
+                        if (site) void this.join(message.handle, site).catch(() => {});
                     } else this.close();
                 } catch { this.close(); }
             };
@@ -96,9 +98,9 @@ export class WorkspaceGateway {
         socket.onopen = () => socket.send(JSON.stringify({ credential, revision, sharingGeneration, handle }));
         return socket;
     }
-    private async join(handle: string) {
+    private async join(handle: string, origin: string) {
         if (this.#pairs.has(handle) || this.#pairs.size >= MAX_GUESTS) return;
-        const { origin, active, key, revision, sharingGeneration, serve } = this.#options;
+        const { active, key, revision, sharingGeneration, serve } = this.#options;
         const controller = new AbortController();
         const raw = dataPipe(this.open('data', handle), active, controller);
         this.#pairs.set(handle, raw);

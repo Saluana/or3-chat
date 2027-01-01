@@ -29,7 +29,7 @@ On a running managed server choose **Settings → Remote access**. Authorize the
 
 Settings groups the remote link, paired devices, sharing and power controls on the Remote access page. Copy actions confirm success only after the native clipboard write. Allow shows pairing progress while the host registers the device. A temporary missing renewal route retries without erasing device approvals. An expired lease still stops traffic.
 
-**Custom address** opens the hosted account settings. One paid account can reserve one name, including before connecting a Mac. The next renewal updates the QR and clipboard link. A named link forwards to the generated HTTPS origin so switching addresses preserves existing pairing and permissions.
+**Custom address** opens the hosted account settings. One paid account can reserve one name, including before connecting a Mac. The next renewal updates the QR and clipboard link. A named link opens the workspace directly. Pairings are specific to each address. Devices paired on the generated address keep working there even when a custom address is active.
 
 The native shell asks for Mac owner authentication before enrollment and sends management commands over its child process pipes. The hosted account credential, workspace identity and device approvals stay encrypted with a Keychain-derived key beside the local server and outside its backups. The local HTTPS listener remains loopback only. A remote link never grants access to the Mac admin window, local agents or the desktop bridge.
 

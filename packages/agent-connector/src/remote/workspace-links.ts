@@ -3,6 +3,7 @@ import {
     encodeFrame, MAX_CONNECTIONS_PER_DEVICE, parseFrameFromDevice, toBase64Url,
     type FrameFromHost, type MessagePipe, type Route,
 } from '../../../agent-link/src/contract/index.ts';
+import { admittedOrigin } from '../../../agent-link/src/contract/hosted.ts';
 import { answer } from '../../../agent-link/src/secure/channel.ts';
 import type { StaticKey } from '../../../agent-link/src/secure/noise.ts';
 import { connectBytes } from '../../../agent-link/src/secure/proof.ts';
@@ -22,7 +23,7 @@ interface Options {
     lock: DeviceLock;
     key: StaticKey;
     origin: string;
-    validate(grant: string): Promise<{ session: string; expiresAt: number }>;
+    validate(grant: string): Promise<{ session: string; expiresAt: number; origin?: string }>;
     active(): boolean;
     serve(pipe: MessagePipe, owner: Owner): Promise<void>;
 }
@@ -102,13 +103,15 @@ export class WorkspaceLinks {
             if (proof.done || proof.value.length !== 43) return;
             const grant = new TextDecoder().decode(proof.value);
             if (!/^[\w-]{43}$/.test(grant)) return;
-            const { session, expiresAt } = await this.#options.validate(grant);
-            if (!available() || !/^[\w-]{43}$/.test(session) ||
+            const admission = await this.#options.validate(grant);
+            const { session, expiresAt } = admission;
+            const site = admittedOrigin(origin, admission.origin);
+            if (!site || !available() || !/^[\w-]{43}$/.test(session) ||
                 !Number.isSafeInteger(expiresAt) || expiresAt <= store.now()) return;
             this.#sessions.set(stop, session);
             expiry = setTimeout(() => this.expire([session]), expiresAt - store.now());
             if (visitor.purpose === 'link') {
-                if (visitor.origin === origin) {
+                if (visitor.origin === site) {
                     await this.#pairing.receive(visitor, iterator);
                     await raw.closed;
                 }
@@ -118,7 +121,7 @@ export class WorkspaceLinks {
             const send = (frame: FrameFromHost) => pipe.send(encodeFrame(frame));
             const readingKey = toBase64Url(peerKey);
             const device = store.linkedDevices().find(item => item.readingKey === readingKey);
-            if (!device || device.origin !== origin || device.server !== origin || device.method?.kind === 'mac' ||
+            if (!device || device.origin !== site || device.server !== origin || device.method?.kind === 'mac' ||
                 !isSignedBy(device.sendingKey, connectBytes(hash), signature)) {
                 return await send({ type: 'bye', reason: 'removed' });
             }
@@ -129,7 +132,7 @@ export class WorkspaceLinks {
             const current = () => {
                 if (!available() || expiresAt <= store.now()) return;
                 const record = store.linkedDevice(deviceId);
-                if (record?.generation === generation && record.origin === origin) return record;
+                if (record?.generation === generation && record.origin === site) return record;
             };
             await send({ type: 'welcome', hostName: store.getHostState().hostName, deviceId,
                 deviceGeneration: generation, lock: this.#lock.state(device), approvals: false, paused: false, lockReading: true });

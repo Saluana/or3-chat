@@ -4,7 +4,7 @@ import { createError } from 'h3';
 import { withdrawStoredMac } from './runtime';
 import type { LinkOffer } from '../../packages/agent-link/src/contract/linking';
 import { makeRoute, readRoute } from '../../packages/agent-link/src/providers/iroh/route';
-import { validRemoteName, type EnrollmentRequest, type RemoteSettings, type RenewRequest } from '../../shared/remote-access/hosted';
+import { remoteLabel, validRemoteName, type EnrollmentRequest, type RemoteSettings, type RenewRequest } from '../../shared/remote-access/hosted';
 
 export const secret = () => randomBytes(32).toString('base64url');
 export const digest = (value: string) => createHash('sha256').update(value).digest('base64url');
@@ -27,9 +27,9 @@ export interface Binding {
     planEnd: number;
     endpoint: string | null;
 }
-type Approval = ({ kind: 'mac' } & EnrollmentRequest | { kind: 'device'; slug: string; revision: number; verifierHash: string }) &
+type Approval = ({ kind: 'mac' } & EnrollmentRequest | { kind: 'device'; slug: string; alias?: string; revision: number; verifierHash: string }) &
     { expiresAt: number; approvedBy?: string; approvedRevision?: number };
-interface Session { slug: string; revision: number; expiresAt: number }
+interface Session { slug: string; alias?: string; revision: number; expiresAt: number }
 interface RelayEntry extends Session {
     kind: 'host' | 'device';
     sessionKey?: string;
@@ -49,6 +49,9 @@ export class RemoteDirectory {
     private readonly sessions = new Map<string, Session>();
     private readonly relay = new Map<string, RelayEntry>();
     private readonly offers = new Map<string, LinkOffer>();
+    // Older Mac builds bind passkeys exclusively to the generated hostname.
+    private readonly legacyHosts = new Set<string>();
+    onDisableAddress?: (slug: string) => void;
     onWithdraw?: (slug: string) => void;
 
     constructor(
@@ -125,7 +128,7 @@ export class RemoteDirectory {
     setAddress(owner: string, name: string, enabled: boolean, now: number) {
         this.requirePaid(owner, now);
         // Recheck under the write lock. Disabled or retired links must never point to someone else.
-        return this.db.transaction(() => {
+        const settings = this.db.transaction(() => {
             const row = this.checkName(owner, name);
             if (!enabled && (!row || !this.address(row.slug))) throw conflict();
             const slug = row?.slug ?? this.reserveBinding(owner);
@@ -133,6 +136,19 @@ export class RemoteDirectory {
                 ON CONFLICT(slug) DO UPDATE SET enabled=excluded.enabled`).run(name, slug, Number(enabled));
             return this.settings(owner, now);
         }).immediate();
+        if (!enabled) {
+            for (const [key, session] of this.sessions) if (session.alias === name) this.endSession(key);
+            for (const [key, item] of this.approvals) if (item.kind === 'device' && item.alias === name) this.approvals.delete(key);
+            this.onDisableAddress?.(this.byOwner(owner)!.slug);
+        }
+        return settings;
+    }
+    resolveHost(host: string, now: number): { slug: string; alias?: string; legacy?: boolean } | undefined {
+        const name = remoteLabel(host, this.cloudOrigin);
+        if (!name) return;
+        if (name.startsWith('m-')) return this.reserved(name) ? { slug: name } : undefined;
+        const slug = this.addressTarget(name, now);
+        if (slug) return { slug, alias: name, legacy: this.legacyHosts.has(slug) };
     }
     addressTarget(name: string, now: number) {
         if (!validRemoteName(name)) return;
@@ -141,7 +157,7 @@ export class RemoteDirectory {
             .get(name, now) as Pick<Binding, 'slug' | 'owner'> | undefined;
         if (!row) return;
         const end = this.paidUntil(row.owner, now);
-        if (Number.isSafeInteger(end) && end > now) return this.origin(row.slug);
+        if (Number.isSafeInteger(end) && end > now) return row.slug;
     }
     private requirePaid(owner: string, now: number) {
         const end = this.paidUntil(owner, now);
@@ -153,7 +169,8 @@ export class RemoteDirectory {
         return end;
     }
 
-    start(input: EnrollmentRequest | { slug: string; verifierHash: string }, now: number) {
+    start(input: EnrollmentRequest | { slug: string; alias?: string; verifierHash: string }, now: number) {
+        if ('slug' in input && input.alias && this.addressTarget(input.alias, now) !== input.slug) throw denied();
         prune(this.approvals, now);
         const expiresAt = now + APPROVAL;
         const requestId = secret();
@@ -175,8 +192,9 @@ export class RemoteDirectory {
         this.requirePaid(owner, now);
         if (item.kind === 'device') {
             const host = this.active(item.slug, now);
-            if (host.owner !== owner || host.revision !== item.revision) throw denied();
-            return { kind: item.kind, origin: this.origin(item.slug) };
+            if (host.owner !== owner || host.revision !== item.revision ||
+                (item.alias && this.addressTarget(item.alias, now) !== item.slug)) throw denied();
+            return { kind: item.kind, origin: this.origin(item.alias ?? item.slug) };
         }
         const old = this.byOwner(owner);
         if (old?.installationId && (old.installationId !== item.installationId || old.hostKey !== item.hostKey)) throw conflict();
@@ -187,12 +205,12 @@ export class RemoteDirectory {
         const item = this.request(requestId, now);
         item.approvedBy = owner;
         item.approvedRevision = this.byOwner(owner)?.revision ?? 0;
-        return item.kind === 'device' ? { approved: true, returnUrl: this.origin(item.slug) + '/#device=' + requestId }
+        return item.kind === 'device' ? { approved: true, returnUrl: this.origin(item.alias ?? item.slug) + '/#device=' + requestId }
             : { approved: true };
     }
-    exchange(requestId: string, verifier: string, slug: string | null, now: number) {
+    exchange(requestId: string, verifier: string, slug: string | null, now: number, alias?: string) {
         const item = this.request(requestId, now);
-        if (digest(verifier) !== item.verifierHash || (item.kind === 'device' ? item.slug !== slug : slug !== null)) throw denied();
+        if (digest(verifier) !== item.verifierHash || (item.kind === 'device' ? item.slug !== slug || item.alias !== alias : slug !== null)) throw denied();
         const owner = item.approvedBy;
         if (!owner) return { pending: true } as const;
         this.approvals.delete(digest(requestId));
@@ -202,7 +220,7 @@ export class RemoteDirectory {
             if (host.owner !== owner || host.revision !== item.revision) throw denied();
             prune(this.sessions, now);
             const cookie = secret();
-            this.sessions.set(digest(cookie), { slug: item.slug, revision: item.revision, expiresAt: now + SESSION });
+            this.sessions.set(digest(cookie), { slug: item.slug, alias, revision: item.revision, expiresAt: now + SESSION });
             return { pending: false, cookie } as const;
         }
         const credential = secret();
@@ -227,6 +245,7 @@ export class RemoteDirectory {
     private drop(slug: string) {
         for (const [id, reg] of this.relay) if (reg.slug === slug) this.relay.delete(id);
         for (const [id, session] of this.sessions) if (session.slug === slug) this.sessions.delete(id);
+        this.legacyHosts.delete(slug);
         this.offers.delete(slug);
         this.onWithdraw?.(slug);
     }
@@ -289,7 +308,8 @@ export class RemoteDirectory {
                 entry.proof?.hash !== hash || entry.proof.expiresAt <= now) continue;
             delete entry.proof;
             const session = this.activeSession(entry.sessionKey, row, now);
-            if (session) return { session: entry.sessionKey, expiresAt: session.expiresAt };
+            if (session) return { session: entry.sessionKey, expiresAt: session.expiresAt,
+                ...(session.alias && { origin: this.origin(session.alias) }) };
         }
         throw denied();
     }
@@ -301,7 +321,7 @@ export class RemoteDirectory {
             (reg.kind === 'host' || row.expiresAt > now) && this.paidUntil(row.owner, now) > now;
     }
 
-    renew(row: Binding, request: RenewRequest, relayUrl: string, now: number) {
+    renew(row: Binding, request: RenewRequest, relayUrl: string, now: number, nativeAddress = false) {
         if (request.mode === 'shared' && !this.shared) throw denied();
         if (request.sharingGeneration < row.sharingGeneration ||
             (request.mode !== row.mode && request.sharingGeneration === row.sharingGeneration)) throw conflict();
@@ -318,6 +338,8 @@ export class RemoteDirectory {
             planEnd=?, expiresAt=? WHERE slug=? AND revision=? AND sharingGeneration=? AND mode=?`)
             .run(request.mode, request.sharingGeneration, endpoint, row.planEnd, expiresAt, row.slug, row.revision, row.sharingGeneration, row.mode);
         if (!result.changes) throw conflict();
+        if (nativeAddress) this.legacyHosts.delete(row.slug);
+        else this.legacyHosts.add(row.slug);
         if (request.mode !== row.mode || request.sharingGeneration !== row.sharingGeneration) this.onWithdraw?.(row.slug);
         if (request.offer && request.offer.endsAt > now) this.offers.set(row.slug, request.offer);
         else this.offers.delete(row.slug);
@@ -326,16 +348,20 @@ export class RemoteDirectory {
         return { origin: this.origin(row.slug), addressName: address?.enabled ? address.name : undefined,
             revision: row.revision, relayUrl, expiresAt, sharedAvailable: this.shared, expiredSessions };
     }
-    device(cookie: string, slug: string, now: number) {
+    device(cookie: string, slug: string, now: number, alias?: string) {
         const session = this.sessions.get(digest(cookie));
-        if (!session || session.expiresAt <= now || session.slug !== slug) throw denied();
+        if (!session || session.expiresAt <= now || session.slug !== slug || session.alias !== alias) throw denied();
         const row = this.active(slug, now);
         if (session.revision !== row.revision) throw denied();
         const offer = this.offers.get(slug);
         return { row, offer: offer && offer.endsAt > now ? offer : undefined };
     }
-    logout(cookie: string) {
+    logout(cookie: string, slug: string, alias?: string) {
         const key = digest(cookie);
+        const session = this.sessions.get(key);
+        if (session?.slug === slug && session.alias === alias) this.endSession(key);
+    }
+    private endSession(key: string) {
         if (!this.sessions.delete(key)) return;
         for (const [id, entry] of this.relay) if (entry.sessionKey === key) this.relay.delete(id);
     }

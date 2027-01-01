@@ -13,7 +13,7 @@ export function appContentPolicy(connect: readonly string[] = [], remoteOrigin?:
     // calls, from sending chat data to ordinary Cloud APIs or directly to model providers.
     let sources = ["'self'", 'https://openrouter.ai', ...allowed];
     if (remoteOrigin !== undefined) {
-        if (!/^https:\/\/m-[0-9a-f]{12}\.[a-z0-9.-]+$/.test(remoteOrigin)) throw new Error('Invalid workspace origin');
+        if (!/^https:\/\/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.[a-z0-9.-]+$/.test(remoteOrigin)) throw new Error('Invalid workspace origin');
         const guest = remoteOrigin.replace(/^https:/, 'wss:') + '/remote-access/guest';
         sources = [remoteOrigin + '/_nuxt/', remoteOrigin + '/api/remote-access/', guest, 'blob:', 'data:',
             ...allowed.filter(url => url.startsWith('wss://'))];

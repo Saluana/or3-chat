@@ -83,7 +83,7 @@ OR3 generates your address automatically. To choose a name, open **Settings → 
 
 Enter 3–32 letters or digits, with optional single hyphens between them. Check the full address and choose **Claim address**. Each account gets one name. Use **Copy link** for the active custom address or the copy button beside the original address. Both addresses open the same workspace. **Use automatic address** turns the custom link off and keeps the name reserved for you. You can turn it back on later. Staging and production have separate names.
 
-The custom link opens your generated address in the browser. Your existing links, paired devices and privacy settings stay the same. Once connected, you can copy the new link immediately on the web. The Mac’s QR code and **Copy remote link** update within two minutes while connected.
+The custom address stays in the browser while you work. Each address has its own sign-in and device pairing. Pair once on the new address or use your original link to keep using an existing pairing. Turning off the custom address leaves the original address and its pairings in place. Older Mac builds forward to the original address until updated. Once connected, you can copy the new link immediately on the web. The Mac’s QR code and **Copy remote link** update within two minutes while connected.
 
 After **Allow**, the Mac shows pairing progress until your device appears under **Your devices**. On refresh, OR3 reconnects to your Mac in the background before showing your chats. A thin progress bar appears if it takes a moment. If the first page takes a while after unlocking, choose **Reload workspace** when it appears. You can keep the pairing.
 

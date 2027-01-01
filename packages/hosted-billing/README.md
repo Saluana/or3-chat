@@ -53,15 +53,16 @@ and a trusted HTTPS edge. Preserve Host and overwrite forwarded host, protocol
 and client address. Serve generated and custom subdomains only through this edge. Route
 the relay and existing service names first and keep cloud cookies host-only.
 Use wildcard TLS and DNS. Reserve any new service names in `validRemoteName`
-before routing them. The directory rejects unknown names and only redirects
-GET and HEAD workspace pages to the generated origin. APIs and WebSockets
-stay on the generated origin.
+before routing them. The directory rejects unknown names and resolves an enabled custom name to the
+same permanent binding as the generated address. Pairing, passkeys, browser
+sessions and guest connections stay specific to the requested origin. Older Macs
+that renew without `x-or3-custom-origin: 1` retain the page redirect until updated.
 
 A paid account can reserve one name in Account settings, even before enrollment.
 The billing database stores it in `remote_mac_addresses` against the permanent
 binding slug. Claims never issue credentials. Switching to the automatic address
-disables the redirect and keeps the name reserved. Disconnects and expired
-plans stop forwarding. Retired links are never assigned to a different account.
+disables the custom origin and keeps the name reserved. Disconnects and expired
+plans stop custom access. Retired links are never assigned to a different account.
 
 The directory uses the billing database and checks for paid access or renewal
 grace. Pending approvals, device sessions and relay admissions are in memory.

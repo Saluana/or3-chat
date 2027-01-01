@@ -1,5 +1,5 @@
 import { useRuntimeConfig } from '#imports';
-import { remoteSlug } from '~~/shared/remote-access/hosted';
+import { remoteLabel } from '~~/shared/remote-access/hosted';
 import { workspaceChannel, type WorkspaceOp, type WorkspaceHints } from '~~/shared/remote-access/workspace';
 import type { MessagePipe } from '../../packages/agent-link/src/contract/provider';
 
@@ -14,9 +14,9 @@ export function isRemoteAccess(): boolean {
     if (typeof window === 'undefined') return false;
     if (remote) return true;
     const hostname = (window.location as Partial<Location> | undefined)?.hostname;
-    if (!hostname?.startsWith('m-')) return false;
+    if (!hostname?.includes('.')) return false;
     const origin: unknown = useRuntimeConfig().public.remoteAccessOrigin;
-    return remote = !!remoteSlug(hostname, String(origin ?? ''));
+    return remote = !!remoteLabel(hostname, String(origin ?? ''));
 }
 
 /** The phone can be online while the Mac is asleep or still verifying the workspace. */

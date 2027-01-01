@@ -1,6 +1,6 @@
 import { defineEventHandler, getCookie, sendRedirect, setResponseHeader, getHeader, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
-import { remoteSlug } from '../../shared/remote-access/hosted';
+import type { RemoteDirectory } from './directory';
 import { getProxyRequestHost, getProxyRequestProtocol, normalizeProxyTrustConfig } from '../utils/net/request-identity';
 import { remoteDirectory } from './runtime';
 import { missing } from './directory';
@@ -14,12 +14,12 @@ function checkedHost(event: H3Event) {
     return host;
 }
 
-export function remoteHost(event: H3Event, cloudOrigin: string) {
+export function remoteHost(event: H3Event, directory: RemoteDirectory) {
     const host = checkedHost(event);
-    if ('https://' + host === cloudOrigin) return null;
-    const slug = remoteSlug(host, cloudOrigin);
-    if (!slug) throw missing();
-    return slug;
+    if ('https://' + host === directory.cloudOrigin) return null;
+    const target = directory.resolveHost(host, Date.now());
+    if (!target || target.legacy) throw missing();
+    return target;
 }
 
 const tenantApi = /^\/api\/remote-access\/(?:bootstrap|device(?:\/(?:admit|exchange|logout|start))?)$/;
@@ -56,15 +56,14 @@ export function guardTenant(origin: string) {
         const hostname = checkedHost(event);
         const directory = remoteDirectory();
         if (!purpose || !hostname.endsWith(suffix) || !directory || directory.cloudOrigin !== origin) throw missing();
-        const slug = remoteSlug(hostname, origin);
-        if (!slug) {
-            // Aliases only forward safe page navigations. Sessions, APIs and pairing stay on one origin.
-            const target = purpose === 'shell' && directory.addressTarget(hostname.slice(0, -suffix.length), Date.now());
-            if (!target) throw missing();
-            return sendRedirect(event, target + path, 302);
+        const target = directory.resolveHost(hostname, Date.now());
+        if (!target) throw missing();
+        if (target.legacy) {
+            // Keep old Mac builds usable until they can bind passkeys to the custom host.
+            if (purpose !== 'shell') throw missing();
+            return sendRedirect(event, directory.origin(target.slug) + path, 302);
         }
-        if (!directory.reserved(slug)) throw missing();
         if (purpose === 'api') event.context.remoteAccessCookie = cookie;
-        if (purpose === 'shell') event.context.remoteAccessShell = 'https://' + slug + suffix;
+        if (purpose === 'shell') event.context.remoteAccessShell = 'https://' + hostname;
     });
 }
