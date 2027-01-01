@@ -175,6 +175,9 @@ Use the paperclip or drag a file onto the composer to add a thumbnail. Choose
 **×** to remove it from the draft. The saved file remains in Files. Type **@**
 and choose a document to reference it inline. Both methods send a file reference.
 While files import, Send stays disabled and pressing Enter keeps the draft in place.
+If OR3 can’t read a referenced file, it keeps the draft or pauses the queued
+message. Restore or reattach the file, then send again. For a workflow that
+can’t read attached files, use a regular chat or remove the file.
 Open the warning icon beside Send for upload errors and model compatibility help.
 
 **Ask in chat** checks for the

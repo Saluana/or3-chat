@@ -23,6 +23,16 @@ describe('confirmClientSignedOut', () => {
         vi.useRealTimers();
     });
 
+    it('keeps a replacement registration when an older plugin disposes the same resolver', async () => {
+        const resolver = () => ({ ready: true, authenticated: false });
+        const old = registerClientAuthStatusResolver(resolver);
+        const current = registerClientAuthStatusResolver(resolver);
+        old();
+        await expect(confirmClientSignedOut({ confirmMs: 0 })).resolves.toBe(true);
+        current();
+        await expect(confirmClientSignedOut({ confirmMs: 0 })).resolves.toBe(false);
+    });
+
     it('returns false when auth status is not ready', async () => {
         registerClientAuthStatusResolver(() => ({
             ready: false,

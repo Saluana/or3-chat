@@ -70,7 +70,7 @@
                 <strong class="font-semibold">This can’t be undone.</strong>
                 You’ll lose access immediately. Your OR3 account and all personal workspaces will be permanently deleted.
             </p>
-            <UFormField v-if="review.providerId === 'basic-auth'" label="Current password" name="current-password">
+            <UFormField v-if="review.providerId !== 'clerk'" label="Current password" name="current-password">
                 <UInput v-model="password" type="password" class="w-full" aria-label="Current password" required
                     autocomplete="current-password" :maxlength="512" :disabled="busy" />
             </UFormField>
@@ -100,7 +100,7 @@ import { parseAccountReceipt, rememberAccountReceipt, useAccountReceipt } from '
 type Review = {
     confirmation: string;
     expiresAt: number;
-    providerId: 'clerk' | 'basic-auth';
+    providerId: 'clerk' | 'basic-auth' | 'supabase';
     personalCount: number;
     sharedCount: number;
     membershipCount: number;
@@ -226,7 +226,7 @@ async function preview() {
     try {
         const value = await request<Review>('preview', {});
         if (!current()) return;
-        if (!value?.confirmation || !['basic-auth', 'clerk'].includes(value.providerId) ||
+        if (!value?.confirmation || !['basic-auth', 'clerk', 'supabase'].includes(value.providerId) ||
             ![value.personalCount, value.sharedCount, value.membershipCount].every(n => Number.isSafeInteger(n) && n >= 0) ||
             !Number.isSafeInteger(value.expiresAt) || typeof value.billingEnabled !== 'boolean') throw new Error();
         if (value.expiresAt <= Date.now()) return expire();
@@ -248,7 +248,7 @@ async function submit() {
     try {
         const result = parseAccountReceipt(await request<unknown>('confirm', {
             confirmation: value.confirmation, phrase: exactPhrase,
-            ...(value.providerId === 'basic-auth' ? { reauth: password.value } : {}),
+            ...(value.providerId !== 'clerk' ? { reauth: password.value } : {}),
         }));
         // The dashboard may have been dismissed while the server committed.
         // Keep a confirmed receipt for this account even if its form is gone.

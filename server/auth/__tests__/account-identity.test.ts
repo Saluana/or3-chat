@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testRuntimeConfig } from '../../../tests/setup';
+import { registerAccountIdentityAdapter } from '../account-identity-adapter';
 import { accountIdentityBinding, eraseAccountIdentity, verifyAccountDeletion } from '../account-identity';
 
 const evidence = vi.hoisted(() => vi.fn());
@@ -141,4 +142,29 @@ describe('dedicated Clerk instance', () => {
         for (const [url] of backend.mock.calls) expect(url).toBe('https://api.clerk.com/v1/users/user_Test');
         expect(backend.mock.calls.filter(([, init]) => init.method === 'DELETE')).toHaveLength(2);
     });
+});
+
+it('binds an installed password provider to the verified subject and the original deployment', async () => {
+    const subject = { ...basic, providerId: 'supabase' };
+    provider(subject, {});
+    expect(() => accountIdentityBinding(subject.providerId)).toThrow();
+    const verify = vi.fn().mockResolvedValue(false);
+    const erase = vi.fn();
+    const binding = vi.fn().mockReturnValue('project-one');
+    const dispose = registerAccountIdentityAdapter(subject.providerId, { verify, erase, binding });
+    try {
+        const job = { ...subject, identityBinding: accountIdentityBinding(subject.providerId) };
+        await expect(verifyAccountDeletion(event, subject)).rejects.toMatchObject({ statusCode: 403 });
+        expect(verify).not.toHaveBeenCalled();
+        await expect(verifyAccountDeletion(event, subject, 'wrong')).rejects.toMatchObject({ statusCode: 403 });
+        verify.mockResolvedValue(true);
+        await verifyAccountDeletion(event, subject, 'current');
+        expect(verify).toHaveBeenLastCalledWith(expect.objectContaining({ user: { id: subject.providerUserId } }), 'current');
+        binding.mockReturnValue('project-two');
+        await expect(eraseAccountIdentity(job)).rejects.toMatchObject({ statusCode: 503 });
+        expect(erase).not.toHaveBeenCalled();
+        binding.mockReturnValue('project-one');
+        await eraseAccountIdentity(job);
+        expect(erase).toHaveBeenCalledExactlyOnceWith(subject.providerUserId);
+    } finally { dispose(); }
 });

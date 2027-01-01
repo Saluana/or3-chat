@@ -110,6 +110,7 @@
 
                     <!-- Content -->
                     <section
+                        ref="stepContent"
                         class="wizard-content space-y-5 rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[var(--md-surface)] p-6 shadow-sm"
                     >
                         <component
@@ -131,6 +132,14 @@
                             @apply-only="onApplyOnly"
                             @deploy="onDeploy"
                         />
+
+                        <p
+                            v-if="!isReviewStep && stepSaveMessage"
+                            role="alert"
+                            class="text-sm text-[var(--md-error)]"
+                        >
+                            {{ stepSaveMessage }}
+                        </p>
 
                         <div
                             v-if="!isReviewStep"
@@ -176,7 +185,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import type { WizardAnswers } from '~~/shared/cloud/wizard/types';
 import { useWizardSession } from '~/wizard/composables/useWizardSession';
 import WizardStepBranding from '~/wizard/components/WizardStepBranding.vue';
@@ -197,6 +206,7 @@ const {
     validationErrors,
     validationWarnings,
     statusMessage,
+    stepSaveMessage,
     deployResponse,
     connectionResult,
     session,
@@ -278,12 +288,21 @@ function onGenerateSecret(key: keyof WizardAnswers): void {
     generateSecureKey(key);
 }
 
+const stepContent = ref<HTMLElement | null>(null);
+
+async function focusInvalidField(navigation: Promise<boolean>): Promise<void> {
+    if (await navigation || !invalidStepIds.value.includes(currentStepId.value)) return;
+    // Wait for the error description and its aria-describedby link to render.
+    await nextTick();
+    stepContent.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+}
+
 function onGoToStep(stepId: string): void {
-    void goToStep(stepId);
+    void focusInvalidField(goToStep(stepId));
 }
 
 function onGoNext(): void {
-    void goToNextStep();
+    void focusInvalidField(goToNextStep());
 }
 
 function onGoPrevious(): void {

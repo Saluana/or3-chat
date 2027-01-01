@@ -26,8 +26,10 @@
  * @see writeEnvFileDetailed for the underlying env file writer
  * @see renderProviderModulesFile for the generated file format
  */
-import { writeFile, rename, rm, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, rename, rm, mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { parse } from 'dotenv';
+import { providerEndpoint } from '../local-provider-config';
 import { providerMetadataSchema, PROVIDER_METADATA_FILENAME } from '../provider-metadata';
 import { resolve } from 'node:path';
 import { writeEnvFileDetailed } from '../../../server/admin/config/env-file';
@@ -133,6 +135,29 @@ export async function applyAnswers(
 
     const dryRun = options.dryRun ?? answers.dryRun;
     const envUpdates = deriveWizardOwnedEnvUpdates(validation.derived.env);
+    // Compare against the same settings revision the writer will replace.
+    // Erasure can still be running after intake stops or Storage changes.
+    const expectedContent = await readFile(resolve(answers.instanceDir, answers.envFile), 'utf8').catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+        throw error;
+    });
+    const current = parse(expectedContent);
+    // Setup has no invitation-key rotation control. Respect even a key
+    // installed after the session opened, including during a dry run.
+    if (current.OR3_AUTH_INVITE_TOKEN_SECRET?.trim()) delete envUpdates.OR3_AUTH_INVITE_TOKEN_SECRET;
+    const previous = providerEndpoint(current.OR3_SUPABASE_URL, 'api', current.OR3_SUPABASE_CONNECTION?.trim() || 'local');
+    const next = providerEndpoint(answers.supabaseUrl, 'api', answers.supabaseConnection?.trim() || 'local');
+    const sameProject = previous && previous.origin === next?.origin;
+    const serviceKey = envUpdates.OR3_SUPABASE_SERVICE_ROLE_KEY?.trim();
+    if (current.OR3_ACCOUNT_DELETION_DEDICATED_SUPABASE === 'true') {
+        if (!answers.ssrAuthEnabled || answers.authProvider !== 'supabase' || !sameProject) {
+            throw new Error('Finish pending account deletions and update the dedicated Supabase configuration before changing projects or sign-in providers.');
+        }
+        if (!serviceKey) delete envUpdates.OR3_SUPABASE_SERVICE_ROLE_KEY;
+    }
+    if (serviceKey && !sameProject && serviceKey === current.OR3_SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+        throw new Error('Enter the service role key for the new project before changing Supabase Storage.');
+    }
     const localDevConvexEnvLocalUpdates = deriveLocalDevConvexEnvLocalUpdates(answers);
     const providerModuleFilePath = getProviderModuleFilePath(answers.instanceDir);
     const backupFiles: string[] = [];
@@ -148,6 +173,7 @@ export async function applyAnswers(
     if (!dryRun) {
         await mkdir(answers.instanceDir, { recursive: true });
         const envWrite = await writeEnvFileDetailed(envUpdates, {
+            expectedContent,
             instanceDir: answers.instanceDir,
             envFile: answers.envFile,
             createBackup: options.createBackup ?? !answers.skipWriteBackup,

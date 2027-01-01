@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { spawn as crossSpawn } from 'cross-spawn';
@@ -72,6 +72,42 @@ describe('wizard deployment provider contracts', () => {
         const answers = createDefaultAnswers({ instanceDir });
         const plan = { ...createDependencyInstallPlan(answers), packages: ['or3-provider-fs'] };
         await executeDependencyInstallPlan(answers, plan, { enabled: true, packageManager: 'bun' });
+        expect(crossSpawn).not.toHaveBeenCalled();
+    });
+
+    it('masks credentials on validation failure and successful save without altering the written file', async () => {
+        const api = useWebWizardApi();
+        const session = await api.createSession({
+            instanceDir, wizardMode: 'custom', deploymentTarget: 'configure-only',
+        });
+        const name = 'or3-provider-supabase';
+        await mkdir(resolve(root, name, 'dist'), { recursive: true });
+        await writeFile(resolve(root, name, 'package.json'), JSON.stringify({
+            name, exports: { './nuxt': { import: './dist/module.mjs' } },
+        }));
+        await writeFile(resolve(root, name, 'dist/module.mjs'), 'export default {}');
+        await api.submitAnswers(session.id, {
+            ssrAuthEnabled: true, authProvider: 'supabase', syncProvider: 'postgresql',
+            storageEnabled: true, storageProvider: 'supabase',
+            postgresDatabaseUrl: 'postgresql://postgres:mock-db@127.0.0.1:58372/postgres',
+            supabaseUrl: 'http://127.0.0.1:58371', supabaseAnonKey: 'mock-anon',
+            supabaseServiceRoleKey: 'mock-service', adminUsername: 'admin', adminPassword: 'mock-admin',
+        });
+        const failed = await runWizardDeploy(session.id, { skipDeploy: true });
+        expect(failed.ok).toBe(false);
+        expect(JSON.stringify(failed)).not.toContain('mock-');
+
+        await api.submitAnswers(session.id, { supabaseBucket: 'private-files' });
+        const saved = await runWizardDeploy(session.id, { skipDeploy: true });
+        expect(saved.validation.errors).toEqual([]);
+        expect(JSON.stringify(saved)).not.toContain('mock-');
+        expect(saved.applyResult?.envUpdates).toMatchObject({
+            OR3_POSTGRES_DATABASE_URL: '<redacted>', OR3_SUPABASE_SERVICE_ROLE_KEY: '<redacted>',
+            OR3_SUPABASE_BUCKET: 'private-files', OR3_STORAGE_FS_TOKEN_SECRET: null,
+        });
+        const file = await readFile(resolve(instanceDir, '.env'), 'utf8');
+        expect(file).toContain('mock-db');
+        expect(file).toContain('mock-service');
         expect(crossSpawn).not.toHaveBeenCalled();
     });
 

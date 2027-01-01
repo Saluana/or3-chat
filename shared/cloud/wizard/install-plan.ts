@@ -30,7 +30,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { getProviderDescriptor } from './catalog';
-import { resolveEffectiveConnectProvider } from './connect-provider';
+import { SUPABASE_PACKAGE, SUPABASE_VERSION, wizardProviderSelections } from '../provider-compatibility';
 import { usesSqliteProvider } from './provider-usage';
 import { QUALIFIED_PROVIDER_VERSIONS } from './provider-versions';
 import {
@@ -91,6 +91,26 @@ function resolveProviderLocalInstallSpec(
     instanceDir: string
 ): string | null {
     if (!packageName.startsWith('or3-provider-')) return null;
+    // Prefer the immediate development checkout when present. A broken
+    // checkout must not silently switch the user's source to npm.
+    if (packageName === SUPABASE_PACKAGE) {
+        const root = resolve(instanceDir, '..', packageName);
+        if (!existsSync(root)) return null;
+        const manifest = resolve(root, 'package.json');
+        const entry = './dist/module.mjs';
+        const local = existsSync(manifest)
+            ? JSON.parse(readFileSync(manifest, 'utf8')) as {
+                name?: string;
+                exports?: { './nuxt'?: { import?: string } };
+            }
+            : undefined;
+        if (local?.name !== packageName || local.exports?.['./nuxt']?.import !== entry ||
+            !existsSync(resolve(root, entry))) {
+            throw new Error(`Build the local sibling ${packageName} with bun run build before setup.`);
+        }
+        return `file:../${packageName}`;
+    }
+
     let cursor = instanceDir;
     let localProviderDir: string | null = null;
 
@@ -127,6 +147,7 @@ function resolveInstallSpecs(
                 instanceDir
             );
             if (localSpec) return localSpec;
+            if (packageName === SUPABASE_PACKAGE) return `${packageName}@${SUPABASE_VERSION}`;
             const qualifiedVersion = QUALIFIED_PROVIDER_VERSIONS[packageName];
             return qualifiedVersion
                 ? `${packageName}@${qualifiedVersion}`
@@ -245,48 +266,14 @@ export function createDependencyInstallPlan(
     const reasons: Record<string, string[]> = {};
 
     if (answers.ssrAuthEnabled) {
-        const authProvider = getProviderDescriptor('auth', answers.authProvider);
-        authProvider?.dependencies.forEach((dependency) => {
-            packageSet.add(dependency.packageName);
-            addReason(reasons, dependency.packageName, dependency.reason);
-        });
-
-        const syncProvider = getProviderDescriptor('sync', answers.syncProvider);
-        syncProvider?.dependencies.forEach((dependency) => {
-            packageSet.add(dependency.packageName);
-            addReason(reasons, dependency.packageName, dependency.reason);
-        });
-
-        if (answers.storageEnabled) {
-            const storageProvider = getProviderDescriptor('storage', answers.storageProvider);
-            storageProvider?.dependencies.forEach((dependency) => {
-                packageSet.add(dependency.packageName);
-                addReason(reasons, dependency.packageName, dependency.reason);
-            });
-        }
-
-        if (answers.connectEnabled) {
-            const connectProviderId = resolveEffectiveConnectProvider(answers);
-            const connectProvider = getProviderDescriptor(
-                'sync',
-                connectProviderId
-            );
-            connectProvider?.dependencies.forEach((dependency) => {
-                packageSet.add(dependency.packageName);
-                addReason(
-                    reasons,
-                    dependency.packageName,
-                    `OR3 Connect persistence: ${dependency.reason}`
-                );
-            });
-        }
-
-        if (answers.limitsEnabled && answers.limitsStorageProvider) {
-            const limitsProvider = getProviderDescriptor('sync', answers.limitsStorageProvider);
-            limitsProvider?.dependencies.forEach((dependency) => {
-                packageSet.add(dependency.packageName);
-                addReason(reasons, dependency.packageName, `Rate limits: ${dependency.reason}`);
-            });
+        for (const { role, id, setting } of wizardProviderSelections(answers)) {
+            const provider = getProviderDescriptor(role, id);
+            const prefix = setting === 'connect.provider' ? 'OR3 Connect persistence: '
+                : setting === 'limits.storageProvider' ? 'Rate limits: ' : '';
+            for (const { packageName, reason } of provider?.dependencies ?? []) {
+                packageSet.add(packageName);
+                addReason(reasons, packageName, prefix + reason);
+            }
         }
 
         const usesSqlite = usesSqliteProvider(answers);

@@ -178,6 +178,10 @@ A reply with text offers **Continue** to append to the same message, including
 after reload. Another cutoff keeps the action available. A normal completion
 clears the notice. Filtered replies and empty output offer no Continue action.
 
+Continue includes saved tool results for the selected answer. For older chats
+where a result links to the user turn, OR3 checks that the result follows
+the answer in the same thread and matches one of its tool calls.
+
 When a provider starts a continuation with `>>`, Continue preserves repeated
 digits, syllables and leading spaces. For example, `bana` followed by `>>na`
 becomes `banana`, and `go` followed by `>> go` becomes `go go`. Continue still

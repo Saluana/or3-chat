@@ -611,11 +611,13 @@ describe('continue/retry regressions', () => {
         const rows = [
             { id: 'u1', role: 'user', thread_id: 't1', index: 1, content: 'Rate the chapters', data: { ...revision, content: 'Rate the chapters' }, deleted: false, clock: 1 },
             { id: 'a1', role: 'assistant', thread_id: 't1', index: 2, content: 'Reading chapter one', deleted: false, clock: 1,
-                data: { ...revision, content: 'Reading chapter one', tool_calls: [
+                data: { ...revision, parent_turn_id: 'u1', turn_id: 'turn1', content: 'Reading chapter one', tool_calls: [
                     { id: 'c1', name: 'workspace_read', args: '{"item":{"kind":"document","id":"d1"}}', status: 'complete', result: 'Chapter one text', text_offset: 19 },
                     { id: 'c2', name: 'workspace_read', args: '{"item":{"kind":"document","id":"d2"}}', status: 'loading' },
                     { id: 'c3', name: 'workspace_read', args: '{}', status: 'complete' },
                     { id: 'c4', name: 'workspace_read', args: '{}', status: 'complete' },
+                    { id: 'c5', name: 'workspace_read', args: '{}', status: 'complete' },
+                    { id: 'c6', args: '{}' },
                 ] } },
             { id: 'r1', role: 'tool', thread_id: 't1', index: 3, content: 'Chapter one text', deleted: false, clock: 1,
                 data: { tool_call_id: 'c1', tool_name: 'workspace_read', parent_assistant_id: 'a1' } },
@@ -623,9 +625,17 @@ describe('continue/retry regressions', () => {
                 data: { tool_call_id: 'c3', tool_name: 'workspace_read' } },
             { id: 'r4', role: 'tool', thread_id: 't1', index: 5, content: 'Legacy link',
                 data: { tool_call_id: 'c4', tool_name: 'workspace_read', parent_turn_id: 'a1' } },
-            { id: 'later', role: 'user', thread_id: 't1', index: 6, content: 'Future question' },
-            { id: 'other', role: 'tool', thread_id: 't1', index: 7, content: 'Unrelated',
+            { id: 'r5', role: 'tool', thread_id: 't1', index: 6, content: 'User turn link',
+                data: { tool_call_id: 'c5', tool_name: 'workspace_read', parent_turn_id: 'u1' } },
+            { id: 'r6', role: 'tool', thread_id: 't1', index: 7, content: 'Saved name and result',
+                data: { tool_call_id: 'c6', tool_name: 'workspace_read', parent_turn_id: 'turn1' } },
+            { id: 'wrong-answer', role: 'tool', thread_id: 't1', index: 8, content: 'Different assistant',
+                data: { tool_call_id: 'c2', tool_name: 'workspace_read', parent_turn_id: 'u1', parent_assistant_id: 'other-a' } },
+            { id: 'later', role: 'user', thread_id: 't1', index: 9, content: 'Future question' },
+            { id: 'other', role: 'tool', thread_id: 't1', index: 10, content: 'Unrelated',
                 data: { tool_call_id: 'c2', tool_name: 'workspace_read' } },
+            { id: 'late', role: 'tool', thread_id: 't1', index: 11, content: 'Nonadjacent',
+                data: { tool_call_id: 'c2', tool_name: 'workspace_read', parent_turn_id: 'u1' } },
             { id: 'archived-u', role: 'user', thread_id: 't1', index: -2, deleted: false, clock: 1, data: {
                 ...revision, answer_revision_id: 'archived-u', content: 'Rate the chapters',
             } },
@@ -661,7 +671,9 @@ describe('continue/retry regressions', () => {
         expect(history.find(row => row.tool_call_id === 'c2')?.content).toContain('TOOL_OUTCOME_UNRESOLVED');
         expect(history.find(row => row.tool_call_id === 'c3')?.content).toBe('Adjacent result');
         expect(history.find(row => row.tool_call_id === 'c4')?.content).toBe('Legacy link');
-        expect(calls).toEqual(['c1', 'c2', 'c3', 'c4']);
+        expect(history.find(row => row.tool_call_id === 'c5')?.content).toBe('User turn link');
+        expect(history.find(row => row.tool_call_id === 'c6')?.content).toBe('Saved name and result');
+        expect(calls).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
         expect(outputs).toEqual(calls);
     });
 

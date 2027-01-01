@@ -1,5 +1,7 @@
 import { filterTurnCatalog } from '~/core/hooks/workspace-actions';
 import { workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { getFileMentionPreparer } from '~/utils/chat/mention-filter-identity';
+import { collectMentions } from '~/utils/chat/mention-references';
 import { prepareUploadHints } from '~/utils/chat/upload-hints';
 import { mediaAttachmentPlan, retryMediaFiles } from '~/utils/or-media/composer';
 import { hasMediaGeneration } from '~~/shared/or-media/types';
@@ -584,6 +586,19 @@ export function createTurnPreparation(ports: {
             && composerPart?.type === 'text' && composerPart.text === outgoing
             ? { excerpt: outgoing.trim().slice(0, 1600), message: orMessages.findLast(message => message.role === 'user') }
             : undefined;
+        // Text attachments travel as file mentions, including queued drafts.
+        // Resolve all of them before handing off or committing the user's turn.
+        const editorDoc = sendMessagesParams.editorDoc;
+        const fileMentions = collectMentions(editorDoc).filter(item => item.source === 'file');
+        let fileContext: OpenRouterMessage[] = [];
+        if (editorDoc && fileMentions.length) {
+            const context = await getFileMentionPreparer()?.(editorDoc, fileMentions).catch(() => null);
+            if (!ownsPreparation()) return aborted();
+            if (context?.length !== fileMentions.length)
+                return unavailable('Couldn’t read an attached file. Try again or reattach the file.');
+            fileContext = context;
+            hadPreparationFilter = true;
+        }
         const preparation: ChatSendPreparation = { requestId, workspaceId: requestScope.workspaceId,
             workspaceGeneration, model: modelId, messages: JSON.parse(JSON.stringify(orMessages)) as ChatSendPreparation['messages'],
             editorDoc: sendMessagesParams.editorDoc, signal: preparationSignal };
@@ -597,6 +612,9 @@ export function createTurnPreparation(ports: {
         if (!ownsPreparation()) return aborted();
         if (!ownsFilterChain() || preparationHookNames.some((name, index) => (hooks._diagnostics.errors[name] ?? 0) > preparationErrors[index]!))
             return unavailable('Request filters changed or failed during preparation. Retry the request.');
+        // Workflows prepare their own input before native file context is added.
+        if (prepared.delegation && fileContext.length)
+            return unavailable('This workflow can’t read attached files. Use a regular chat or remove the file.');
         if (prepared.delegation && readOnlyRetry) return unavailable('A retry of an interrupted lookup can only use read-only tools.');
         if (prepared.delegation && requestScope.projectContext) return unavailable('This workflow has not declared a project context boundary. Use a normal project chat.');
         if (prepared.error) return unavailable(prepared.error.message);
@@ -608,6 +626,9 @@ export function createTurnPreparation(ports: {
         orMessages = JSON.parse(JSON.stringify(prepared.messages)) as OpenRouterMessage[];
         if (!prepared.delegation && !orMessages.length)
             return early({ status: 'rejected', requestId, reason: 'empty_context', error: 'No model input remained after preparation.' });
+        // Keep file contents out of preparation hooks and include them in the
+        // native context budget, even if a later mention lookup would fail.
+        if (fileContext.length) orMessages = [...fileContext, ...orMessages];
         // Check the final execution set after model, project, retry and plugin filters.
         // The request builder already omits bytes the chat model cannot read.
         const referenceTools = !prepared.delegation && hasMediaGeneration(executionTools) && workspaceFilesAvailable()

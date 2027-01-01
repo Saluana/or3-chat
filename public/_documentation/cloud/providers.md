@@ -28,6 +28,8 @@ Use the [Environment and Provider Settings Reference](/documentation/cloud/envir
 as the complete env-var matrix. The provider pages below then add provider-
 specific installation and operational details.
 
+For an optional source installation, see [PostgreSQL and Supabase](/documentation/cloud/provider-supabase). The three roles share one optional package.
+
 ## Supported combinations
 
 The managed distribution uses Basic Auth + SQLite + filesystem storage. The other combinations below are source deployments; installing packages does not make them options in the managed installer.
@@ -37,6 +39,8 @@ The managed distribution uses Basic Auth + SQLite + filesystem storage. The othe
 | None | None | Browser only | Local-only/static |
 | Basic Auth | SQLite | Filesystem | Managed or source |
 | Clerk | SQLite | Filesystem | Source |
+| Basic Auth | SQLite | S3-compatible | Source |
+| Clerk | SQLite | S3-compatible | Source |
 | Clerk | Convex | Convex | Source |
 | Basic Auth | Convex | Convex | Source |
 | Basic Auth | Convex | S3-compatible | Source |
@@ -53,7 +57,7 @@ OR3 core is local-first and can run with zero cloud providers installed.
 
 - `SSR_AUTH_ENABLED=false`: intentional local-only mode; no cloud provider packages are required.
 - Providers installed: cloud surfaces are enabled by `config.or3cloud.ts` provider IDs.
-- Module loading is config-driven: provider IDs map to `or3-provider-<id>/nuxt`. Nuxt resolves the actual import entry, including scoped package names and exports. Missing required server providers stop configuration instead of disabling authentication.
+- Module loading is config-driven: provider IDs use their package contract or default to `or3-provider-<id>/nuxt`. Multiple roles in one package load a single module. Nuxt resolves the actual import entry, including scoped package names and exports. Missing required server providers stop configuration instead of disabling authentication.
 
 Example mapping:
 

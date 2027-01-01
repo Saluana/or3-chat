@@ -10,6 +10,13 @@ function okJson(body: unknown) {
 }
 
 describe('createGatewayStorageProvider', () => {
+    it('advertises commit replay only for qualified gateways', () => {
+        for (const id of ['fs', 's3', 'convex', 'supabase', 'custom', 'third-party']) {
+            expect(createGatewayStorageProvider({ id }).supports?.replayUploadCommit)
+                .toBe(['fs', 's3', 'convex', 'supabase'].includes(id));
+        }
+    });
+
     afterEach(() => {
         vi.useRealTimers();
         vi.unstubAllGlobals();

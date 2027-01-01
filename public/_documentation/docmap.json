@@ -425,7 +425,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Open the Files tab during startup, preview files, browse and search within folders, retry uploads to their original folders, switch workspaces during an upload, choose visible destinations and handle new or removed folders during a move, find an item's Files and project locations, share synced files with one-time links or local files through your device, and use bulk selection and Trash in narrow panes. Covers removable file thumbnails, inline mentions, upload and model warnings beside Send, workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
+                    "summary": "Open the Files tab during startup, preview files, browse and search within folders, retry uploads to their original folders, switch workspaces during an upload, choose visible destinations and handle new or removed folders during a move, find an item's Files and project locations, share synced files with one-time links or local files through your device, and use bulk selection and Trash in narrow panes. Covers removable file thumbnails, inline mentions, keeping drafts and queued messages when a file can’t be read, upload and model warnings beside Send, workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
                 },
                 {
                     "name": "errors.md",
@@ -656,7 +656,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 7,
-                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.43 and Convex 0.0.34 require matched runtime qualification, deployed templates and initialized history."
+                    "summary": "Includes optional PostgreSQL and Supabase source roles. Choose provider combinations and wire auth tokens; pinned SQLite 0.0.43 and Convex 0.0.34 require matched runtime qualification, deployed templates and initialized history."
                 },
                 {
                     "name": "provider-basic-auth.md",
@@ -729,6 +729,15 @@
                     "summary": "S3 and Hippius setup, SHA-256 attachment reads, exact-origin CORS and production release checks, server timeouts, retries and response limits, backup compatibility, verified transfers, opt-in versioned uploads, restore, independent recovery journal and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
                 },
                 {
+                    "name": "provider-supabase.md",
+                    "path": "/cloud/provider-supabase",
+                    "title": "PostgreSQL and Supabase",
+                    "category": "Providers",
+                    "categoryOrder": 2,
+                    "order": 14,
+                    "summary": "Install the optional npm package or use a built sibling. Choose PostgreSQL, Supabase Auth and private Storage independently. Configure OAuth, TLS, dedicated account deletion, project changes and service keys, the sync gateway required for file transfers, shared services and local recovery."
+                },
+                {
                     "name": "deployment-operations.md",
                     "path": "/cloud/deployment-operations",
                     "title": "Operate and recover Cloud",
@@ -771,7 +780,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Embedded SQLite credential settings, agent tool access and SQLite or Convex inbox requirements. Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, webhook retry and retention settings, signing setup, and deployment overrides. Includes Grok Bot OAuth and token renewal, Muse automatic replies, independent backup polling, five-minute scheduling, stalled delivery retries, inbox versioning and setup cancellation, the ChatGPT Dot trial, OAuth client metadata discovery (CIMD), event delivery, one-time download routing and local SQLite inbox tests."
+                    "summary": "Includes PostgreSQL and Supabase connection modes, OAuth and private transfers. Embedded SQLite credential settings, agent tool access and SQLite, PostgreSQL or Convex inbox requirements. Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, webhook retry and retention settings, signing setup, and deployment overrides. Includes Grok Bot OAuth and token renewal, Muse automatic replies, independent backup polling, five-minute scheduling, stalled delivery retries, inbox versioning and setup cancellation, the ChatGPT Dot trial, OAuth client metadata discovery (CIMD), event delivery, one-time download routing and local SQLite inbox tests."
                 },
                 {
                     "name": "capability-matrix.md",
@@ -789,7 +798,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 19,
-                    "summary": "SQLite sync and IndexedDB recovery, account-scoped transfers, snapshot request limits, offline retries, incomplete backup restores, history fencing, durable unavailable records and saved-work recovery, including Convex history gap recovery, direct and gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes. Covers scoped warning suppression and interrupted scans."
+                    "summary": "SQLite sync and IndexedDB recovery, account-scoped transfers, snapshot request limits, offline retries, incomplete backup restores, history fencing, durable unavailable records and saved-work recovery, including Convex history gap recovery, direct and gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes. Covers scoped warning suppression, interrupted scans and cursor acknowledgement retries after throttling."
                 },
                 {
                     "name": "storage-layer.md",
@@ -816,7 +825,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 22,
-                    "summary": "Use the source setup wizard to select providers and configure a deployment."
+                    "summary": "Apply named presets to the selected settings file, choose providers, validate Supabase and PostgreSQL settings with local defaults on each step, focus the first invalid field, check connections, keep edits and retry interrupted saves without replacing the destination’s providers, update an existing stack from the terminal, preserve branding, Connect settings, database paths, storage locations, per-file invitation keys, usage limits, OpenRouter key requirements and registration policies, and review redacted settings in the source setup wizard."
                 },
                 {
                     "name": "or3-connect.md",
@@ -893,7 +902,7 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, inline interruption notices, how Retry handles unanswered and stopped requests, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, timeouts while confirming Stop, phone composer and drawer behavior during conversation switches, chat admission, persistence, workspace fast model permissions, OpenRouter routing variants, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with independent drafts in open panes and separate recovery after closing them, latest-turn Retry using saved tool execution policy, output-limit continuation, marked joins that preserve repeated digits and syllables, interrupted continuation recovery, per-reply image limits, project iteration history, synced answer selections, tool estimates and saved request recovery after tools reload, draft-safe pane plugin sends, Files reference insertion and attachment loading during draft recovery, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, repeated taps, stale reply alerts and delayed notification delivery, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft recovery, the latest partial reply when reopening a chat and tool cards and saved output after a background restart, an interrupted lookup or a delayed update from another tab, recovering a missing turn while preserving newer typing, quotes and pasted text, recovering a rejected message while writing the next draft, downloading oversized unsent drafts, retrying temporary copies after freeing draft space, missing attachment order, closing and reopening tabs during draft recovery, cleanup of saved draft versions, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, streaming and unread dashes on Blank split tabs, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, Mermaid cache isolation and diagram image policy checks, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab when refresh drops browser history state."
+                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, inline interruption notices, how Retry handles unanswered and stopped requests, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, timeouts while confirming Stop, phone composer and drawer behavior during conversation switches, chat admission, persistence, workspace fast model permissions, OpenRouter routing variants, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with independent drafts in open panes and separate recovery after closing them, latest-turn Retry using saved tool execution policy, output-limit continuation with saved tool results from older chats, marked joins that preserve repeated digits and syllables, interrupted continuation recovery, per-reply image limits, project iteration history, synced answer selections, tool estimates and saved request recovery after tools reload, draft-safe pane plugin sends, Files reference insertion and attachment loading during draft recovery, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, repeated taps, stale reply alerts and delayed notification delivery, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft recovery, the latest partial reply when reopening a chat and tool cards and saved output after a background restart, an interrupted lookup or a delayed update from another tab, recovering a missing turn while preserving newer typing, quotes and pasted text, recovering a rejected message while writing the next draft, downloading oversized unsent drafts, retrying temporary copies after freeing draft space, missing attachment order, closing and reopening tabs during draft recovery, cleanup of saved draft versions, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, streaming and unread dashes on Blank split tabs, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, Mermaid cache isolation and diagram image policy checks, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab when refresh drops browser history state."
                 },
                 {
                     "name": "ai-preferences.md",
@@ -1016,7 +1025,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 2,
-                    "summary": "SDK installation and command reference for scaffolding, validation, tests, deterministic builds, packing, inspection, and frozen candidates. Build a standalone SDK tarball in a temporary staging directory with Bun."
+                    "summary": "SDK installation and command reference for scaffolding, validation, Nuxt auto-import diagnostics, tests, deterministic builds, packing, inspection, and frozen candidates. Build a standalone SDK tarball in a temporary staging directory with Bun."
                 },
                 {
                     "name": "connections.md",

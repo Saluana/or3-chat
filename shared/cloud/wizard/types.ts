@@ -60,19 +60,19 @@ export type WizardThemeInstallMode =
     | 'install-all';
 
 /** Auth provider selection. Maps to `OR3_AUTH_PROVIDER` env var. */
-export type WizardAuthProvider = 'basic-auth' | 'clerk' | 'custom';
+export type WizardAuthProvider = 'basic-auth' | 'clerk' | 'supabase' | 'custom';
 
 /** Sync provider selection. Maps to `OR3_SYNC_PROVIDER` env var. */
-export type WizardSyncProvider = 'sqlite' | 'convex' | 'firebase' | 'custom';
+export type WizardSyncProvider = 'sqlite' | 'convex' | 'postgresql' | 'firebase' | 'custom';
 
 /** Native runtime selected by the SQLite provider. */
 export type WizardSqliteDriver = 'better-sqlite3' | 'bun' | 'turso' | 'd1';
 
 /** Storage provider selection. Maps to `NUXT_PUBLIC_STORAGE_PROVIDER` env var. */
-export type WizardStorageProvider = 'fs' | 'convex' | 's3' | 'custom';
+export type WizardStorageProvider = 'fs' | 'convex' | 's3' | 'supabase' | 'custom';
 
 /** Persistence provider used by OR3 Connect. Normally inherited from sync. */
-export type WizardConnectProvider = 'sqlite' | 'convex' | 'custom';
+export type WizardConnectProvider = 'sqlite' | 'convex' | 'postgresql' | 'custom';
 
 /** Relay used to make agent computers reachable without opening inbound ports. */
 export type WizardConnectRelayProvider = 'cloudflare' | 'custom';
@@ -201,6 +201,17 @@ export interface WizardAnswers {
     clerkPublishableKey?: string;
     /** Maps to `NUXT_CLERK_SECRET_KEY`. Required when `authProvider === 'clerk'`. */
     clerkSecretKey?: string;
+
+    // Optional local Supabase package. PostgreSQL requires only its own URL.
+    postgresDatabaseUrl?: string;
+    postgresConnection?: 'local' | 'tls';
+    supabaseConnection?: 'local' | 'tls';
+    supabaseOAuthProviders?: string;
+    supabaseStorageTransfers?: 'standard' | 'direct';
+    supabaseUrl?: string;
+    supabaseAnonKey?: string;
+    supabaseServiceRoleKey?: string;
+    supabaseBucket?: string;
 
     // ── Sync provider ──
     /** Maps to `OR3_CLOUD_SYNC_ENABLED`. */
@@ -450,7 +461,7 @@ export interface ProviderDependency {
 export interface WizardProviderDescriptor {
     /** Which provider slot this descriptor belongs to. */
     kind: ProviderKind;
-    /** Provider identifier. Maps to module ID via `or3-provider-${id}/nuxt`. */
+    /** Provider ID. Different roles can use different IDs for one module. */
     id: string;
     /** Human-readable label shown in selection prompts. */
     label: string;
@@ -462,6 +473,8 @@ export interface WizardProviderDescriptor {
     idealUseCase: string;
     /** When false, the provider is not shown as a selectable option. */
     implemented: boolean;
+    /** Available to local source installs, outside managed images. */
+    sourceOnly?: boolean;
     /** Documentation URL for this provider. */
     docsUrl?: string;
     /** Packages required by this provider. */
@@ -521,6 +534,10 @@ export interface WizardSession {
     answers: Partial<WizardAnswers>;
     /** Session-level flags. */
     metadata: {
+        /** Unique per disk replacement. Absent on older session files. */
+        revision?: string;
+        /** Last committed browser target save, preserved across resume. */
+        lastRequestId?: string;
         /** When true, secrets are persisted to disk (opt-in). */
         includeSecrets: boolean;
     };
@@ -667,8 +684,8 @@ export interface WizardApi {
     ): Promise<WizardSession>;
     /** Get the step definition the session is currently on. */
     getCurrentStep(id: string): Promise<WizardStep>;
-    /** Patch answers and advance to the next step. */
-    submitAnswers(id: string, patch: Partial<WizardAnswers>): Promise<WizardSession>;
+    /** Patch answers and advance once. Repeat a target save with its original UUID to recover the result. */
+    submitAnswers(id: string, patch: Partial<WizardAnswers>, requestId?: string): Promise<WizardSession>;
     /** Run two-tier validation. Strict mode mirrors production behavior. */
     validate(
         id: string,

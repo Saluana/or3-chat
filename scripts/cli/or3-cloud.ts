@@ -46,6 +46,7 @@ import type {
     WizardAnswers,
     WizardDeployResult,
     WizardField,
+    WizardSession,
     WizardStep,
 } from '../../shared/cloud/wizard/types';
 
@@ -415,7 +416,7 @@ async function promptBooleanNoNav(
 ): Promise<boolean> {
     while (true) {
         const value = await prompt.boolean(label, defaultValue);
-        if (value === NAV_BACK || value === NAV_NEXT) {
+        if (typeof value !== 'boolean') {
             console.log('Navigation commands are only available inside setup questions.');
             continue;
         }
@@ -1037,10 +1038,9 @@ async function runInit(flags: CliFlags): Promise<void> {
         const session =
             resumedSession ??
             (await api.createSession({
-                presetName:
-                    toStringFlag(flags, 'mode') === 'custom'
-                        ? undefined
-                        : normalizedPresetName ?? recommendedPreset.name,
+                // Fresh sessions already default to the recommended stack.
+                // Only an explicit preset should override the detected providers.
+                presetName: normalizedPresetName,
                 instanceDir,
                 envFile,
                 packageManager,

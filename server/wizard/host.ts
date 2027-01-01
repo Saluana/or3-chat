@@ -125,9 +125,10 @@ export function createWizardHostApp(input: { token: string; uiDir: string }) {
     router.patch('/api/wizard/session', defineEventHandler(async (event) => {
         assertWebWizardEnabled(event);
         setWizardNoStore(event);
-        const body = await readBody<{ sessionId?: string; patch?: Partial<WizardAnswers> }>(event);
+        const body = await readBody<{ sessionId?: string; requestId?: string; patch?: Partial<WizardAnswers> }>(event);
         const session = await patchWizardSession({
             sessionId: requireSessionId(body.sessionId),
+            requestId: body.requestId,
             patch: body.patch ?? {},
         });
         return { session };

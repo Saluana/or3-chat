@@ -11,6 +11,7 @@
                     :model-value="booleanValue"
                     :label="field.label"
                     :disabled="disabled"
+                    :aria-invalid="error ? 'true' : undefined"
                     :aria-describedby="ariaDescribedBy"
                     @update:model-value="onCheckboxChange"
                 />
@@ -58,6 +59,7 @@
                 :items="selectItems"
                 :disabled="disabled"
                 class="w-full"
+                :aria-invalid="error ? 'true' : undefined"
                 :aria-describedby="ariaDescribedBy"
                 @update:model-value="onUSelectChange"
             />
@@ -71,6 +73,7 @@
                 placeholder="value-a, value-b, value-c"
                 class="w-full"
                 :ui="{ base: errorClass }"
+                :aria-invalid="error ? 'true' : undefined"
                 :aria-describedby="ariaDescribedBy"
                 @update:model-value="onMultiStringChange"
             />
@@ -84,6 +87,7 @@
                 :disabled="disabled"
                 class="w-full"
                 :ui="{ base: errorClass }"
+                :aria-invalid="error ? 'true' : undefined"
                 :aria-describedby="ariaDescribedBy"
                 @update:model-value="onTextValueChange"
                 @blur="onFieldBlur"

@@ -9,7 +9,7 @@
  * - Verifies current password before change
  * - Updates the local credentials file atomically
  */
-import { defineEventHandler, createError } from 'h3';
+import { defineEventHandler, createError, setResponseHeader } from 'h3';
 import {
     readAdminCredentials,
     updateAdminCredentials,
@@ -20,6 +20,11 @@ import {
     validatePasswordStrength,
 } from '../../../admin/auth/hash';
 import { getAdminFromCookie, setAdminCookie } from '../../../admin/auth/jwt';
+import {
+    checkPasswordChangeRateLimit,
+    clearPasswordChangeRateLimit,
+} from '../../../admin/auth/rate-limit';
+import { requireAdminMutation } from '../../../admin/guard';
 import { requireAdminEnabled } from '../../../utils/admin/is-admin-enabled';
 
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
@@ -36,16 +41,20 @@ interface ChangePasswordBody {
  * Update the stored password hash.
  *
  * Behavior:
- * 1. Authenticates current session via cookie.
- * 2. Re-verifies `currentPassword` (Sudo-mode check).
- * 3. Checks `newPassword` complexity.
- * 4. Writes new hash to disk.
+ * 1. Requires a same-origin JSON request with the admin intent header.
+ * 2. Authenticates current session via cookie.
+ * 3. Re-verifies `currentPassword` (Sudo-mode check), at most five wrong
+ *    guesses per account in 15 minutes.
+ * 4. Checks `newPassword` complexity.
+ * 5. Writes new hash to disk.
  *
  * Security:
  * - Requires active session + knowledge of old password (defense against session hijacking).
+ * - The session cookie is also sent by sibling subdomains, hence the origin check.
  */
 export default defineEventHandler(async (event) => {
     requireAdminEnabled(event);
+    requireAdminMutation(event, { requireJson: true });
 
     // Require valid admin session
     const adminClaims = await getAdminFromCookie(event);
@@ -76,6 +85,16 @@ export default defineEventHandler(async (event) => {
         });
     }
 
+    // Reserve the attempt before the slow hash, so parallel guesses count too.
+    const budget = checkPasswordChangeRateLimit(credentials.username);
+    if (!budget.allowed) {
+        setResponseHeader(event, 'Retry-After', Math.max(1, Math.ceil((budget.resetAt - Date.now()) / 1000)));
+        throw createError({
+            statusCode: 429,
+            statusMessage: 'Too many password attempts. Please try again later.',
+        });
+    }
+
     // Verify current password
     const passwordValid = await verifyPassword(currentPassword, credentials.password_hash_bcrypt);
     if (!passwordValid) {
@@ -84,6 +103,7 @@ export default defineEventHandler(async (event) => {
             statusMessage: 'Current password is incorrect',
         });
     }
+    clearPasswordChangeRateLimit(credentials.username);
 
     // Validate new password strength
     const strengthCheck = validatePasswordStrength(newPassword);
