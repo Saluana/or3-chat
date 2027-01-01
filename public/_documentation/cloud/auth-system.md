@@ -175,7 +175,7 @@ Admin APIs resolve `WorkspaceAccessStore`, `WorkspaceSettingsStore`, and `AdminU
 
 For Clerk + Convex, a super admin can grant the linked Clerk account dashboard access through the signed enrollment bridge. The bridge requires matching `OR3_ADMIN_JWT_SECRET` values in Nuxt and Convex. Inspect and revoke persistent grants at `/admin/admin-users`.
 
-Admin host restrictions cover both the panel and `/api/admin/*`, including login. Login reads at most 8 KiB of JSON, reserves one of five attempts per IP and username before password verification, and applies an additional twenty-request per-minute IP budget. New admin passwords must fit within 72 UTF-8 bytes. Changing the password revokes previously issued admin tokens and renews the requesting session.
+Admin host restrictions cover both the panel and `/api/admin/*`, including login. Login reads at most 8 KiB of JSON, reserves one of five attempts per IP and username before password verification, and applies an additional twenty-request per-minute IP budget. New admin passwords must fit within 72 UTF-8 bytes. Changing the password (`POST /api/admin/auth/change-password`) needs a same-origin `application/json` request with `x-or3-admin-intent: admin`, so another subdomain of the same site cannot use the admin's cookie. Five wrong current passwords per account lock further attempts for 15 minutes; this budget is separate from login. A successful change revokes previously issued admin tokens and renews the requesting session.
 
 Admin logout clears the super-admin cookie. It does not sign out the application auth provider or revoke persisted deployment-admin grants. Account logout is a separate operation; local workspace data remains in Dexie.
 
