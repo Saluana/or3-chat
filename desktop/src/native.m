@@ -250,24 +250,42 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
     return noErr;
 }
 
+static NSString *quickChatKey(void) {
+    // Don't take over a different system-wide shortcut on upgrade.
+    return [preferences() stringForKey:@"quickChatKey"] ?:
+        ([preferences() boolForKey:@"quickChat"] ? @"command-option-shift-a" : @"option-space");
+}
+
 @implementation Shell
-- (BOOL)enableShortcut:(BOOL)enabled {
-    if (enabled == !!_quickKey)
-        return YES;
-    if (!enabled) {
-        if (UnregisterEventHotKey(_quickKey) != noErr)
+- (BOOL)setShortcut:(NSString *)shortcut {
+    if (!shortcut) {
+        if (_quickKey && UnregisterEventHotKey(_quickKey) != noErr)
             return NO;
         _quickKey = NULL;
         return YES;
     }
+    if (_quickKey && [shortcut isEqual:quickChatKey()])
+        return YES;
     if (!_quickHandler) {
         EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
         if (InstallApplicationEventHandler(quickPress, 1, &type, NULL, &_quickHandler) != noErr)
             return NO;
     }
     EventHotKeyID key = {'OR3Q', 1};
-    return RegisterEventHotKey(kVK_ANSI_A, cmdKey | optionKey | shiftKey, key, GetApplicationEventTarget(),
-                               0, &_quickKey) == noErr;
+    BOOL legacy = [shortcut isEqual:@"command-option-shift-a"];
+    UInt32 modifiers = legacy ? cmdKey | optionKey | shiftKey :
+        [shortcut isEqual:@"control-shift-space"] ? controlKey | shiftKey : optionKey;
+    // Keep the previous key working if the new combination is already reserved.
+    EventHotKeyRef next = NULL;
+    if (RegisterEventHotKey(legacy ? kVK_ANSI_A : kVK_Space, modifiers, key, GetApplicationEventTarget(),
+                            kEventHotKeyExclusive, &next) != noErr)
+        return NO;
+    if (_quickKey && UnregisterEventHotKey(_quickKey) != noErr) {
+        UnregisterEventHotKey(next);
+        return NO;
+    }
+    _quickKey = next;
+    return YES;
 }
 - (void)quickChat:(id)sender {
     if (_quitting || NSApp.modalWindow || _view.window.attachedSheet)
@@ -406,7 +424,7 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
     _tray.menu.delegate = self;
 #ifndef OR3_CHECK
     if ([preferences() boolForKey:@"quickChat"])
-        [self enableShortcut:YES];
+        [self setShortcut:quickChatKey()];
 #endif
     _state = [self add:@"Ready" action:nil];
     [_tray.menu addItem:NSMenuItem.separatorItem];
@@ -598,13 +616,24 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
     _linkItem.hidden = YES;
     [self awake];
 }
-// The connector wrote every word. A page can start a question, never answer it.
+// Only the connector and the native shell supply the wording. A page cannot answer a question.
 - (void)ask:(NSDictionary *)prompt then:(void (^)(BOOL))then {
     NSString *origin = prompt[@"origin"], *kind = prompt[@"kind"];
     // Only for the page the person is looking at. Anything else would be a surprise.
     if (origin && !([_workspace.origin isEqual:origin] && _workspace.inFront)) {
         then(NO);
         return;
+    }
+    // A loopback address alone doesn't identify the server this app started and pinned.
+    if ([kind isEqual:@"allow_site"] && self.managedLocal && [_origin isEqual:origin] &&
+        [_localServer.origin isEqual:origin]) {
+        NSMutableDictionary *localPrompt = prompt.mutableCopy;
+        localPrompt[@"title"] = @"Connect your local agents?";
+        localPrompt[@"message"] = @"Your local OR3 workspace and its plugins can read chats with all connected agents "
+                                   "on this Mac. They can send messages while agent access is unlocked.";
+        localPrompt[@"confirm"] = @"Connect agents";
+        localPrompt[@"cancel"] = @"Cancel";
+        prompt = localPrompt;
     }
 #ifdef OR3_CHECK
     NSLog(@"CHECK dialog %@", kind ?: @"restart");
@@ -1575,7 +1604,7 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
     return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
 }
 - (void)stopped {
-    [self enableShortcut:NO];
+    [self setShortcut:nil];
     if (_quickHandler)
         RemoveEventHandler(_quickHandler);
     agentClosePreview();
@@ -1603,6 +1632,9 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
         if ([key isEqual:@"provider"]) {
             if (![value isEqual:@"iroh"])
                 return nil;
+        } else if ([key isEqual:@"quickChatKey"]) {
+            if (![@[ @"option-space", @"control-shift-space", @"command-option-shift-a" ] containsObject:value])
+                return nil;
         } else if ([key isEqual:@"replyNotifications"]) {
             if (![@[ @"never", @"long", @"always" ] containsObject:value])
                 return nil;
@@ -1610,12 +1642,16 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
                    CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID())
             return nil;
     }
-    if (changes[@"quickChat"]) {
+    if (changes[@"quickChat"] || changes[@"quickChatKey"]) {
 #ifdef OR3_CHECK
         return nil;
 #else
-        if (changes.count > 1 || ![self enableShortcut:[changes[@"quickChat"] boolValue]])
+        NSString *key = changes[@"quickChatKey"] ?: quickChatKey();
+        BOOL enabled = changes[@"quickChat"] ? [changes[@"quickChat"] boolValue] : _quickKey != NULL;
+        if (changes.count > 1 || ![self setShortcut:enabled ? key : nil])
             return nil;
+        [defaults setObject:key forKey:@"quickChatKey"];
+        [defaults setBool:enabled forKey:@"quickChat"];
 #endif
     }
     SMAppService *login = SMAppService.mainAppService;
@@ -1629,7 +1665,7 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
             return nil;
 #endif
     }
-    for (NSString *key in @[ @"keepAwake", @"automaticUpdates", @"agentNotifications", @"notificationDetails", @"quickChat", @"replyNotifications" ])
+    for (NSString *key in @[ @"keepAwake", @"automaticUpdates", @"agentNotifications", @"notificationDetails", @"replyNotifications" ])
         if (changes[key]) {
 #ifdef OR3_CHECK
             [defaults registerDefaults:@{key : changes[key]}];
@@ -1639,8 +1675,11 @@ static OSStatus quickPress(EventHandlerCallRef next, EventRef event, void *conte
         }
     [self awake];
     NSMutableDictionary *result = [@{
-        @"startAtLogin" : @(login.status == SMAppServiceStatusEnabled),
-        @"quickChat" : @(_quickKey != NULL),
+        // Objective-C boxes comparisons as numbers. The WebKit switches require booleans.
+        @"startAtLogin" : login.status == SMAppServiceStatusEnabled ? @YES : @NO,
+        @"quickChat" : _quickKey ? @YES : @NO,
+        @"quickChatKey" : quickChatKey(),
+        @"quickChatUnavailable" : !_quickKey && [defaults boolForKey:@"quickChat"] ? @YES : @NO,
         @"agentNotifications" : @([defaults boolForKey:@"agentNotifications"]),
         @"notificationDetails" : @([defaults boolForKey:@"notificationDetails"]),
         @"replyNotifications" : [defaults stringForKey:@"replyNotifications"] ?: @"long",

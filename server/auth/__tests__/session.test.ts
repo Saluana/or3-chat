@@ -541,6 +541,7 @@ describe('resolveSessionContext provisioning and caching', () => {
         await expect(resolveSessionContext(makeEvent())).rejects.toMatchObject({
             statusCode: 403,
             statusMessage: 'A valid invite is required to register.',
+            data: { code: 'invite_required' },
         });
         expect(authWorkspaceStoreMock.getOrCreateUser).not.toHaveBeenCalled();
         expect(authWorkspaceStoreMock.acceptInviteAndProvisionUser).not.toHaveBeenCalled();

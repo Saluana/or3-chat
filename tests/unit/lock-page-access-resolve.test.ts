@@ -90,6 +90,20 @@ describe('resolveLockPageAccess', () => {
         expect(refresh).toHaveBeenCalledTimes(1);
     });
 
+    it('recognizes an invite-only refusal even when the HTTP response has no reason phrase', async () => {
+        const denial = Object.assign(new Error('[GET] "/api/auth/session": 403 '), {
+            statusCode: 403, data: { data: { code: 'invite_required' } },
+        });
+        useSessionContextMock.mockReturnValue({
+            data: { value: null }, pending: { value: false }, error: { value: null },
+            refresh: vi.fn().mockRejectedValue(denial),
+        });
+        const { resolveLockPageAccess } = await import('../../app/core/lock-page/access');
+        await expect(resolveLockPageAccess()).resolves.toEqual({ allowed: false, reason: 'invite-required', session: null });
+        denial.data.data.code = 'unrelated';
+        await expect(resolveLockPageAccess()).resolves.toMatchObject({ allowed: false, reason: 'session-error' });
+    });
+
     it('uses fresh validated cache without re-fetching when within ttl', async () => {
         useStateMock.mockReset().mockImplementation((_key: string) => ({
             value: Date.now(),

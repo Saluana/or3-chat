@@ -114,7 +114,8 @@ const basicAuthSsrForm = useTemplateRef<BasicAuthSsrFormApi | null>('basicAuthSs
 const requestedDestination = resolvePostAuthRedirectTarget(route.query.next, lockPageConfig.route);
 const requireSignIn = router.resolve(requestedDestination).meta.lockPageSignInRequired === true;
 const access = await resolveLockPageAccess(requireSignIn);
-const showAccessNotice = access.reason === 'session-error' || access.reason === 'session-rate-limited' || access.reason === 'forbidden';
+const showAccessNotice = access.reason === 'session-error' || access.reason === 'session-rate-limited' ||
+    access.reason === 'forbidden' || access.reason === 'invite-required';
 
 function continueToDestination() {
     const next = Array.isArray(route.query.next) ? route.query.next[0] : route.query.next;

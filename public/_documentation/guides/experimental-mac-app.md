@@ -169,7 +169,7 @@ Servers created by OR3 for Mac enable workspace Agents by default. Open **Agents
 With it on and signed in:
 
 1. Choose **Agents** in the sidebar. Before anything is linked, the Mac app shows the agents it found on this Mac, on its own screen that your server can't read. If your server also offers hosted agents, you can choose the Mac's agents there.
-2. If asked, choose **Turn on Agents**. Connect an agent or click the row of one you already connected. The first time, macOS asks whether your server may use the agents on this Mac. It names the server's address.
+2. If asked, choose **Turn on Agents**. Connect an agent or click the row of one you already connected. The first time you use the server started by OR3, choose **Connect agents** to give your local workspace access. For other servers, check the address in the prompt before choosing **Allow**.
 3. The chat opens in the workspace you were in. With workspace tabs on, your document and other tabs stay open. Opening the same chat again goes back to its tab.
 
 Saying yes covers **all connected agents** on this Mac, not only the one you opened. The pages from that server, including their plugins, can then read your chats with those agents and send to them while unlocked. Approvals are still asked by the Mac app, never by the web page. Only say yes to a server you trust.
@@ -210,7 +210,7 @@ Drag files onto the message box to attach them. In local agent chats in the bund
 
 Press **⌘,**. Without an account you can also open the dashboard and choose **Mac app**. Signed in, the gear at the top of the **Agents** panel opens them too.
 
-- **New agent chat from anywhere** enables **⌘⌥⇧A** while OR3 runs, even with the window closed.
+- **New agent chat from anywhere** works while OR3 runs, even with the window closed. Choose **⌥ Space**, **⌃⇧ Space** or **⌘⌥⇧A**. New setups start with **⌥ Space**. If another app uses that shortcut, choose a different one.
 - **Agent notifications** is off by default. Turn it on for questions and approval requests. Muted chats stay quiet.
 - **Notify me about replies** offers **Every reply**, **After 2 minutes** (the default) or **Never**. You can also include agent and chat names in notifications.
 - **Start OR3 when you log in.** It starts in the menu bar, without opening its window.

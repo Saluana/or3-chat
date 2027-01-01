@@ -32,6 +32,8 @@ export interface DesktopSettings {
     automaticUpdates: boolean;
     /** Optional for older Mac shells. */
     quickChat?: boolean;
+    quickChatKey?: 'option-space' | 'control-shift-space' | 'command-option-shift-a';
+    readonly quickChatUnavailable?: boolean;
     agentNotifications?: boolean;
     notificationDetails?: boolean;
     replyNotifications?: 'never' | 'long' | 'always';
@@ -44,7 +46,7 @@ export interface DesktopSettings {
     updateReady?: string;
 }
 export type DesktopSettingsChange =
-    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'provider' | 'quickChat' | 'agentNotifications' | 'notificationDetails' | 'replyNotifications'>>;
+    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'provider' | 'quickChat' | 'quickChatKey' | 'agentNotifications' | 'notificationDetails' | 'replyNotifications'>>;
 
 /** Why a server can't be used, or why signing in stopped. */
 export const SERVER_PROBLEMS = ['address', 'unreachable', 'insecure', 'not_or3', 'moved', 'cancelled', 'sign_in'] as const;
@@ -271,6 +273,7 @@ export const isDesktopSettingsChange = (value: unknown): value is DesktopSetting
     hasShape(value, {}, {
         startAtLogin: isBoolean, keepAwake: isBoolean, automaticUpdates: isBoolean,
         quickChat: isBoolean, agentNotifications: isBoolean, notificationDetails: isBoolean,
+        quickChatKey: isOneOf('option-space', 'control-shift-space', 'command-option-shift-a'),
         replyNotifications: isOneOf('never', 'long', 'always'),
         provider: isOneOf('iroh'),
     });

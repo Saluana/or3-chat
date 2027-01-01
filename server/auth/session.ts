@@ -471,6 +471,7 @@ async function resolveSessionContextAttempt(
 
                 throw createError({
                     statusCode: 403,
+                    data: { code: registrationDecision.reason },
                     statusMessage:
                         registrationDecision.reason === 'invite_required'
                             ? 'A valid invite is required to register.'

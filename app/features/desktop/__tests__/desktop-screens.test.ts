@@ -1030,6 +1030,15 @@ describe('Mac app settings', () => {
         await see(() => expect(choice.attributes('disabled')).toBeUndefined());
         await choice.setValue('never');
         await wrapper.get('[data-setting=quickChat]').trigger('click');
+        const key = wrapper.get('select[aria-label="New agent chat shortcut"]');
+        await see(() => expect(wrapper.get('[data-setting=quickChat]').attributes('aria-checked')).toBe('true'));
+        expect((key.element as HTMLSelectElement).value).toBe('option-space');
+        await key.setValue('control-shift-space');
+        await see(async () => expect((await bridge.settings()).quickChatKey).toBe('control-shift-space'));
+        vi.spyOn(bridge, 'settings').mockRejectedValueOnce(new Error('shortcut occupied'));
+        await key.setValue('option-space');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toContain('unavailable'));
+        expect((key.element as HTMLSelectElement).value).toBe('control-shift-space');
         await wrapper.get('[data-setting=notificationDetails]').trigger('click');
         await see(async () => expect(await bridge.settings()).toMatchObject({ quickChat: true, notificationDetails: true, replyNotifications: 'never' }));
     });

@@ -115,10 +115,22 @@ watch(doing, now => {
 const switchServer = () => router.push(screenRoute('server'));
 
 const requestingNotifications = ref(false);
+const shortcutProblem = ref(false);
+const shortcuts = [
+    { key: 'option-space', label: '⌥ Space' },
+    { key: 'control-shift-space', label: '⌃ ⇧ Space' },
+    { key: 'command-option-shift-a', label: '⌘ ⌥ ⇧ A' },
+] as const;
+function chooseShortcut(event: Event) {
+    const value = (event.target as HTMLSelectElement).value;
+    const next = shortcuts.find(item => item.key === value);
+    if (next) void apply({ quickChatKey: next.key });
+}
 let asked = 0;
 async function apply(change?: DesktopSettingsChange) {
     if (!bridge || requestingNotifications.value) return false;
     requestingNotifications.value = change?.agentNotifications === true;
+    if (change?.quickChat !== undefined || change?.quickChatKey) shortcutProblem.value = false;
     error.value = '';
     const mine = ++asked;
     const before = settings.value;
@@ -132,8 +144,8 @@ async function apply(change?: DesktopSettingsChange) {
         const restored = change && await bridge.settings().catch(() => before);
         if (asked === mine) {
             settings.value = restored;
-            error.value = change?.quickChat ? 'Couldn’t register ⌘⌥⇧A. Check whether another app uses it.'
-                : change?.agentNotifications ? 'Allow OR3 in System Settings → Notifications, then try again.'
+            if (change?.quickChat || change?.quickChatKey) shortcutProblem.value = true;
+            else error.value = change?.agentNotifications ? 'Allow OR3 in System Settings → Notifications, then try again.'
                 : change ? 'Couldn’t change that. Try again.' : 'Couldn’t read the settings.';
         }
         return false;
@@ -150,7 +162,8 @@ function chooseNotifications(event: Event) {
 const switches = computed(() => [
     { key: 'startAtLogin' as const, icon: 'ui.login' as const, label: 'Start OR3 when you log in' },
     ...(settings.value && settings.value.quickChat === undefined ? [] : [
-        { key: 'quickChat' as const, icon: 'sidebar.new_chat' as const, label: 'New agent chat from anywhere', hint: 'Press ⌘⌥⇧A in any app' },
+        { key: 'quickChat' as const, icon: 'sidebar.new_chat' as const, label: 'New agent chat from anywhere',
+            hint: settings.value?.quickChatKey ? undefined : 'Press ⌘⌥⇧A in any app' },
     ]),
     { key: 'keepAwake' as const, icon: 'shell.theme.light' as const, label: 'Stay awake while an agent works' },
     {
@@ -246,6 +259,16 @@ const switches = computed(() => [
                 <div class="dashboard-list">
                     <DashboardListRow v-for="item in switches" :key="item.key" static :icon-token="item.icon"
                         :label="item.label" :description="'hint' in item ? item.hint : undefined">
+                        <template v-if="item.key === 'quickChat'">
+                            <select v-if="settings?.quickChatKey" aria-label="New agent chat shortcut"
+                                class="relative z-10 w-fit max-w-full cursor-pointer self-start bg-transparent text-sm text-muted"
+                                :value="settings.quickChatKey" :disabled="requestingNotifications" @change="chooseShortcut">
+                                <option v-for="itemKey in shortcuts" :key="itemKey.key" :value="itemKey.key">{{ itemKey.label }}</option>
+                            </select>
+                            <span v-if="shortcutProblem || settings?.quickChatUnavailable" class="text-sm text-error" role="alert">
+                                That shortcut is unavailable. Choose another or free it in the other app.
+                            </span>
+                        </template>
                         <template #trailing>
                             <label :for="`${ids}-${item.key}-switch`" class="absolute inset-0 cursor-pointer">
                                 <span class="sr-only">{{ item.label }}</span>

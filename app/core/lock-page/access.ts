@@ -17,6 +17,7 @@ export type LockPageAccessReason =
     | 'ssr-auth-disabled'
     | 'authenticated'
     | 'forbidden'
+    | 'invite-required'
     | 'guest-allowed'
     | 'unauthenticated'
     | 'session-error'
@@ -214,6 +215,13 @@ export async function resolveLockPageAccess(requireSignIn = false): Promise<Lock
         return { allowed: false, reason: 'session-rate-limited', session: cachedSession, errorMessage };
     }
 
+    // HTTP/2 does not carry a reason phrase. Use the structured denial from
+    // Nitro, including the unwrapped form Nuxt may expose during SSR.
+    if (hadSessionError && normalizeError(sessionError).status === 403) {
+        const body = (sessionError as { data?: { code?: string; data?: { code?: string } } }).data;
+        if ((body?.data?.code ?? body?.code) === 'invite_required')
+            return { allowed: false, reason: 'invite-required', session: null };
+    }
     const session = payload?.session ?? null;
     const result = evaluateLockPageAccess({
         config,

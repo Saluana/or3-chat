@@ -29,6 +29,9 @@ it('keeps account switching available alongside retry after a session registrati
         await accountButton!.trigger('click');
         expect(switchAccount).toHaveBeenCalledOnce();
         expect(wrapper.findAll('button').some(button => /Retry|Try again/.test(button.text()))).toBe(true);
+        await wrapper.setProps({ accessReason: 'invite-required', errorMessage: undefined });
+        expect(wrapper.get('u-alert-stub').attributes('title')).toBe('Invitation required');
+        expect(wrapper.findAll('button').map(button => button.text())).toEqual(['Switch account']);
     } finally {
         wrapper.unmount();
     }
