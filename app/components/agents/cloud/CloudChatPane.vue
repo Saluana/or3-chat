@@ -4,7 +4,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Compon
 import { useNuxtApp } from '#imports';
 import AgentMessageMedia from '~/components/agents/AgentMessageMedia.vue';
 import { attachmentBlob } from '~/composables/agents/cloud/attachments';
-import { fileSize, type AttachmentInfo } from '~~/shared/mcp/attachments';
+import type { AgentMedia } from '~~/packages/agent-connector/src/contracts';
+import { fileSize } from '~~/shared/mcp/attachments';
 import AgentChatSkeleton from '~/components/agents/AgentChatSkeleton.vue';
 import AgentMessageTime from '../AgentMessageTime.vue';
 import ChatMessage from '~/components/chat/ChatMessage.vue';
@@ -43,7 +44,10 @@ const ended = computed(() => agent.value?.status === 'revoked');
 const waiting = computed(() => agent.value ? cloud.waitingTurn(id.value) : undefined);
 
 // ---- The transcript
-interface Line { id: string; sentAt?: number; readAt?: number; receivedAt?: number; role: 'user' | 'assistant'; text: string; attachments?: AttachmentInfo[] }
+interface Line {
+    id: string; clientId: string; role: 'user' | 'assistant'; text: string;
+    sentAt?: number; readAt?: number; receivedAt?: number; attachments?: AgentMedia[];
+}
 interface Row { id: string; line?: Line; note?: string; waiting?: boolean; older?: boolean }
 const LATE = 'This answer came after you stopped waiting.';
 function progress(turn: CloudTurn) {
@@ -57,9 +61,9 @@ function progress(turn: CloudTurn) {
 function turnRows(turn: CloudTurn): Row[] {
     const { requestId, clientId, text, state, reply } = turn;
     // Keyed by the ID it was sent under, so confirming a message doesn't draw it again.
-    const rows: Row[] = [{ id: clientId, line: { id: clientId, role: 'user', text, sentAt: turn.createdAt, readAt: turn.readAt, attachments: turn.attachments } }];
+    const rows: Row[] = [{ id: clientId, line: { id: clientId, clientId, role: 'user', text, sentAt: turn.createdAt, readAt: turn.readAt, attachments: turn.attachments } }];
     const answer = `answer:${requestId}`;
-    if (reply) rows.push({ id: answer, line: { id: answer, role: 'assistant', text: reply.text, receivedAt: reply.at } });
+    if (reply) rows.push({ id: answer, line: { id: answer, clientId, attachments: reply.attachments, role: 'assistant', text: reply.text, receivedAt: reply.at } });
     else if (isWaiting(turn) && !turn.tools?.some(t => t.state === 'pending' && t.mode === 'ask')) rows.push({ id: answer, note: progress(turn), waiting: true });
     if (reply?.late) rows.push({ id: `note:${requestId}`, note: LATE });
     else if (state === 'stopped' && !reply)
@@ -72,7 +76,7 @@ const rows = computed<Row[]>(() => {
     return [
         ...(older ? [{ id: 'older', older: true }] : []),
         ...spokenTurns(chat.value).flatMap(turnRows),
-        ...(outgoing ? [{ id: outgoing.clientId, line: { id: outgoing.clientId, role: 'user' as const, text: outgoing.text,
+        ...(outgoing ? [{ id: outgoing.clientId, line: { id: outgoing.clientId, clientId: outgoing.clientId, role: 'user' as const, text: outgoing.text,
             attachments: outgoing.files?.map((file, index) => ({
                 id: String(index), name: file.name, mimeType: file.mimeType, sizeBytes: fileSize(file),
             })) } }] : []),
@@ -293,8 +297,8 @@ const announcement = computed(() => [deliveryLabel.value, waiting.value && progr
                         </template>
                         <template #agent-media>
                             <div v-if="line.attachments?.length" class="not-prose flex flex-wrap items-start gap-2" :class="{ 'mt-3': line.text }">
-                                <AgentMessageMedia v-for="file in line.attachments" :key="file.id" :thread-id="line.id"
-                                    :file="file" compact :load="async () => attachmentBlob(await cloud.loadFile(id, line.id, file.id))" />
+                                <AgentMessageMedia v-for="file in line.attachments" :key="file.id" :thread-id="id + '/' + line.id"
+                                    :file="file" :compact="line.role === 'user'" :load="async () => attachmentBlob(await cloud.loadFile(id, line.clientId, file.id))" />
                             </div>
                         </template>
                     </ChatMessage>

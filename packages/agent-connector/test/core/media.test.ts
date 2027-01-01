@@ -25,6 +25,7 @@ test('media-only replies survive reload without putting file bytes in the event 
     const file = store.listMessages(owner, threadId).at(-1)?.media?.[0];
     assert.ok(file);
     assert.equal(file.mimeType, 'image/png');
+    assert.equal(file.name, 'diagram.png');
     assert.equal(store.readMedia(owner, threadId, file.id), data);
     assert.equal(store.readMedia(owner, 'different-thread', file.id), undefined);
     assert.equal(store.readMedia('different-owner', threadId, file.id), undefined);
@@ -72,4 +73,23 @@ test('native forks re-encrypt attachments and keep original media scoped to its 
     assert.equal(db.readMedia(owner, child.id, parentFile.id), undefined);
     assert.equal(db.readMedia(owner, child.id, childFile.id), dataBase64);
     assert.ok(!JSON.stringify(db.listEvents(owner, child.id)).includes(dataBase64));
+});
+
+test('keeps safe reply names and treats unknown embedded resources as downloads', () => {
+    const files: MediaFile[] = [];
+    const blob = Buffer.from('archive').toString('base64');
+    const resource = (fields: Record<string, string>) =>
+        collectMedia(files, { type: 'resource', resource: { blob, ...fields } });
+    resource({ mimeType: 'application/zip', uri: 'file:///private/My%20work.zip?secret=1' });
+    resource({ mimeType: 'application/zip', uri: 'file:///private/My%20work.zip?secret=1' });
+    resource({ mimeType: 'application/x-other', name: 'dataset.or3' });
+    resource({ mimeType: 'image/svg+xml', name: '../unsafe.svg', blob: 'QQ==' });
+    resource({ mimeType: 'video/mp4', uri: 'file:///private/%2Fbad.mp4', blob: 'Qg==' });
+    resource({ mimeType: 'application/zip', name: 'bad.zip', blob: 'not base64' });
+    collectMedia(files, { type: 'resource', resource: { uri: 'file:///tmp/no-bytes.zip' } });
+    assert.deepEqual(files.map(f => [f.name, f.mimeType]), [
+        ['My work.zip', 'application/zip'], ['dataset.or3', 'application/octet-stream'],
+        ['attachment-3.bin', 'application/octet-stream'], ['attachment-4.mp4', 'video/mp4'],
+    ]);
+    assert.equal(files[0].dataBase64, blob);
 });

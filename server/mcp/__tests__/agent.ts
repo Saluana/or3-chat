@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { readResult, replyResult } from '../tools';
+import { readResult, replyResult } from '../../../shared/mcp/inbox';
 
 export async function startAgent(baseURL: string) {
     const callbackUrl = process.env.OR3_MCP_REDIRECT_URI!;
@@ -99,7 +99,7 @@ export async function startAgent(baseURL: string) {
             if (result.isError) throw Error('Refused');
             return z.object({ downloadUrl: z.url() }).parse(result.structuredContent).downloadUrl;
         },
-        async answer(text?: string) {
+        async answer(text?: string, attachments?: Record<string, string>[]) {
             const deadline = Date.now() + 20000;
             while (!queue.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
             const reference = queue.shift();
@@ -108,7 +108,7 @@ export async function startAgent(baseURL: string) {
             const item = readResult.parse(result.structuredContent).items[0];
             if (!item || item.requestId !== reference) throw Error('Unexpected request');
             const reply = async () => replyResult.parse((await client.callTool({ name: 'inbox_reply',
-                arguments: { requestId: reference, text: text ?? item.text } })).structuredContent);
+                arguments: { requestId: reference, text: text ?? item.text, ...(attachments && { attachments }) } })).structuredContent);
             if ((await reply()).replyId !== (await reply()).replyId) throw Error('Duplicate answer');
             return item;
         },
