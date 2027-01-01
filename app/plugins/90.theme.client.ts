@@ -306,8 +306,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     // differ on a first request (for example, legacy localStorage exists but
     // its cookie has not been sent yet). Activating that preference here would
     // change component implementations and app config underneath hydration.
+    // Remote workspaces have no SSR markup to hydrate. Stage the saved sheet
+    // before showing chat instead of painting the default and switching later.
     const renderedTheme =
         sanitizeTheme(document.documentElement.getAttribute('data-theme')) ??
+        (runtimeConfig.public.authProvider === 'mac-remote' ? enabledStoredTheme(startupCookie) : null) ??
         DEFAULT_THEME;
     const { activeTheme, activeComponents, resolversVersion } = createThemeState(renderedTheme);
     const activationCoordinator = new ThemeActivationCoordinator();

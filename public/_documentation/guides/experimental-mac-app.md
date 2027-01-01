@@ -85,7 +85,7 @@ Enter 3–32 letters or digits, with optional single hyphens between them. Check
 
 The custom link opens your generated address in the browser. Your existing links, paired devices and privacy settings stay the same. Once connected, you can copy the new link immediately on the web. The Mac’s QR code and **Copy remote link** update within two minutes while connected.
 
-After **Allow**, the Mac shows pairing progress until your device appears under **Your devices**. If the first page takes a while after unlocking, choose **Reload workspace** when it appears. You can keep the pairing.
+After **Allow**, the Mac shows pairing progress until your device appears under **Your devices**. On refresh, OR3 reconnects to your Mac in the background before showing your chats. A thin progress bar appears if it takes a moment. If the first page takes a while after unlocking, choose **Reload workspace** when it appears. You can keep the pairing.
 
 In the remote browser, choose **Connect with OpenRouter** and authorize in the same tab. Unlock the workspace again if asked. The Mac saves the key for your account. Only connect to a Mac you trust.
 

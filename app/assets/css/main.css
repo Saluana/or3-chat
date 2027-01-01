@@ -135,7 +135,8 @@ body {
 }
 
 html:not([data-or3-booted]) .or3-boot-progress,
-html[data-or3-tab-restore] .or3-boot-progress {
+html[data-or3-tab-restore] .or3-boot-progress,
+dialog[open] > .or3-boot-progress {
 	position: fixed;
 	inset-inline: 0;
 	top: env(safe-area-inset-top, 0px);

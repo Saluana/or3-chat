@@ -661,9 +661,12 @@ it('keeps a recoverable screen after saving a PIN until the first workspace rend
     expect(ready).toHaveBeenCalledOnce();
     const dialog = gate.get<HTMLDialogElement>('dialog').element;
     expect(dialog.open).toBe(true);
+    expect(gate.find('[role=progressbar]').exists()).toBe(true);
+    expect(gate.text()).toBe('');
+    await vi.advanceTimersByTimeAsync(4000);
     expect(gate.get('[role=status]').text()).toContain('Opening');
     expect(gate.find('button').exists()).toBe(false);
-    await vi.advanceTimersByTimeAsync(12_000);
+    await vi.advanceTimersByTimeAsync(8000);
     expect(gate.get('button').text()).toBe('Reload workspace');
     expect(location.reload).not.toHaveBeenCalled();
     await gate.get('button').trigger('click');

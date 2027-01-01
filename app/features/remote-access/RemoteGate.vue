@@ -17,6 +17,17 @@ const {
 const dialog = ref<HTMLDialogElement>();
 const pinInput = ref<HTMLInputElement>();
 const opening = computed(() => page.value === 'workspace' && !props.workspaceReady());
+// Keep a single, opaque gate throughout the handshake and first render.
+// Fast reloads need no dialog copy. Never delay an unlock prompt or error.
+const waiting = computed(() => !problem.value && (page.value === 'connecting' || opening.value));
+const showDetails = ref(false);
+watch(waiting, (pending, _, cleanup) => {
+    showDetails.value = false;
+    if (!pending) return;
+    const timer = setTimeout(() => { showDetails.value = true; }, 4000);
+    cleanup(() => clearTimeout(timer));
+}, { immediate: true });
+const quiet = computed(() => waiting.value && !showDetails.value);
 const slow = ref(false);
 watch(opening, (waiting, _, cleanup) => {
     slow.value = false;
@@ -34,8 +45,9 @@ watchEffect(() => {
 
 <template>
     <!-- Mounted independently so no workspace, background sync or account store starts until verified. -->
-    <dialog ref="dialog" aria-label="OR3 remote access" @cancel.prevent>
-        <section :aria-busy="busy">
+    <dialog ref="dialog" :class="{ quiet }" aria-label="OR3 remote access" @cancel.prevent>
+        <span v-if="quiet" class="or3-boot-progress" role="progressbar" aria-label="Loading workspace" />
+        <section v-else :aria-busy="busy">
             <p class="identity">OR3 Chat</p>
             <p v-if="problem" role="alert">{{ problem }}</p>
             <template v-if="page === 'private'">
@@ -113,6 +125,13 @@ dialog {
     font-size: 0.9375rem;
 }
 dialog::backdrop { background: var(--md-surface, Canvas); }
+dialog.quiet {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    overflow: visible;
+}
 dialog:focus { outline: none; }
 section, form { display: grid; gap: 0.875rem; }
 h1 { font-family: inherit !important; font-size: 1.25rem; font-weight: 600; line-height: 1.3; }
