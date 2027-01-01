@@ -3,12 +3,13 @@ import { onMounted, ref } from 'vue';
 import { useToast } from '#imports';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
+import { isRemoteAccess } from '~/utils/remote-access';
 import DashboardListRow from './DashboardListRow.vue';
 
 const { settings, set, ensureLoaded } = useAiSettings();
 const busy = ref(true);
 const toast = useToast();
-const { instanceOff, noRelay, trustedClient } = useAgentAccess();
+const access = isRemoteAccess() ? null : useAgentAccess();
 onMounted(async () => {
     try { await ensureLoaded(); }
     catch { toast.add({ title: 'Couldn’t load your setting. Try again.', color: 'error' }); }
@@ -47,13 +48,15 @@ async function save(
                         :disabled="busy" @update:model-value="save('experimentalPromptSelection', $event)" />
                 </template>
             </DashboardListRow>
-            <DashboardListRow static label="Agents (Experimental)"
+            <DashboardListRow v-if="!access" static label="Agents"
+                description="Open OR3 on the host Mac to use its agents." />
+            <DashboardListRow v-else static label="Agents (Experimental)"
                 description="Chat with agents on your computer. You choose which agents to connect there. Turning this on grants no access.">
-                <span v-if="settings.experimentalAgents && !trustedClient && instanceOff" role="status"
+                <span v-if="settings.experimentalAgents && !access.trustedClient && access.instanceOff.value" role="status"
                     class="dashboard-list-description mt-1 block">
                     Ask your server administrator to enable Agents.
                 </span>
-                <span v-else-if="settings.experimentalAgents && noRelay" role="status"
+                <span v-else-if="settings.experimentalAgents && access.noRelay.value" role="status"
                     class="dashboard-list-description mt-1 block">
                     Use OR3 for Mac or ask your administrator to set up a relay for other devices.
                 </span>

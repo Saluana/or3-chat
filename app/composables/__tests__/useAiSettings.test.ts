@@ -84,7 +84,7 @@ describe('useAiSettings', () => {
         await api.set({ masterSystemPrompt: 'unrelated' });
         expect(api.settings.value.experimentalAgents).toBe(enabled);
         const stored = JSON.parse((await getKvByName('ai_settings'))!.value!);
-        expect(stored.experimentalAgents).not.toBe(true);
+        expect(stored).not.toHaveProperty('experimentalAgents');
     });
 
     it.each([false, undefined])('keeps managed window settings across loads with a stored choice of %s', async experimentalAgents => {
