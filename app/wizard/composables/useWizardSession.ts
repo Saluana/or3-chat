@@ -400,6 +400,8 @@ export function useWizardSession() {
     const isDeploying = ref(false);
     const isTestingConnection = ref(false);
     let connectionCheck: AbortController | undefined;
+    let modeEdited = false;
+    let pendingTarget: { submitted: WizardSession; requestId: string } | undefined;
 
     function invalidateConnectionCheck() {
         connectionCheck?.abort();
@@ -479,7 +481,10 @@ export function useWizardSession() {
         value: WizardAnswers[TKey]
     ): void {
         if (!session.value) return;
-        if (!Object.is(session.value.answers[key], value)) invalidateConnectionCheck();
+        if (!Object.is(session.value.answers[key], value)) {
+            invalidateConnectionCheck();
+            if (key === 'wizardMode') modeEdited = true;
+        }
 
         session.value = {
             ...session.value,
@@ -557,6 +562,7 @@ export function useWizardSession() {
     function buildPatchFromStep(step: WizardStep): Partial<WizardAnswers> {
         const patch: Partial<WizardAnswers> = {};
         for (const field of getVisibleWizardFields(step, answers.value)) {
+            if (field.key === 'wizardMode' && !modeEdited) continue;
             const value = answers.value[field.key];
             if (value !== undefined) {
                 patch[field.key] = value as never;
@@ -572,6 +578,10 @@ export function useWizardSession() {
         // Inputs remain editable on slow connections. Keep the server's
         // computed defaults, but never advance past a newer local edit.
         if (!session.value || session.value.id !== submitted.id) return false;
+        if (pendingTarget?.submitted === submitted) {
+            pendingTarget = undefined;
+            modeEdited = session.value.answers.wizardMode !== submitted.answers.wizardMode;
+        }
         if (session.value !== submitted) {
             const current = session.value.answers;
             const keys = Object.keys(current) as (keyof WizardAnswers)[];
@@ -592,7 +602,8 @@ export function useWizardSession() {
     }
 
     async function persistAnswerPatch(
-        patch: Partial<WizardAnswers>
+        patch: Partial<WizardAnswers>,
+        requestId?: string
     ): Promise<boolean> {
         if (isSaving.value) return false;
         if (!session.value || Object.keys(patch).length === 0) return true;
@@ -605,7 +616,8 @@ export function useWizardSession() {
                 method: 'PATCH',
                 headers: wizardFetchHeaders(),
                 body: {
-                    sessionId: session.value.id,
+                    sessionId: submitted.id,
+                    requestId,
                     patch,
                 },
                 timeoutMs: SAVE_TIMEOUT_MS,
@@ -623,7 +635,9 @@ export function useWizardSession() {
                     if (
                         hasSession(reconciled) &&
                         reconciled.session.id === submitted.id &&
-                        patchMatchesAnswers(patch, reconciled.session.answers)
+                        (requestId
+                            ? reconciled.session.metadata.lastRequestId === requestId
+                            : patchMatchesAnswers(patch, reconciled.session.answers))
                     ) {
                         return applyServerSession(submitted, reconciled.session);
                     }
@@ -647,6 +661,15 @@ export function useWizardSession() {
     async function saveStep(step = currentStep.value): Promise<boolean> {
         if (isSaving.value) return false;
         if (!session.value || !step) return true;
+        if (step.id === 'target') {
+            // Each edit replaces the session object. An unchanged retry keeps
+            // its ID, even when both the PATCH response and the GET were lost.
+            // Only the server knows which credentials belong to this file.
+            if (pendingTarget?.submitted !== session.value) {
+                pendingTarget = { submitted: session.value, requestId: globalThis.crypto.randomUUID() };
+            }
+            return persistAnswerPatch(buildPatchFromStep(step), pendingTarget.requestId);
+        }
         const generated = fillEmptyRequiredSecrets([step]);
         return persistAnswerPatch({
             ...generated,
@@ -947,6 +970,8 @@ export function useWizardSession() {
             }
             const response = saved ?? await loadSession();
             if (!hasSession(response)) throw new Error('Setup session unavailable.');
+            pendingTarget = undefined;
+            modeEdited = false;
             session.value = response.session;
             setSessionStorageItem(SESSION_STORAGE_KEY, response.session.id);
             if (response.wizardToken?.trim()) {

@@ -822,14 +822,24 @@ export class Or3CloudWizardApi implements WizardApi {
 
     async submitAnswers(
         id: string,
-        patch: Partial<WizardAnswers>
+        patch: Partial<WizardAnswers>,
+        requestId?: string
     ): Promise<WizardSession> {
-        return withSessionLock(id, () => this.#submitAnswers(id, patch));
+        if (requestId !== undefined && (typeof requestId !== 'string' ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) {
+            throw new Error('Invalid wizard request ID.');
+        }
+        return withSessionLock(id, () => this.#submitAnswers(id, patch, requestId));
     }
 
-    async #submitAnswers(id: string, patch: Partial<WizardAnswers>) {
+    async #submitAnswers(id: string, patch: Partial<WizardAnswers>, requestId?: string) {
         const session = await readSession(id);
         const previous = getFullAnswersForSession(session);
+        // Acknowledgement may have been lost after the target and its inferred
+        // template were committed. Do not apply the patch or advance twice.
+        if (requestId && session.metadata.lastRequestId === requestId) {
+            return { ...session, answers: previous };
+        }
         const instanceDir = patch.instanceDir ?? previous.instanceDir;
         const envFile = patch.envFile ?? previous.envFile;
         let nextAnswers = previous;
@@ -846,11 +856,11 @@ export class Or3CloudWizardApi implements WizardApi {
                 dryRun: previous.dryRun,
                 skipWriteBackup: previous.skipWriteBackup,
             };
-            // The target form echoes its current template and may include
-            // generated secrets. The destination owns those values.
+            // Older clients echo the current template and generated secrets.
+            // Browser requests with an ID only include explicit mode edits.
             patch = { ...patch };
             for (const key of SECRET_ANSWER_KEYS) delete patch[key];
-            if (patch.wizardMode === previous.wizardMode && Object.keys(map).length) delete patch.wizardMode;
+            if (!requestId && patch.wizardMode === previous.wizardMode && Object.keys(map).length) delete patch.wizardMode;
             if (patch.presetName === previous.presetName) delete patch.presetName;
             nextAnswers.basicAuthInviteTokenSecret ||= generateSecureSecret(48);
         }
@@ -897,6 +907,7 @@ export class Or3CloudWizardApi implements WizardApi {
 
         const nextSession: WizardSession = {
             ...session,
+            metadata: { ...session.metadata, lastRequestId: requestId },
             updatedAt: nowIso(),
             answers: nextAnswers,
             currentStepId: nextStepId(nextAnswers, session.currentStepId),

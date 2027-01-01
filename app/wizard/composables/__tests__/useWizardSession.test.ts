@@ -1,5 +1,9 @@
 // Server wizard tests submit complete patches. Only the interactive session
 // can receive another edit while waiting for a previous step to save.
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { patchWizardSession, useWebWizardApi } from '~~/server/wizard';
 import { nextTick } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultAnswers } from '~~/shared/cloud/wizard/catalog';
@@ -234,5 +238,72 @@ it('releases hung saves on timeout, reconciles lost acknowledgements without rep
         expect(wizard.isTestingConnection.value).toBe(false);
     } finally {
         vi.useRealTimers();
+    }
+});
+
+it.each([true, false])('keeps the destination stack after losing the target save acknowledgement (GET succeeds=%s)', async reconcile => {
+    const home = await mkdtemp(join(tmpdir(), 'or3-wizard-retry-'));
+    vi.stubEnv('OR3_CLOUD_WIZARD_HOME', home);
+    try {
+        const { wizard, fetchMock } = setup();
+        const api = useWebWizardApi();
+        const destination = await mkdtemp(join(home, 'destination-'));
+        await writeFile(join(destination, '.env'), [
+            'OR3_AUTH_PROVIDER=supabase',
+            'OR3_SYNC_PROVIDER=sqlite',
+            'NUXT_PUBLIC_STORAGE_PROVIDER=supabase',
+            'OR3_SUPABASE_URL=http://localhost:54321',
+            'OR3_SUPABASE_ANON_KEY=destination-anon',
+            'OR3_SUPABASE_SERVICE_ROLE_KEY=destination-service',
+            'OR3_SUPABASE_BUCKET=originals',
+            'OR3_ADMIN_PASSWORD=DestinationPassword123!', '',
+        ].join('\n'));
+        const initial = await api.createSession({ instanceDir: home });
+        expect(initial.answers.wizardMode).toBe('preset-local');
+        wizard.session.value = initial;
+        wizard.currentStepId.value = 'target';
+        wizard.updateAnswer('targetAdvancedEnabled', true);
+        wizard.updateAnswer('instanceDir', destination);
+        const requests: Parameters<typeof patchWizardSession>[0][] = [];
+        let committed: WizardSession | undefined;
+        fetchMock.mockImplementation(async (_, init) => {
+            if (init?.method === 'PATCH') {
+                const body = JSON.parse(String(init.body)) as Parameters<typeof patchWizardSession>[0];
+                requests.push(body);
+                const session = await patchWizardSession(body);
+                if (!committed) {
+                    committed = session;
+                    throw Object.assign(new Error('Lost acknowledgement'), { name: 'TimeoutError' });
+                }
+                return Response.json({ session });
+            }
+            if (!reconcile) throw new TypeError('Offline');
+            return Response.json({ session: await api.resumeSession(initial.id) });
+        });
+        expect(await wizard.goToNextStep()).toBe(reconcile);
+        if (!reconcile) {
+            expect(await wizard.goToNextStep()).toBe(true);
+            expect(requests[1]?.requestId).toBe(requests[0]?.requestId);
+        }
+        expect(requests).toHaveLength(reconcile ? 1 : 2);
+        expect(requests[0]?.requestId).toBeTruthy();
+        expect(requests[0]?.patch).not.toHaveProperty('wizardMode');
+        expect(wizard.session.value?.currentStepId).toBe(committed?.currentStepId);
+        expect(wizard.answers.value).toMatchObject({
+            instanceDir: destination, wizardMode: 'custom', authProvider: 'supabase',
+            storageProvider: 'supabase', syncProvider: 'sqlite', supabaseServiceRoleKey: 'destination-service',
+        });
+        const plan = await api.apply(initial.id, { dryRun: true });
+        expect(plan.envUpdates.OR3_SUPABASE_SERVICE_ROLE_KEY).toBe('destination-service');
+        // A subsequent explicit template choice is a different operation.
+        wizard.currentStepId.value = 'target';
+        wizard.updateAnswer('wizardMode', 'preset-local');
+        expect(await wizard.saveStep()).toBe(true);
+        expect(requests.at(-1)?.requestId).not.toBe(requests[0]?.requestId);
+        expect(requests.at(-1)?.patch.wizardMode).toBe('preset-local');
+        expect(wizard.answers.value.authProvider).toBe('basic-auth');
+    } finally {
+        vi.unstubAllEnvs();
+        await rm(home, { recursive: true, force: true });
     }
 });
