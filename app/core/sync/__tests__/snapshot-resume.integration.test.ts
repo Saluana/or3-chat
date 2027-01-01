@@ -252,6 +252,35 @@ describe('durable first-sync save point', () => {
         } finally { clock.mockRestore(); }
     });
 
+    it.each(['throttled', 'accepted'])('keeps newer live coverage when a pending snapshot ACK is %s', async outcome => {
+        const transport = provider();
+        const first = Promise.withResolvers<void>();
+        transport.updateCursor.mockReturnValueOnce(first.promise);
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+        try {
+            await createManager(transport).start();
+            const receive = transport.subscribe.mock.calls[0]![3]!.onPage!;
+            const page = { historyIncarnation: 'I', ...FULL_HISTORY_PULL_RETENTION, changes: [], nextCursor: 11, hasMore: false };
+            await receive(10, page);
+            expect((await db.sync_state.get(getSyncStateId(scope)))?.cursor).toBe(11);
+            expect(transport.updateCursor).toHaveBeenCalledTimes(1);
+            if (outcome === 'throttled') {
+                first.reject({ status: 429, retryAfterMs: 25_000 });
+                await receive(11, { ...page, nextCursor: 12 });
+                clock.mockReturnValue(Date.now() + 24_999);
+                await receive(12, { ...page, nextCursor: 12 });
+                expect(transport.updateCursor).toHaveBeenCalledTimes(1);
+                clock.mockReturnValue(Date.now() + 1);
+            } else {
+                first.resolve();
+            }
+            const latest = outcome === 'throttled' ? 12 : 11;
+            await receive(latest, { ...page, nextCursor: latest });
+            await receive(latest, { ...page, nextCursor: latest });
+            expect(transport.updateCursor.mock.calls.map(([, , version]) => version)).toEqual([10, latest]);
+        } finally { first.resolve(); clock.mockRestore(); }
+    });
+
     it('rejects a repeated continuation across an app reopen and keeps canonical data hidden', async () => {
         const initial = new SnapshotStager(db, scope, ['kv']);
         await initial.start(nowOptions());
