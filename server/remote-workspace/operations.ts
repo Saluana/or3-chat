@@ -75,10 +75,23 @@ export function fileHandles() {
             files.set(id, { path: json.url, upload, until: json.expiresAt, mime: typeof mime === 'string' ? mime : undefined });
             return Response.json({ ...json, headers: undefined, url: prefix + '?handle=' + id });
         },
-        take(id: string, upload: boolean, body: ReadableStream<Uint8Array>): LocalOperation | undefined {
+        take(id: string, upload: boolean, body: ReadableStream<Uint8Array>, data: Record<string, unknown>): LocalOperation | undefined {
             const file = files.get(id);
             if (!file || file.upload !== upload || file.until <= Date.now()) return;
             files.delete(id);
+            // Older tabs reject unfamiliar response metadata. Only send range headers on opt-in.
+            if (!upload && data.ranges === true) {
+                const { range, validator } = data;
+                const headers: Record<string, string> = {};
+                if (range !== null || validator !== null) {
+                    // The filesystem provider issues a quoted SHA-256 ETag. Only resume a suffix.
+                    if (typeof range !== 'string' || !/^bytes=[1-9]\d{0,9}-$/.test(range) ||
+                        typeof validator !== 'string' || !/^"[a-f0-9]{64}"$/.test(validator)) return;
+                    headers.range = range;
+                    headers['if-range'] = validator;
+                }
+                return { method: 'GET', path: file.path, downloadRanges: true, headers };
+            }
             return { method: upload ? 'PUT' : 'GET', path: file.path, mime: file.mime, body: upload ? body : undefined };
         },
     };

@@ -75,9 +75,9 @@ Let changes sync before restoring. OR3 checks the replacement and keeps the prev
 
 Remote access is an opt-in preview. It appears in builds connected to an OR3 remote access service. You need a paid OR3 account to host a Mac. Keep the local server running and the Mac awake.
 
-1. Open **Settings → Server and backups → Remote access**. Choose **Enable remote access**, confirm with macOS and approve the connection in your OR3 account.
+1. Open **Settings → Remote access**. Choose **Enable remote access**, confirm with macOS and approve the connection in your OR3 account.
 2. Wait for **Private**. Scan the QR code on your phone and sign in with the same OR3 account. If the code expires, choose **Pair a device**.
-3. Check that the digits match on both screens before choosing **Allow** on the Mac. Create a passkey or choose a six-digit PIN on your device.
+3. Check that the digits match on both screens before choosing **Allow** on the Mac. Create a passkey or choose a six-digit PIN on your device. Before saving a PIN, you can still choose **Create passkey** on a supported device.
 
 OR3 generates your address automatically. To choose a name, open **Settings → Account → Remote access** on the web, or choose **Custom address** in the Mac’s remote access settings. Sign in with the paid account you’ll use on the Mac. You can reserve a name from your phone before connecting the Mac.
 
@@ -85,11 +85,11 @@ Enter 3–32 letters or digits, with optional single hyphens between them. Check
 
 The custom link opens your generated address in the browser. Your existing links, paired devices and privacy settings stay the same. Once connected, you can copy the new link immediately on the web. The Mac’s QR code and **Copy remote link** update within two minutes while connected.
 
-**Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. If a reply stops, let the workspace reconnect and check the chat before sending again.
+**Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
 
-Remote access opens your original personal workspace. If another workspace is active or someone else belongs to that workspace, remote access is unavailable. Preferences and plugin permissions stay on each device.
+Remote access opens your original personal workspace. If another workspace is active or someone else belongs to that workspace, remote access is unavailable. Return to your original personal workspace on the Mac and choose **Try again** on your device once you’re its only member. Preferences and plugin permissions stay on each device.
 
-If your OR3 sign-in expires, sign in again with the same account. Your device stays paired. Choose **Forget this device** to clear the saved link on that device.
+If your OR3 sign-in expires, sign in again with the same account. Your device stays paired. If the Mac asks you to pair again after an owner password change, choose **Forget this device** to clear its saved link, then pair it again.
 
 #### Invite someone
 
@@ -100,6 +100,10 @@ Members use a password on your server. Each gets a separate workspace and suppli
 The preview supports up to 32 member accounts and 1 GiB of files per member. Keep more than 2 GiB free on the Mac to enable sharing and let members save changes.
 
 **Admin dashboard → Registration** starts in **Invite only** each time you enable sharing. **Registration closed** blocks new accounts. Choosing **Open registration** and confirming lets anyone with the link create an account. Existing members can still sign in with registration closed.
+
+If a shared link opens **Private workspace**, the Mac may be asleep. Once the host wakes it and turns on sharing, choose **Check for member access**. OR3 also checks when you return to the tab or come back online.
+
+If the connection drops while you create an account or change your password, try **Sign in instead** with your current password. This works if the Mac finished setting up access. If it saved your password but access is incomplete, ask the host for a new invitation and open it with your current password. If the original invitation is still valid, **Use invitation** returns to that form.
 
 Choose **Make private** to disconnect members and invalidate outstanding remote invitations. You can do this while the Mac is offline. Members’ accounts and files stay on the Mac.
 

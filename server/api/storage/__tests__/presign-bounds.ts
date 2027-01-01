@@ -1,16 +1,14 @@
 import type { H3Event } from 'h3';
 import { describe, expect, it, type Mock } from 'vitest';
 import { STORAGE_CONTROL_BODY_LIMIT_BYTES } from '../../../utils/security/limited-json-body';
-import { resolveSessionContextMock } from './control-fixture';
+import { makeEvent, readBodyMock, resolveSessionContextMock } from './control-fixture';
 
 export function checkPresignBodyBounds({
-    load,
-    readBodyMock,
+    handler,
     makeValidBody,
     presignMock,
 }: {
-    load: () => Promise<(event: H3Event) => Promise<unknown>>;
-    readBodyMock: Mock;
+    handler: (event: H3Event) => Promise<unknown>;
     makeValidBody: () => object;
     presignMock: Mock;
 }) {
@@ -29,9 +27,8 @@ export function checkPresignBodyBounds({
         });
 
         it('rejects a declared oversized body with 413 before reading it', async () => {
-            const handler = await load();
             readBodyMock.mockResolvedValue(makeValidBody());
-            const event = { context: {}, node: { req: { headers: { 'content-length': String(tooLarge) } } } } as unknown as H3Event;
+            const event = makeEvent({ 'content-length': String(tooLarge) });
 
             await expect(handler(event)).rejects.toMatchObject({ statusCode: 413 });
 
@@ -41,7 +38,6 @@ export function checkPresignBodyBounds({
         });
 
         it('rejects an oversized chunked body with 413 as soon as the limit is crossed', async () => {
-            const handler = await load();
             const body = { ...makeValidBody(), padding: 'x'.repeat(tooLarge) };
             readBodyMock.mockResolvedValue(body);
             const bytes = Buffer.from(JSON.stringify(body));
@@ -66,8 +62,6 @@ export function checkPresignBodyBounds({
             ['a JSON number', '123'],
             ['malformed JSON', '{"workspace_id": '],
         ])('answers 400 for %s', async (_label, raw) => {
-            const handler = await load();
-
             await expect(handler({ context: {}, node: { req: streamed([Buffer.from(raw)]) } } as unknown as H3Event))
                 .rejects.toMatchObject({ statusCode: 400 });
 

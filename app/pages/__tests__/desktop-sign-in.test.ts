@@ -1,14 +1,18 @@
 import { computed, ref } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import DesktopSignIn from '../desktop/sign-in.vue';
 import Authorize from '../remote-access/authorize.vue';
 import Manage from '../remote-access/manage.vue';
 import { forgetOwner, openOwner } from '~/features/remote-access/owner';
 import { useRemoteGate } from '~/features/remote-access/useRemoteGate';
-import { remoteRequest } from '~/utils/remote-access';
+import { remoteRequest, setRemoteTransport } from '~/utils/remote-access';
+import { askPasskey, canUsePasskey } from '~~/packages/agent-link/src/secure/passkey';
+import { MemoryNetwork } from '~~/packages/agent-link/test-kit/memory';
+import { workspaceChannel } from '~~/shared/remote-access/workspace';
 import { openGuest } from '~/features/remote-access/guest';
 
+vi.mock('~~/packages/agent-link/src/secure/passkey', () => ({ canUsePasskey: vi.fn(), askPasskey: vi.fn() }));
 vi.mock('~/utils/remote-access', () => ({ remoteRequest: vi.fn(), setRemoteTransport: vi.fn() }));
 vi.mock('~/features/remote-access/owner', () => ({ openOwner: vi.fn(), forgetOwner: vi.fn() }));
 vi.mock('~/features/remote-access/guest', () => ({ openGuest: vi.fn(), clearGuest: vi.fn() }));
@@ -127,11 +131,11 @@ const session = { session: { authenticated: true, workspace: { id: 'w' }, user: 
 const pipe = (closed = new Promise<'lost'>(() => {})) => ({
     closed, send: vi.fn(), close: vi.fn(), messages: { async *[Symbol.asyncIterator]() {} },
 });
-async function startGate(invite: string | null = null) {
+async function startGate(invite: string | null = null, device: string | null = null) {
     const ready = vi.fn(), cleanup = vi.fn();
     let gate!: ReturnType<typeof useRemoteGate>;
     const wrapper = mount({ setup() {
-        gate = useRemoteGate({ invite, device: null }, ready, cleanup);
+        gate = useRemoteGate({ invite, device }, ready, cleanup);
         return () => null;
     } });
     await flushPromises();
@@ -225,4 +229,464 @@ it('keeps member logout on sign-in even with a paired owner and preserves the li
     await owner.gate.connect();
     expect(history.replaceState).toHaveBeenLastCalledWith(null, '', '/#owner');
     expect(forgetOwner).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('keeps the owner flow on a shared Mac after a lost approval reply (cookie %s)', async completed => {
+    const id = 'a'.repeat(43);
+    const key = 'or3:remote:device-verifier';
+    sessionStorage.setItem(key, JSON.stringify({ id, verifier: 'b'.repeat(43) }));
+    onTestFinished(() => { sessionStorage.removeItem(key); });
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(host))
+        .mockRejectedValueOnce(new TypeError('Network changed during exchange'))
+        .mockResolvedValueOnce(Response.json(host))
+        .mockResolvedValueOnce(completed ? Response.json(host) : new Response(null, { status: 403 }));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+    vi.mocked(openOwner).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(completed ? session : { session: null }));
+    const { gate, ready } = await startGate(null, id);
+    expect(gate.page.value).toBe('unavailable');
+    expect(sessionStorage.getItem(key)).toBeNull();
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+        '/api/remote-access/bootstrap', '/api/remote-access/device/exchange',
+        '/api/remote-access/bootstrap', '/api/remote-access/device',
+    ]);
+    expect(openGuest).not.toHaveBeenCalled();
+    expect(gate.page.value).toBe(completed ? 'workspace' : 'private');
+    expect(ready).toHaveBeenCalledTimes(completed ? 1 : 0);
+});
+
+it('recovers a one-time invitation after a temporary Mac error without replaying credentials', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(new Response(null, { status: 502 }))
+        .mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ email: 'invited@example.com' }));
+    const { gate } = await startGate('ABCD2345');
+    expect(gate.page.value).toBe('unavailable');
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(gate.page.value).toBe('member');
+    expect(gate.invited.value).toBe(true);
+    expect(gate.email.value).toBe('invited@example.com');
+    expect(vi.mocked(remoteRequest).mock.calls.map(([op]) => op)).toEqual([
+        'session.read', 'auth.invite', 'session.read', 'auth.invite',
+    ]);
+});
+
+it('keeps a refused invitation out of the retry loop', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const { gate } = await startGate('ABCD2345');
+    expect(gate.page.value).toBe('member');
+    expect(gate.invited.value).toBe(false);
+    expect(gate.problem.value).toContain('no longer valid');
+});
+
+it('holds workspace traffic off a replacement pipe until the Mac session is verified', async () => {
+    vi.stubGlobal('Blob', (await import('node:buffer')).Blob);
+    const transport = await vi.importActual<typeof import('~/utils/remote-access')>('~/utils/remote-access');
+    vi.mocked(setRemoteTransport).mockImplementation(transport.setRemoteTransport);
+    vi.mocked(remoteRequest).mockImplementation(transport.remoteRequest);
+    vi.stubGlobal('location', { origin: 'https://example.com', hash: '' });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    const network = new MemoryNetwork();
+    const mac = await network.host().start();
+    const checking = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    let reads = 0;
+    const restored = vi.fn();
+    window.addEventListener('or3:remote-workspace-reconnected', restored);
+    vi.mocked(openOwner).mockImplementation(async () => {
+        const device = await network.device.connect(mac.route, new AbortController().signal);
+        const server = (await mac.pipes[Symbol.asyncIterator]().next()).value;
+        let verified = false;
+        workspaceChannel(server, async (op, body) => {
+            await new Response(body).text();
+            calls.push(op);
+            if (op === 'session.read') {
+                if (++reads === 2) {
+                    checking.resolve();
+                    await resume.promise;
+                }
+                verified = true;
+                return Response.json(session);
+            }
+            return verified ? Response.json({}) : Response.json({ statusMessage: 'Not signed in' }, { status: 401 });
+        });
+        return device;
+    });
+    try {
+        const { gate, ready, wrapper } = await startGate();
+        await vi.waitFor(() => expect(gate.page.value).toBe('workspace'));
+        expect(transport.isRemoteWorkspacePaused()).toBe(false);
+        const reconnect = gate.connect();
+        await checking.promise;
+        expect(transport.isRemoteWorkspacePaused()).toBe(true);
+        const pull = () => transport.workspaceFetch('/api/sync/pull', { body: JSON.stringify({ scope: { workspaceId: 'w' } }) });
+        await expect(pull()).rejects.toThrow(TypeError);
+        expect(calls).toEqual(['session.read', 'session.read']);
+        expect(restored).not.toHaveBeenCalled();
+        resume.resolve();
+        await reconnect;
+        expect(transport.isRemoteWorkspacePaused()).toBe(false);
+        expect(restored).toHaveBeenCalledOnce();
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(() => expect(reads).toBe(3));
+        await flushPromises();
+        expect(restored).toHaveBeenCalledOnce();
+        expect((await pull()).status).toBe(200);
+        expect(calls.at(-1)).toBe('sync.pull');
+        expect(ready).toHaveBeenCalledOnce();
+        wrapper.unmount();
+        expect(transport.isRemoteWorkspacePaused()).toBe(true);
+    } finally {
+        resume.resolve();
+        window.removeEventListener('or3:remote-workspace-reconnected', restored);
+        transport.setRemoteTransport(null);
+        vi.mocked(setRemoteTransport).mockReset();
+        await mac.stop();
+    }
+});
+
+it('refreshes an expired Mac route without asking the owner to forget a paired device', async () => {
+    const actual = await vi.importActual<typeof import('~/features/remote-access/owner')>('~/features/remote-access/owner');
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(host))
+        .mockResolvedValueOnce(Response.json({ ...host, account: 'owner', expiresAt: Date.now() - 1 }))
+        .mockResolvedValueOnce(Response.json(host))
+        .mockResolvedValueOnce(Response.json({ ...host, account: 'owner', expiresAt: Date.now() + 60_000 }));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openOwner).mockImplementationOnce(actual.openOwner).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const { gate, ready, cleanup } = await startGate();
+    expect(gate.page.value).toBe('unavailable');
+    expect(gate.needsPairing.value).toBe(false);
+    expect(remoteRequest).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(openOwner).toHaveBeenCalledTimes(2);
+    expect(ready).toHaveBeenCalledOnce();
+    expect(forgetOwner).not.toHaveBeenCalled();
+    expect(cleanup).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('stops retrying a denied Mac session and offers the right recovery (pair again %s)', async pairingRequired => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openOwner).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockImplementation(async () => Response.json({ pairingRequired }, { status: 403 }));
+    const { gate, ready } = await startGate();
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(openOwner).toHaveBeenCalledOnce();
+    expect(gate.page.value).toBe('unavailable');
+    expect(gate.needsPairing.value).toBe(pairingRequired);
+    expect(gate.problem.value).toContain(pairingRequired ? 'Forget this device' : 'personal workspace');
+    expect(ready).not.toHaveBeenCalled();
+    expect(forgetOwner).not.toHaveBeenCalled();
+    if (pairingRequired) {
+        await gate.forget();
+        expect(forgetOwner).toHaveBeenCalledOnce();
+    } else {
+        vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+        await gate.connect();
+        expect(ready).toHaveBeenCalledOnce();
+    }
+});
+
+async function gateComponent() {
+    // jsdom has the dialog element but no modal methods.
+    const dialog = HTMLDialogElement.prototype;
+    for (const method of ['showModal', 'close'] as const) {
+        if (Object.hasOwn(dialog, method)) continue;
+        Object.defineProperty(dialog, method, {
+            value(this: HTMLDialogElement) { this.open = method === 'showModal'; },
+            configurable: true,
+        });
+        onTestFinished(() => { Reflect.deleteProperty(dialog, method); });
+    }
+    const { default: RemoteGate } = await import('~/features/remote-access/RemoteGate.vue');
+    return RemoteGate;
+}
+
+it.each(['wake', 'manual'])('finds member sign-in when a sleeping Mac starts sharing again (%s)', async mode => {
+    const RemoteGate = await gateComponent();
+    const asleep = { mode: 'private', cloudOrigin: host.cloudOrigin };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(asleep))
+        .mockResolvedValueOnce(Response.json(asleep))
+        .mockResolvedValueOnce(Response.json(host));
+    vi.stubGlobal('fetch', fetch);
+    location.hash = '#signed-out';
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }));
+    const gate = mount(RemoteGate, { props: {
+        fragment: { invite: null, device: null }, ready: vi.fn(), cleanup: vi.fn(),
+    } });
+    await flushPromises();
+    expect(gate.text()).toContain('Sign in with OR3');
+    const check = async () => {
+        if (mode === 'wake') window.dispatchEvent(new Event('online'));
+        else await gate.get('[data-check-sharing]').trigger('click');
+        await flushPromises();
+    };
+    await check();
+    expect(openGuest).not.toHaveBeenCalled();
+    expect(gate.text()).toContain('Sign in with OR3');
+    if (mode === 'manual') expect(gate.get('[role=alert]').text()).toContain('Mac is awake');
+    await check();
+    expect(gate.find('#email').exists()).toBe(true);
+    expect(openGuest).toHaveBeenCalledOnce();
+    expect(openOwner).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(Array(3).fill('/api/remote-access/bootstrap'));
+    expect(remoteRequest).toHaveBeenCalledOnce();
+});
+
+it.each([
+    { returning: false, enrolled: true }, { returning: true, enrolled: true },
+    { returning: false, enrolled: false }, { returning: true, enrolled: false },
+])('recovers a lost invitation confirmation (returning $returning, enrolled $enrolled)', async ({ returning, enrolled }) => {
+    const RemoteGate = await gateComponent();
+    const reply = Promise.withResolvers<Response>();
+    const email = 'invited@example.com';
+    const ready = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null, registrationMode: 'invite_only' }))
+        .mockResolvedValueOnce(Response.json({ email, returning }))
+        .mockReturnValueOnce(reply.promise)
+        .mockResolvedValueOnce(enrolled ? Response.json(session)
+            : Response.json({ clientDiscarded: true, invitationRequired: true }, { status: 403 }));
+    const gate = mount(RemoteGate, { attachTo: document.body, props: {
+        fragment: { invite: 'ABCD2345', device: null }, ready, cleanup: vi.fn(),
+    } });
+    await flushPromises();
+    await gate.get('#password').setValue('first password');
+    if (returning) await gate.get('#new-password').setValue('updated password');
+    await gate.get('form').trigger('submit');
+    expect(gate.get<HTMLInputElement>('#password').element.readOnly).toBe(true);
+    if (returning) expect(gate.get<HTMLInputElement>('#new-password').element.readOnly).toBe(true);
+    reply.reject(new Error('Lost confirmation'));
+    await flushPromises();
+    expect(gate.get<HTMLInputElement>('#password').element.readOnly).toBe(false);
+    expect(remoteRequest).toHaveBeenCalledTimes(3);
+    const button = (label: string) => gate.findAll('button').find(item => item.text() === label);
+    expect(button('Sign in instead')).toBeDefined();
+    await button('Sign in instead')!.trigger('click');
+    expect(gate.find('#new-password').exists()).toBe(false);
+    expect(gate.get<HTMLInputElement>('#email').element.value).toBe(email);
+    expect(gate.get<HTMLInputElement>('#password').element.value).toBe('');
+    await button('Use invitation')!.trigger('click');
+    expect(gate.find('#new-password').exists()).toBe(returning);
+    await button('Sign in instead')!.trigger('click');
+    expect(remoteRequest).toHaveBeenCalledTimes(3);
+    await gate.get('#password').setValue('current password');
+    await gate.get('form').trigger('submit');
+    await flushPromises();
+    expect(remoteRequest).toHaveBeenLastCalledWith('auth.signin', { email, password: 'current password' }, expect.anything());
+    if (enrolled) expect(ready).toHaveBeenCalledOnce();
+    else {
+        expect(ready).not.toHaveBeenCalled();
+        expect(gate.text()).toContain('new invitation');
+        expect(gate.text()).toContain('current password');
+        expect(gate.get<HTMLInputElement>('#password').element.value).toBe('');
+    }
+});
+
+it.each([false, true])('keeps unsent restore input while the Mac sleeps and rechecks sharing (changed %s)', async changed => {
+    const first = Promise.withResolvers<'lost'>();
+    vi.stubGlobal('fetch', vi.fn()
+        .mockResolvedValueOnce(Response.json(host))
+        .mockResolvedValueOnce(Response.json({ mode: 'private', cloudOrigin: host.cloudOrigin }))
+        .mockResolvedValueOnce(Response.json(changed ? { ...host, revision: 2 } : host)));
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe(first.promise));
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ email: 'member@example.com', returning: true }));
+    const { gate, ready } = await startGate('ABCD2345');
+    gate.password.value = 'previous password';
+    gate.newPassword.value = 'new password';
+    first.resolve('lost');
+    await flushPromises();
+    await gate.submit();
+    expect(gate.page.value).toBe('member');
+    expect(gate.problem.value).toContain('reconnect');
+    expect(gate.password.value).toBe('previous password');
+    expect(gate.newPassword.value).toBe('new password');
+    expect(openGuest).toHaveBeenCalledOnce();
+    expect(remoteRequest).toHaveBeenCalledTimes(2);
+
+    if (!changed) {
+        vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+        vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    }
+    await gate.submit();
+    expect(gate.password.value).toBe('');
+    expect(gate.newPassword.value).toBe('');
+    if (changed) {
+        expect(gate.page.value).toBe('unavailable');
+        expect(openGuest).toHaveBeenCalledOnce();
+        expect(remoteRequest).toHaveBeenCalledTimes(2);
+    } else {
+        expect(ready).toHaveBeenCalledOnce();
+        expect(remoteRequest).toHaveBeenCalledTimes(3);
+        expect(remoteRequest).toHaveBeenLastCalledWith('auth.signin', {
+            email: 'member@example.com', code: 'ABCD2345', password: 'previous password', newPassword: 'new password',
+        }, expect.anything());
+    }
+});
+
+it.each([false, true])('does not restart a slow reconnect on repeated taps (automatic %s)', async automatic => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const pending = Promise.withResolvers<Response>();
+    const fetch = vi.fn().mockRejectedValueOnce(new TypeError('Mac asleep'))
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValueOnce(Response.json(host));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openOwner).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate();
+    expect(gate.page.value).toBe('unavailable');
+    if (automatic) await vi.advanceTimersByTimeAsync(1_000);
+    else void gate.connect();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(gate.connecting.value).toBe(true);
+    const signal = fetch.mock.calls[1]![1].signal as AbortSignal;
+    void gate.connect();
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(signal.aborted).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    pending.resolve(Response.json(host));
+    await flushPromises();
+    expect(ready).toHaveBeenCalledOnce();
+    expect(gate.page.value).toBe('workspace');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(gate.connecting.value).toBe(false);
+});
+
+it('never submits a later password edit under an earlier sign-in click', async () => {
+    const first = Promise.withResolvers<'lost'>();
+    const reconnect = Promise.withResolvers<ReturnType<typeof pipe>>();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe(first.promise)).mockReturnValueOnce(reconnect.promise);
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ email: 'member@example.com', returning: true }))
+        .mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate('ABCD2345');
+    first.resolve('lost');
+    await flushPromises();
+    gate.password.value = 'previous password';
+    gate.newPassword.value = 'first choice';
+    const pending = gate.submit();
+    await flushPromises();
+    expect(openGuest).toHaveBeenCalledTimes(2);
+    gate.newPassword.value = 'partial edit';
+    reconnect.resolve(pipe());
+    await pending;
+    expect(remoteRequest).toHaveBeenCalledTimes(2);
+    expect(ready).not.toHaveBeenCalled();
+    expect(gate.newPassword.value).toBe('partial edit');
+    expect(gate.problem.value).toContain('Review');
+    expect(gate.busy.value).toBe(false);
+    gate.newPassword.value = 'completed edit';
+    await gate.submit();
+    expect(remoteRequest).toHaveBeenLastCalledWith('auth.signin', {
+        email: 'member@example.com', code: 'ABCD2345', password: 'previous password', newPassword: 'completed edit',
+    }, expect.anything());
+    expect(ready).toHaveBeenCalledOnce();
+});
+
+it.each(['setup', 'unsupported', 'locked'])('keeps remote PIN setup reversible only with an available passkey (%s)', async mode => {
+    const RemoteGate = await gateComponent();
+    const ready = vi.fn(), answer = vi.fn();
+    const options = { challenge: 'example' };
+    vi.mocked(canUsePasskey).mockResolvedValueOnce(mode !== 'unsupported');
+    vi.mocked(askPasskey).mockReset().mockResolvedValueOnce({ id: 'approved' });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openOwner).mockImplementationOnce(async (_info, ui) => {
+        answer(await ui.unlock({ options, lock: mode === 'locked' ? { state: 'locked', method: 'pin' } : { state: 'setup' } }));
+        return pipe();
+    });
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const gate = mount(RemoteGate, { attachTo: document.body, props: {
+        fragment: { invite: null, device: null }, ready, cleanup: vi.fn(),
+    } });
+    await flushPromises();
+    const button = (label: string) => gate.findAll('button').find(item => item.text() === label);
+    if (mode === 'setup') await button('Use a PIN instead')!.trigger('click');
+    expect(document.activeElement).toBe(gate.get('#pin').element);
+    await gate.get('#pin').setValue('27');
+    expect(answer).not.toHaveBeenCalled();
+    if (mode === 'setup') {
+        expect(button('Create passkey')).toBeDefined();
+        await button('Create passkey')!.trigger('click');
+        await flushPromises();
+        expect(askPasskey).toHaveBeenCalledWith('setup', options);
+        expect(answer).toHaveBeenCalledWith({ kind: 'passkey', response: { id: 'approved' } });
+        expect(openOwner).toHaveBeenCalledOnce();
+        expect(ready).toHaveBeenCalledOnce();
+    } else {
+        expect(button('Create passkey')).toBeUndefined();
+        expect(askPasskey).not.toHaveBeenCalled();
+    }
+    expect(forgetOwner).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('waits for the network instead of polling an offline phone (already offline %s)', async offline => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(!offline);
+    onTestFinished(() => { online.mockRestore(); vi.useRealTimers(); });
+    const fetch = vi.fn(async () => {
+        if (!navigator.onLine) throw new TypeError('Offline');
+        return Response.json(host);
+    }).mockRejectedValueOnce(new TypeError('Connection lost'));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(openOwner).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate();
+    expect(gate.page.value).toBe('unavailable');
+    online.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(120_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
+    // A manual retry remains possible when the browser misreports connectivity.
+    await gate.connect();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await flushPromises();
+    expect(ready).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(gate.page.value).toBe('workspace');
+});
+
+it('retires a discarded member session and signs in on a fresh pipe after workspace repair', async () => {
+    location.hash = '#signed-out';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockImplementation(async () => pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }))
+        .mockResolvedValueOnce(Response.json({ clientDiscarded: true }, { status: 403 }))
+        .mockResolvedValueOnce(Response.json(session));
+    const { gate, ready } = await startGate();
+    gate.email.value = 'guest@example.test';
+    gate.password.value = 'fixture';
+    await gate.submit();
+    expect(gate.page.value).toBe('member');
+    expect(gate.problem.value).toContain('personal workspace');
+    expect(gate.password.value).toBe('');
+    expect(gate.email.value).toBe('guest@example.test');
+    expect(vi.mocked(openGuest).mock.calls[0]![1].aborted).toBe(true);
+    expect(openGuest).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
+    gate.password.value = 'fixture';
+    await gate.submit();
+    expect(openGuest).toHaveBeenCalledTimes(2);
+    expect(ready).toHaveBeenCalledOnce();
 });

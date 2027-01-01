@@ -1,11 +1,9 @@
-import 'fake-indexeddb/auto';
 import Dexie, { type Transaction } from 'dexie';
 import { effectScope, ref } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
-import { evictWorkspaceDb, getWorkspaceDb, setActiveWorkspaceDb, type Or3DB } from '~/db/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useHooks } from '~/core/hooks/useHooks';
+import { createGate, installWorkspaceFixture } from '../../__tests__/workspace.fixture';
+import { setActiveWorkspaceDb, type Or3DB } from '~/db/client';
 import { useMessageEditing } from '../useMessageEditing';
 import type { SessionContext } from '~/core/hooks/hook-types';
 
@@ -16,25 +14,14 @@ vi.mock('#imports', async original => ({
 }));
 vi.mock('~/composables/auth/useSessionContext', () => ({ getCachedSessionContext: () => auth.session }));
 
-const databases: Array<{ id: string; db: Or3DB }> = [];
+const createWorkspace = installWorkspaceFixture();
 beforeEach(() => {
-    auth.cloud = false; auth.session = null;
-    setHookEngine(createTypedHookEngine(createHookEngine()));
-});
-afterEach(async () => {
-    vi.restoreAllMocks();
-    setActiveWorkspaceDb(null);
-    for (const { id, db } of databases.splice(0)) {
-        evictWorkspaceDb(id);
-        await Dexie.delete(db.name);
-    }
-    setHookEngine(null);
+    auth.cloud = false;
+    auth.session = null;
 });
 
 async function fixture(label: string) {
-    const id = `message-edit-${label}-${crypto.randomUUID()}`;
-    const db = getWorkspaceDb(id);
-    databases.push({ id, db });
+    const { id, db } = createWorkspace(`message-edit-${label}`);
     await db.threads.put({ id: 'thread', title: label, created_at: 1, updated_at: 1,
         deleted: false, clock: 1, status: 'ready', pinned: false, forked: false });
     await db.messages.put({ id: 'message', thread_id: 'thread', role: 'user',
@@ -52,14 +39,12 @@ function edit(content = 'A') {
 }
 
 function holdPreparation() {
-    let release!: () => void;
-    let entered!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const reached = new Promise<void>(resolve => { entered = resolve; });
+    const hold = createGate();
     useHooks().addFilter('db.messages.upsert:filter:input', async row => {
-        entered(); await gate; return row;
+        await hold.wait();
+        return row;
     });
-    return { release, reached };
+    return hold;
 }
 
 describe('message editor persistence ownership', () => {
@@ -189,12 +174,9 @@ describe('message editor persistence ownership', () => {
         setActiveWorkspaceDb(a.id);
         const { editor, message } = edit();
         const get = a.db.messages.get.bind(a.db.messages);
-        let release!: () => void;
-        let entered!: () => void;
-        const gate = new Promise<void>(resolve => { release = resolve; });
-        const reached = new Promise<void>(resolve => { entered = resolve; });
+        const { wait, release, reached } = createGate();
         vi.spyOn(a.db.messages, 'get').mockImplementationOnce(((key: string) => get(key).then(row => {
-            entered(); return Dexie.Promise.resolve(gate).then(() => row);
+            return Dexie.Promise.resolve(wait()).then(() => row);
         })) as typeof a.db.messages.get);
         const saving = editor.saveEdit().catch(error => error);
         await reached;

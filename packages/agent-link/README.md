@@ -94,6 +94,10 @@ Production builds don't contain any of this: `app/plugins/agent-dev-stand-ins.cl
 
 ## Checks
 
+Run from this package directory. The test command includes the offline iroh
+provider, mocked host route and Noise suites against the committed WebAssembly build. Browser and
+relay journeys remain separate in [iroh-web](iroh-web/README.md).
+
 ```bash
 npm run typecheck
 npm test

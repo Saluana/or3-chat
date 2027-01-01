@@ -3,24 +3,37 @@
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createApp, defineEventHandler, getCookie, readBody, setCookie, toNodeListener } from 'h3';
+import { createApp, createError, defineEventHandler, getCookie, getHeader, readBody, setCookie, setResponseHeader, setResponseStatus, toNodeListener } from 'h3';
 import { afterEach, expect, it, vi } from 'vitest';
+import { remoteRequest, setRemoteTransport, workspaceFetch } from '../../../app/utils/remote-access';
 import { MemoryNetwork } from '../../../packages/agent-link/test-kit/memory';
 import { workspaceChannel } from '../../../shared/remote-access/workspace';
 import { configureRemoteAdmin } from '../../admin/remote-registration';
 import middleware from '../../middleware/00.remote-workspace';
 import { serveWorkspace } from '../host';
+import * as identity from '../identity';
 import { jsonOperation } from '../operations';
 
-vi.mock('#imports', () => ({ useRuntimeConfig: () => ({}) }));
+vi.mock('#imports', () => ({ useRuntimeConfig: () => ({
+    public: { sync: { provider: 'sqlite' } }, auth: { invite: { tokenSecret: 'fixture' } },
+}) }));
+const consume = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+vi.mock('../../auth/registration', () => ({ resolveInviteToken: async () => ({
+    ok: true, payload: { invite_id: 'restore', email: 'guest@example.test' },
+}) }));
+vi.mock('../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => ({
+    listSignupInvites: async () => ({ invites: [{ id: 'restore', created_at: Date.now(), revoked_at: consume.mock.calls.length }] }),
+    revokeSignupInvite: consume,
+}) }));
+const version = vi.hoisted(() => vi.fn(async () => '1'));
 vi.mock('../../auth/registry', () => ({ getAuthProvider: () => ({
-    appSessionVersion: async () => '1',
+    appSessionVersion: version,
     startAppSession: async (event: Parameters<typeof setCookie>[0], id: string) => {
         setCookie(event, 'sid', id);
         return true;
@@ -34,11 +47,16 @@ vi.mock('../../auth/session', () => ({ resolveSessionContext: async (event: Para
 vi.mock('../../auth/can', () => ({ requireCan: vi.fn() }));
 vi.mock('../../utils/account-deletion/registry', () => ({ assertAccountOpen: vi.fn() }));
 
-async function pair() {
+async function openPipe() {
     const network = new MemoryNetwork();
     const host = await network.host().start();
     const pipe = await network.device.connect(host.route, new AbortController().signal);
     const server = (await host.pipes[Symbol.asyncIterator]().next()).value;
+    return { server, pipe, network };
+}
+
+async function pair() {
+    const { server, pipe, network } = await openPipe();
     return { server, client: workspaceChannel(pipe), network };
 }
 
@@ -118,14 +136,47 @@ it('limits scope and keeps tools and background work off the Mac', () => {
 it('pins the listener, separates cookie jars, resumes an approved guest and rejects a withdrawn generation', async () => {
     vi.stubEnv('OR3_MAC_MANAGED_LOCAL', 'true');
     const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' });
-    const cert = execFileSync('openssl', ['req', '-new', '-x509', '-key', '/dev/stdin', '-sha256',
-        '-days', '1', '-config', 'desktop/local-server.cnf'], { input: key });
+    const certDir = mkdtempSync(join(tmpdir(), 'or3-mac-cert-'));
+    let cert: Buffer;
+    try {
+        const keyPath = join(certDir, 'key.pem');
+        writeFileSync(keyPath, key, { mode: 0o600 });
+        cert = execFileSync('openssl', ['req', '-new', '-x509', '-key', keyPath, '-sha256',
+            '-days', '1', '-config', 'desktop/local-server.cnf']);
+    } finally {
+        rmSync(certDir, { recursive: true, force: true });
+    }
+    const etag = '"' + 'a'.repeat(64) + '"';
+    const downloads: Array<[string | undefined, string | undefined]> = [];
+    let afterChange: (() => void) | undefined;
     const app = createApp().use(middleware).use(defineEventHandler(async event => {
         if (!event.context.remoteWorkspace) return { error: true };
-        if (event.path === '/api/basic-auth/register') {
+        if (event.path === '/api/basic-auth/register' || event.path === '/api/basic-auth/sign-in') {
             const { email } = await readBody(event);
             setCookie(event, 'sid', email.split('@')[0]);
             return { ok: true };
+        }
+        if (event.path === '/api/basic-auth/change-password') {
+            await readBody(event);
+            afterChange?.();
+            return { ok: true };
+        }
+        if (event.path === '/api/storage/presign-download') {
+            await readBody(event);
+            return { url: '/api/storage/fs/download?token=test', expiresAt: Date.now() + 60_000 };
+        }
+        if (event.path === '/api/storage/fs/download?token=test') {
+            const range = getHeader(event, 'range');
+            const validator = getHeader(event, 'if-range');
+            downloads.push([range, validator]);
+            setResponseHeader(event, 'ETag', etag);
+            setResponseHeader(event, 'Accept-Ranges', 'bytes');
+            if (range === 'bytes=2-' && validator === etag) {
+                setResponseHeader(event, 'Content-Range', 'bytes 2-4/5');
+                setResponseStatus(event, 206);
+                return 'llo';
+            }
+            return 'hello';
         }
         const id = getCookie(event, 'sid');
         return { session: { authenticated: true, user: { id }, workspace: { id: 'workspace-' + id }, deploymentAdmin: true }, appAccessAllowed: true };
@@ -138,20 +189,22 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
     const origin = 'https://m-mac.example.test';
     const sharedSince = Date.now();
     const controllers: AbortController[] = [];
-    async function connect(role: 'owner' | 'member', generation = 1) {
-        const { server, client } = await pair();
+    async function connect(role: 'owner' | 'member', generation = 1, browser = false, revision = 1) {
+        const { server, pipe } = await openPipe();
+        const confirm = browser ? setRemoteTransport(pipe) : undefined;
+        const client = browser ? { request: remoteRequest } : workspaceChannel(pipe);
         const controller = new AbortController();
         controllers.push(controller);
         const done = serveWorkspace({
             messages: server.messages, closed: server.closed, send: bytes => server.send(bytes),
             close: () => { controller.abort(); server.close(); },
         }, {
-            role, deviceId: role, revision: 1, sharingGeneration: generation, sharedSince,
+            role, deviceId: role, revision, sharingGeneration: generation, sharedSince,
             origin, storageDirectory, signal: controller.signal, authenticated: vi.fn(),
             loopbackOrigin: 'https://127.0.0.1:' + (listener.address() as AddressInfo).port,
             certificate: cert, ownerEmail: 'owner@example.test',
         });
-        return { client, controller, done, read: async () => (await client.request('session.read', {})).json() };
+        return { client, controller, done, confirm, read: async () => (await client.request('session.read', {})).json() };
     }
     try {
         mkdirSync(join(storageDirectory, 'admin'));
@@ -163,10 +216,50 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
             INSERT INTO workspaces VALUES ('workspace-owner','owner',1,0), ('workspace-guest','guest',2,0);
             INSERT INTO workspace_members VALUES ('workspace-owner','owner','owner'), ('workspace-guest','guest','owner');`);
         configureRemoteAdmin({ origin, sharedSince, mode: 'open' });
-        const owner = await connect('owner');
+        vi.stubGlobal('window', { location: { origin } });
+        vi.stubGlobal('location', { origin });
+        const owner = await connect('owner', 1, true);
         const member = await connect('member');
         expect(await owner.read()).toMatchObject({ session: { user: { id: 'owner' }, deploymentAdmin: false } });
+        owner.confirm?.();
+        const grant = async () => {
+            const response = await owner.client.request('file.presignDownload', { workspace_id: 'workspace-owner' });
+            const { url } = await response.json() as { url: string };
+            expect(url).toContain('?handle=');
+            return url;
+        };
+        const first = await workspaceFetch(await grant());
+        expect(first.headers.get('accept-ranges')).toBe('bytes');
+        expect(first.headers.get('etag')).toBe(etag);
+        expect(first.headers.get('content-length')).toBe('5');
+        await first.body?.cancel();
+        const second = await grant();
+        const resumed = await workspaceFetch(second, { headers: { Range: 'bytes=2-', 'If-Range': etag } });
+        expect(resumed.status).toBe(206);
+        expect(resumed.headers.get('content-range')).toBe('bytes 2-4/5');
+        expect(resumed.headers.get('content-length')).toBe('3');
+        expect(resumed.headers.get('etag')).toBe(etag);
+        expect(await resumed.text()).toBe('llo');
+        expect((await workspaceFetch(second)).status).toBe(403);
+        expect((await workspaceFetch(await grant(), { headers: { Range: 'bytes=1-2,4-', 'If-Range': etag } })).status).toBe(403);
+        const changed = '"' + 'b'.repeat(64) + '"';
+        const replacement = await workspaceFetch(await grant(), { headers: { Range: 'bytes=2-', 'If-Range': changed } });
+        expect(replacement.status).toBe(200);
+        expect(await replacement.text()).toBe('hello');
+        const file = new URL(await grant(), origin).searchParams.get('handle')!;
+        const legacy = await owner.client.request('file.download', {}, undefined, { file });
+        expect(legacy.headers.has('etag')).toBe(false);
+        expect(await legacy.text()).toBe('hello');
+        expect(downloads).toEqual([[undefined, undefined], ['bytes=2-', etag], ['bytes=2-', changed], [undefined, undefined]]);
         expect(await member.read()).toMatchObject({ session: null });
+        const lookup = vi.spyOn(identity, 'invitation');
+        try {
+            lookup.mockRejectedValueOnce(createError({ statusCode: 503 }))
+                .mockRejectedValueOnce(createError({ statusCode: 403 }));
+            const invite = () => member.client.request('auth.invite', { code: 'ABCD2345' });
+            expect((await invite()).status).toBe(502);
+            expect((await invite()).status).toBe(403);
+        } finally { lookup.mockRestore(); }
         vi.stubEnv('OR3_STORAGE_FS_ROOT', join(storageDirectory, 'unavailable'));
         expect((await member.client.request('auth.signup', {})).status).toBe(507);
         expect(await owner.read()).toMatchObject({ session: { user: { id: 'owner' } } });
@@ -189,10 +282,52 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         expect(await handoff.read()).toMatchObject({ session: { user: { id: 'guest' } } });
         handoff.controller.abort('disconnected');
         await handoff.done;
-        expect(await (await connect('member', 2)).read()).toMatchObject({ session: null });
+        const nextMember = await connect('member', 2);
+        expect(await nextMember.read()).toMatchObject({ session: null });
+        sync.exec("INSERT INTO workspace_members VALUES ('workspace-guest','other','member')");
+        const refused = await nextMember.client.request('auth.signin', credentials);
+        expect(refused.status).toBe(403);
+        expect(await refused.json()).toMatchObject({ clientDiscarded: true });
+        sync.exec("DELETE FROM workspace_members WHERE workspace_id='workspace-guest' AND user_id='other'");
+        expect((await nextMember.client.request('session.read', {})).status).toBe(403);
+        nextMember.controller.abort('disconnected');
+        await nextMember.done;
+        const repaired = await connect('member', 2);
+        const accepted = await repaired.client.request('auth.signin', credentials);
+        expect(await accepted.json()).toMatchObject({ session: { user: { id: 'guest' } } });
+        // A restore invalidates the pin. Lose the connection after the grant was
+        // consumed and the password changed, before session enrollment can run.
+        db.exec("INSERT INTO basic_auth_accounts VALUES ('guest','guest@example.test')");
+        const restored = await connect('member', 3, false, 2);
+        afterChange = () => restored.controller.abort('disconnected');
+        const password = 'updated password';
+        await expect(restored.client.request('auth.signin', {
+            ...credentials, code: 'ABCD2345', newPassword: password,
+        })).rejects.toThrow('interrupted');
+        await restored.done;
+        expect(consume).toHaveBeenCalledOnce();
+        for (let retry = 0; retry < 2; retry++) {
+            const fresh = await connect('member', 3, false, 2);
+            const result = await fresh.client.request('auth.signin', { email: credentials.email, password });
+            expect(result.status).toBe(403);
+            expect(await result.json()).toMatchObject({ clientDiscarded: true, invitationRequired: true });
+            fresh.controller.abort('disconnected');
+            await fresh.done;
+        }
+        expect(consume).toHaveBeenCalledOnce();
         sync.exec("INSERT INTO workspace_members VALUES ('workspace-owner','guest','member')");
-        expect((await owner.client.request('session.read', {})).status).toBe(403);
+        const denied = await owner.client.request('session.read', {});
+        expect(denied.status).toBe(403);
+        expect(await denied.json()).not.toHaveProperty('pairingRequired');
+        sync.exec("DELETE FROM workspace_members WHERE workspace_id='workspace-owner' AND user_id='guest'");
+        version.mockResolvedValueOnce('2');
+        const stale = await connect('owner');
+        const expired = await stale.client.request('session.read', {});
+        expect(expired.status).toBe(403);
+        expect(await expired.json()).toMatchObject({ pairingRequired: true });
     } finally {
+        setRemoteTransport(null);
+        vi.unstubAllGlobals();
         controllers.forEach(controller => controller.abort());
         listener.close();
         listener.closeAllConnections();

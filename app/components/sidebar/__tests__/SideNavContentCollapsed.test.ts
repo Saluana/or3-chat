@@ -1,3 +1,4 @@
+import { agent, createSidebarNavigation } from './sidebar-fixtures';
 import { renderToString } from 'vue/server-renderer';
 import { hydrateInNextTask } from '~/utils/hydrate-in-next-task';
 import { mount } from '@vue/test-utils';
@@ -13,33 +14,9 @@ import {
 } from '~/core/workspace-profiles';
 import { isMobile } from '~/state/global';
 
-// Mock the sidebar composables
-const defaultMockPages: Array<{
-    id: string;
-    label: string;
-    icon: string;
-    order: number;
-    component: ReturnType<typeof vi.fn>;
-}> = [
-    {
-        id: 'test-page-1',
-        label: 'Test Page 1',
-        icon: 'pixelarticons:test',
-        order: 100,
-        component: vi.fn(),
-    },
-    {
-        id: 'test-page-2',
-        label: 'Test Page 2',
-        icon: 'pixelarticons:test2',
-        order: 50,
-        component: vi.fn(),
-    },
-];
-const mockListSidebarPages = ref(defaultMockPages.map((page) => ({ ...page })));
-
-const mockActivePageId = ref('sidebar-home');
-const mockSetActivePage = vi.fn().mockResolvedValue(true);
+const {
+    mockListSidebarPages, mockActivePageId, mockSetActivePage, resetPages,
+} = createSidebarNavigation('test-page-1', 'Test Page 1');
 const mockToastAdd = vi.fn();
 const mockPrefetch = vi.fn();
 const mockHydrated = vi.fn();
@@ -49,7 +26,6 @@ vi.mock('~/composables/agents/useAgentNavigation', async () => {
     const { computed } = await import('vue');
     return { useAgentNavigation: () => ({ connected: computed(() => agents.connected), newAgentThread: agents.start, error: agents.error }) };
 });
-const agent = (id: string, displayName: string) => ({ id, displayName, agentKey: 'hermes', profileId: 'default' });
 
 vi.mock('~/composables/sidebar/useSidebarPages', () => ({
     useSidebarPages: () => ({
@@ -111,11 +87,7 @@ describe('SideNavContentCollapsed', () => {
         vi.clearAllMocks();
         agents.connected = [];
         agents.error.value = '';
-        mockListSidebarPages.value = defaultMockPages.map((page) => ({
-            ...page,
-        }));
-        mockActivePageId.value = 'sidebar-home';
-        mockSetActivePage.mockResolvedValue(true);
+        resetPages();
         isMobile.value = false;
         setResolvedWorkspaceProfile(
             resolveWorkspaceProfile(
@@ -333,24 +305,6 @@ describe('SideNavContentCollapsed', () => {
     });
 
     it('shows hardcoded home button when home page is not in sidebar pages list', () => {
-        // Reset to default mock (no home page in list)
-        mockListSidebarPages.value = [
-            {
-                id: 'test-page-1',
-                label: 'Test Page 1',
-                icon: 'pixelarticons:test',
-                order: 100,
-                component: vi.fn(),
-            },
-            {
-                id: 'test-page-2',
-                label: 'Test Page 2',
-                icon: 'pixelarticons:test2',
-                order: 50,
-                component: vi.fn(),
-            },
-        ];
-
         const wrapper = mountRail();
 
         // Should render the hardcoded Home button and the test pages

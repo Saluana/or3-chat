@@ -102,8 +102,20 @@ async function expectStatus(promise: Promise<unknown>, statusCode: number): Prom
     await expect(promise).rejects.toMatchObject({ statusCode });
 }
 
+function useAdminWorkspace(workspaceId: string) {
+    requireAdminApiContextMock.mockResolvedValue({
+        principal: { kind: 'super_admin', username: 'root' },
+        session: { user: { id: 'admin-local' }, workspace: { id: workspaceId } },
+    });
+}
+
+const startRoute = (await import('../index.post')).default;
+
 describe('acquisition routes', () => {
     beforeEach(() => {
+        readBodyMock.mockReset();
+        getRouterParamMock.mockReset();
+        setResponseStatusMock.mockReset();
         requireAdminApiContextMock.mockReset().mockResolvedValue({
             principal: { kind: 'super_admin', username: 'root' },
         });
@@ -132,24 +144,22 @@ describe('acquisition routes', () => {
     });
 
     it('rejects an invalid start body before touching the pipeline', async () => {
-        readBodyMock.mockReset().mockResolvedValue({ pluginId: 'Alpha Bad' });
-        const handler = (await import('../index.post')).default;
+        readBodyMock.mockResolvedValue({ pluginId: 'Alpha Bad' });
 
-        await expectStatus(handler(makeEvent()), 400);
+        await expectStatus(startRoute(makeEvent()), 400);
         expect(acquisitionServiceForMock).not.toHaveBeenCalled();
     });
 
     it('refuses a reviewed install after the active workspace changes before starting', async () => {
-        readBodyMock.mockReset().mockResolvedValue({ pluginId: 'alpha', workspaceId: 'ws-old', expectedWorkspaceId: 'ws-old' });
+        readBodyMock.mockResolvedValue({ pluginId: 'alpha', workspaceId: 'ws-old', expectedWorkspaceId: 'ws-old' });
         requireAdminApiContextMock.mockResolvedValue({ principal: { kind: 'super_admin', username: 'root' },
             session: { workspace: { id: 'ws-new' } } });
-        const handler = (await import('../index.post')).default;
-        await expectStatus(handler(makeEvent()), 409);
+        await expectStatus(startRoute(makeEvent()), 409);
         expect(startMock).not.toHaveBeenCalled();
     });
 
     it('reports a pre-record refusal with its policy status and starts nothing', async () => {
-        readBodyMock.mockReset().mockResolvedValue({ pluginId: 'alpha' });
+        readBodyMock.mockResolvedValue({ pluginId: 'alpha' });
         startMock.mockImplementation(async () => ({
             ok: false,
             failure: {
@@ -159,30 +169,27 @@ describe('acquisition routes', () => {
                 retryable: false,
             },
         }));
-        const handler = (await import('../index.post')).default;
 
-        await expectStatus(handler(makeEvent()), 503);
+        await expectStatus(startRoute(makeEvent()), 503);
     });
 
     it('rejects direct acquisition of an unapproved release before an operation is created', async () => {
-        readBodyMock.mockReset().mockResolvedValue({ pluginId: 'alpha', version: '1.0.0' });
+        readBodyMock.mockResolvedValue({ pluginId: 'alpha', version: '1.0.0' });
         approvedSiteReleaseMock.mockResolvedValue(null);
-        const handler = (await import('../index.post')).default;
-        await expectStatus(handler(makeEvent()), 409);
+        await expectStatus(startRoute(makeEvent()), 409);
         expect(startMock).not.toHaveBeenCalled();
         expect(acquisitionServiceForMock).not.toHaveBeenCalled();
     });
 
     it('reports approval verification as unavailable when the registry cannot be checked', async () => {
-        readBodyMock.mockReset().mockResolvedValue({ pluginId: 'alpha', version: '1.0.0' });
+        readBodyMock.mockResolvedValue({ pluginId: 'alpha', version: '1.0.0' });
         approvedSiteReleaseMock.mockRejectedValue(new Error('registry temporarily unreachable'));
-        const handler = (await import('../index.post')).default;
-        await expectStatus(handler(makeEvent()), 503);
+        await expectStatus(startRoute(makeEvent()), 503);
         expect(startMock).not.toHaveBeenCalled();
     });
 
     it('returns the pipeline status view for a recorded start', async () => {
-        readBodyMock.mockReset().mockResolvedValue({ pluginId: 'alpha', version: '1.0.0' });
+        readBodyMock.mockResolvedValue({ pluginId: 'alpha', version: '1.0.0' });
         startMock.mockImplementation(async () => ({
             ok: true,
             operation: {
@@ -198,9 +205,8 @@ describe('acquisition routes', () => {
                 updatedAt: 1,
             },
         }));
-        const handler = (await import('../index.post')).default;
 
-        const response = (await handler(makeEvent())) as {
+        const response = (await startRoute(makeEvent())) as {
             ok: boolean;
             workspaceId: string;
             operation: { operationId: string; percentComplete: number };
@@ -220,11 +226,10 @@ describe('acquisition routes', () => {
     });
 
     it('throttles acquisitions per acting admin', async () => {
-        readBodyMock.mockReset().mockResolvedValue({ pluginId: 'alpha' });
+        readBodyMock.mockResolvedValue({ pluginId: 'alpha' });
         checkRateLimitMock.mockResolvedValue(false);
-        const handler = (await import('../index.post')).default;
 
-        await expectStatus(handler(makeEvent()), 429);
+        await expectStatus(startRoute(makeEvent()), 429);
         expect(startMock).not.toHaveBeenCalled();
     });
 
@@ -236,17 +241,13 @@ describe('acquisition routes', () => {
             pluginId: 'alpha', version: '1.0.0', archiveSha256: `sha256-${'a'.repeat(64)}`,
             expiresAt: Date.now() + 10_000,
         };
-        requireAdminApiContextMock.mockResolvedValue({
-            principal: { kind: 'super_admin', username: 'root' },
-            session: { user: { id: 'admin-local' }, workspace: { id: 'ws-1' } },
-        });
+        useAdminWorkspace('ws-1');
         readBodyMock.mockResolvedValue({ pluginId: 'alpha', version: '1.0.0', workspaceId: 'ws-1', installRequestId: requestId });
         installRequestReadMock.mockResolvedValue(request);
         libraryStatusMock.mockResolvedValue({ state: 'linked', link: { id: 'link-1', accountId: 'buyer-central' } });
         startMock.mockResolvedValue({ ok: true, operation: operationView() });
-        const handler = (await import('../index.post')).default;
 
-        await handler(makeEvent());
+        await startRoute(makeEvent());
         expect(acquisitionServiceForMock).toHaveBeenCalledWith(expect.anything(), 'super_admin:root', 'buyer-local', expect.objectContaining({ requestId }), 'admin-local');
         expect(startMock).toHaveBeenCalledWith(expect.objectContaining({
             pluginId: 'alpha', version: '1.0.0', workspaceId: 'ws-1',
@@ -254,33 +255,23 @@ describe('acquisition routes', () => {
             libraryGrant: expect.objectContaining({ requestId, buyerUserId: 'buyer-local', releaseId: 'rel_fixture_1' }),
         }));
 
-        requireAdminApiContextMock.mockResolvedValue({
-            principal: { kind: 'super_admin', username: 'root' },
-            session: { user: { id: 'admin-local' }, workspace: { id: 'ws-other' } },
-        });
-        await expectStatus(handler(makeEvent()), 409);
+        useAdminWorkspace('ws-other');
+        await expectStatus(startRoute(makeEvent()), 409);
         expect(startMock).toHaveBeenCalledTimes(1);
 
-        requireAdminApiContextMock.mockResolvedValue({
-            principal: { kind: 'super_admin', username: 'root' },
-            session: { user: { id: 'admin-local' }, workspace: { id: 'ws-1' } },
-        });
+        useAdminWorkspace('ws-1');
         workspaceAccessMock.listMembers.mockResolvedValue([]);
-        await expectStatus(handler(makeEvent()), 409);
+        await expectStatus(startRoute(makeEvent()), 409);
         expect(startMock).toHaveBeenCalledTimes(1);
     });
 
     it('rejects delegated starts after the buyer changes the Library link', async () => {
         const requestId = `lir_${'a'.repeat(32)}`;
-        requireAdminApiContextMock.mockResolvedValue({
-            principal: { kind: 'super_admin', username: 'root' },
-            session: { user: { id: 'admin-local' }, workspace: { id: 'ws-1' } },
-        });
+        useAdminWorkspace('ws-1');
         readBodyMock.mockResolvedValue({ pluginId: 'alpha', version: '1.0.0', workspaceId: 'ws-1', installRequestId: requestId });
         installRequestReadMock.mockResolvedValue({ id: requestId, buyerUserId: 'buyer-local', workspaceId: 'ws-1', linkId: 'link-1', accountId: 'buyer-central', pluginId: 'alpha', version: '1.0.0', expiresAt: Date.now() + 10_000 });
         libraryStatusMock.mockResolvedValue({ state: 'linked', link: { id: 'link-2', accountId: 'buyer-central' } });
-        const handler = (await import('../index.post')).default;
-        await expectStatus(handler(makeEvent()), 409);
+        await expectStatus(startRoute(makeEvent()), 409);
         expect(startMock).not.toHaveBeenCalled();
     });
 
@@ -289,18 +280,12 @@ describe('acquisition routes', () => {
         getRouterParamMock.mockReturnValue('acq_abcdefgh');
         operationReadMock.mockResolvedValue({ ...operationView(), requesterUserId: 'super_admin:root', setupOwnerUserId: 'original-admin',
             libraryGrant: { requestId, buyerUserId: 'buyer-local', linkId: 'link-1', accountId: 'buyer-central', releaseId: 'rel_fixture_1', archiveSha256: `sha256-${'a'.repeat(64)}` } });
-        requireAdminApiContextMock.mockResolvedValue({
-            principal: { kind: 'super_admin', username: 'root' },
-            session: { user: { id: 'admin-local' }, workspace: { id: 'ws-other' } },
-        });
+        useAdminWorkspace('ws-other');
         const handler = (await import('../[operationId]/retry.post')).default;
         await expectStatus(handler(makeEvent()), 409);
         expect(acquisitionServiceForMock).not.toHaveBeenCalled();
 
-        requireAdminApiContextMock.mockResolvedValue({
-            principal: { kind: 'super_admin', username: 'root' },
-            session: { user: { id: 'admin-local' }, workspace: { id: 'ws-1' } },
-        });
+        useAdminWorkspace('ws-1');
         workspaceAccessMock.listMembers.mockResolvedValueOnce([]);
         await expectStatus(handler(makeEvent()), 409);
         expect(acquisitionServiceForMock).not.toHaveBeenCalled();
@@ -313,7 +298,7 @@ describe('acquisition routes', () => {
     });
 
     it('returns 404 for an unknown operation instead of an empty status', async () => {
-        getRouterParamMock.mockReset().mockReturnValue('acq_unknown0');
+        getRouterParamMock.mockReturnValue('acq_unknown0');
         statusMock.mockImplementation(async () => {
             throw new Error('No acquisition operation acq_unknown0 is recorded.');
         });
@@ -341,7 +326,7 @@ describe('acquisition routes', () => {
     });
 
     it('serves a recorded status without running the pipeline', async () => {
-        getRouterParamMock.mockReset().mockReturnValue('acq_abcdefgh');
+        getRouterParamMock.mockReturnValue('acq_abcdefgh');
         statusMock.mockResolvedValue({
             operationId: 'acq_abcdefgh',
             pluginId: 'alpha',

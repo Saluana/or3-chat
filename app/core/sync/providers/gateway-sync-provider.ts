@@ -1,4 +1,4 @@
-import { workspaceFetch, isRemoteAccess } from '~/utils/remote-access';
+import { workspaceFetch, isRemoteAccess, isRemoteWorkspacePaused } from '~/utils/remote-access';
 import { EXPLORER_CAPABILITY } from '~~/shared/explorer/sync-contract';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { isHistoryProtocolBoundary } from '../history-incarnation';
@@ -612,6 +612,12 @@ export function createGatewaySyncProvider(
                 if (!active || running || !canPoll()) return;
                 if (Date.now() < retry.notBefore) {
                     schedule(retry.notBefore - Date.now());
+                    return;
+                }
+                // Browser online often precedes Mac verification. A local refusal
+                // must not build a service backoff that blocks the gate's nudge.
+                if (isRemoteWorkspacePaused()) {
+                    schedule(pollIntervalMs);
                     return;
                 }
                 pendingNudge = false;

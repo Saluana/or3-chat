@@ -4,7 +4,7 @@ import { MAX_BODY_BYTES, MAX_RESPONSE_BYTES } from '../../packages/agent-link/sr
 import { workspaceChannel, type Dispatch } from '../../shared/remote-access/workspace';
 import { hasSharingSpace, remoteAdmin } from '../admin/remote-registration';
 import { localSession } from './loopback';
-import { allowed, canRegisterMember, checkIdentity, invitation, startOwner, type Identity, type WorkspaceAccess } from './identity';
+import { allowed, canRegisterMember, checkIdentity, invitation, MemberInvitationRequired, startOwner, type Identity, type WorkspaceAccess } from './identity';
 import { fileHandles, jsonOperation } from './operations';
 
 type Client = {
@@ -55,16 +55,34 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             const started = await local.call({ method: 'POST', path: '/api/desktop/remote-owner' },
                 event => startOwner(event, access), signal);
             await started.body?.cancel();
-            if (!started.ok) return problem(403, 'Allow this device again on your Mac.');
+            if (started.status === 403) return Response.json({
+                statusMessage: 'Allow this device again on your Mac.', pairingRequired: true,
+            }, { status: 403 });
+            if (!started.ok) return problem(502);
         }
         let checked: Identity | undefined;
+        const recovery: { invitationRequired?: boolean } = {};
         const response = await local.call({ method: 'GET', path: '/api/auth/session' }, async event => {
             await guard();
-            checked = await checkIdentity(event, access, expected, enroll);
+            try { checked = await checkIdentity(event, access, expected, enroll); }
+            catch (error) {
+                if (error instanceof MemberInvitationRequired) recovery.invitationRequired = true;
+                throw error;
+            }
         }, signal);
         if (!response.ok || !checked || !active()) {
             await response.body?.cancel();
-            if (active() && [401, 403].includes(response.status)) forget(key, client);
+            if (active() && [401, 403].includes(response.status)) {
+                forget(key, client);
+                // The reply can still travel on this pipe, but its dispatcher is now retired.
+                return Response.json({
+                    clientDiscarded: true,
+                    ...recovery,
+                    statusMessage: recovery.invitationRequired
+                        ? 'Ask the host for a new invitation and use your current password.'
+                        : 'Sign in again to continue.',
+                }, { status: response.status });
+            }
             return problem(response.ok ? 401 : response.status, 'Sign in again to continue.');
         }
         const payload = await response.json() as {
@@ -88,6 +106,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             return { ok: true };
         }, signal);
         await response.body?.cancel();
+        if (!response.ok && response.status !== 403) throw new Error('Invitation unavailable');
         return response.ok ? offer : undefined;
     };
     return async (op, body, hints, caller) => {
@@ -181,7 +200,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             const identity = client.identity;
             if (!identity) return problem(401);
             const operation = op === 'file.upload' || op === 'file.download'
-                ? files.take(hints.file ?? '', op === 'file.upload', body)
+                ? files.take(hints.file ?? '', op === 'file.upload', body, data)
                 : jsonOperation(op, data, hints, identity);
             if (!operation) return problem(403, 'This action is unavailable remotely.');
             const res = await local.call(operation, async event => {

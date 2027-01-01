@@ -1,6 +1,6 @@
 import { createPortableClient, type PortableOutboundEnvelope } from '../../packages/plugin-sdk/src/portable';
 import { pluginRpcError } from '../../packages/plugin-sdk/src/results';
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import {
     createPortablePlugin,
     defineOr3Plugin,
@@ -367,14 +367,14 @@ describe('Plugin SDK test harness', () => {
 
     it('keeps chat resources scoped to their workspace', async () => {
         const grants = ['chat.create', 'chat.read', 'chat.message.write', 'workspace.read', 'workspace.switch'] as const;
-        const host = createTestHost({ simulateUnqualified: true, approvedGrants: grants });
+        const host = createTestHost({ workspaceId: 'workspace-a', simulateUnqualified: true, approvedGrants: grants });
         let context!: PluginContext;
         const definition = plugin((value) => { context = value; }, grants, 'sample.chat-scope');
         expect((await host.install(definition)).ok).toBe(true);
 
         const created = await context.chat.create({ title: 'Workspace A' });
-        expect(created.ok).toBe(true);
-        if (!created.ok) return;
+        assert(created.ok, 'Expected a chat in workspace A');
+        expect(await context.chat.open(created.value.id)).toEqual(created);
         expect(await context.chat.appendMessage(created.value.id, { role: 'user', content: 'private' })).toMatchObject({ ok: true });
 
         const oldContext = context;
@@ -383,6 +383,12 @@ describe('Plugin SDK test harness', () => {
             ok: false,
             error: { code: 'not-found' },
         });
+        expect(await oldContext.chat.open(created.value.id)).toMatchObject({
+            ok: false,
+            error: { code: 'conflict' },
+        });
+        expect(await host.switchWorkspace('workspace-a')).toEqual(pluginOk({ id: 'workspace-a' }));
+        expect(await context.chat.open(created.value.id)).toEqual(created);
         expect(await oldContext.chat.open(created.value.id)).toMatchObject({
             ok: false,
             error: { code: 'conflict' },
@@ -517,11 +523,14 @@ describe('Plugin SDK test harness', () => {
         let context!: PluginContext;
         expect((await host.install(plugin((value) => { context = value; }, ['files.read']))).ok).toBe(true);
         const read = await context.files.read('file-1');
-        expect(read.ok).toBe(true);
-        if (!read.ok) return;
-        for await (const _chunk of read.value) {
+        assert(read.ok, 'Expected a readable multi-chunk file');
+        let bytesRead = 0;
+        for await (const chunk of read.value) {
+            bytesRead += chunk.byteLength;
             break;
         }
+        expect(bytesRead).toBeGreaterThan(0);
+        expect(bytesRead).toBeLessThan(200_000);
         await expect(read.value.result).resolves.toMatchObject({
             ok: false,
             error: { code: 'aborted' },
@@ -543,13 +552,13 @@ describe('Plugin SDK test harness', () => {
         let context!: PluginContext;
         expect((await host.install(plugin((value) => { context = value; }, ['files.read']))).ok).toBe(true);
         const read = await context.files.read('file-1');
-        expect(read.ok).toBe(true);
-        if (!read.ok) return;
+        assert(read.ok, 'Expected an idle file stream');
         await host.disable();
         await expect(read.value.result).resolves.toMatchObject({
             ok: false,
             error: { code: 'aborted' },
         });
+        expect(await read.value[Symbol.asyncIterator]().next()).toMatchObject({ done: true });
     });
 
     it('refuses to commit a file write cancelled during its final chunk', async () => {
@@ -591,15 +600,20 @@ describe('Plugin SDK test harness', () => {
     });
 
     it('keeps chat retries idempotent and validates public transcript messages', async () => {
-        const host = createPluginTestHost({ simulateUnqualified: true, approvedGrants: ['chat.create', 'chat.read', 'chat.message.write'] });
+        const grants = ['chat.create', 'chat.read', 'chat.message.write', 'events.register'] as const;
+        const host = createPluginTestHost({ simulateUnqualified: true, approvedGrants: grants });
         let context!: PluginContext;
-        expect((await host.install(plugin((value) => { context = value; }, ['chat.create', 'chat.read', 'chat.message.write']))).ok).toBe(true);
+        const onMessage = vi.fn();
+        expect((await host.install(plugin((value) => {
+            context = value;
+            context.events.on('chat.message.created', onMessage);
+        }, grants))).ok).toBe(true);
         const chat = await context.chat.create({ title: 'Session' });
-        expect(chat.ok).toBe(true);
-        if (!chat.ok) return;
+        assert(chat.ok, 'Expected a chat for message retries');
         const first = await context.chat.appendMessage(chat.value.id, { role: 'user', content: 'hello' }, { requestId: 'req-1' });
         const retry = await context.chat.appendMessage(chat.value.id, { role: 'user', content: 'hello' }, { requestId: 'req-1' });
-        expect(first).toMatchObject({ ok: true });
+        assert(first.ok, 'Expected the first message to be accepted');
+        expect(first.value.messageId).toBeTruthy();
         expect(retry).toEqual(first);
         expect(await context.chat.appendMessage(chat.value.id, { role: 'user', content: 42 as unknown as string })).toMatchObject({
             ok: false,
@@ -620,6 +634,13 @@ describe('Plugin SDK test harness', () => {
         })).toMatchObject({
             ok: false,
             error: { code: 'not-found' },
+        });
+        // A retry may return the right id while still publishing a duplicate event.
+        expect(onMessage).toHaveBeenCalledTimes(1);
+        expect(onMessage).toHaveBeenCalledWith({
+            chatId: chat.value.id,
+            messageId: first.value.messageId,
+            role: 'user',
         });
     });
 
@@ -677,8 +698,7 @@ describe('Plugin SDK test harness', () => {
             content: 'see attached',
             attachments: [attachment],
         });
-        expect(validated.ok).toBe(true);
-        if (!validated.ok) return;
+        assert(validated.ok, 'Expected a valid file attachment');
         expect(validated.value.attachments?.[0]).not.toBe(attachment);
         attachment.fileId = '../outside';
         expect(validated.value.attachments).toEqual([{ fileId: 'file-1', name: 'prompt.txt' }]);

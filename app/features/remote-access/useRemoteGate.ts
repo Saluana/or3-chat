@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { RemoteBootstrap, RemoteDevice } from '~~/shared/remote-access/hosted';
 import { LinkError, RECONNECT_MS, SILENCE_MS, type ChallengeAnswer, type MessagePipe } from '~~/packages/agent-link/src/contract';
 import { askPasskey, canUsePasskey } from '~~/packages/agent-link/src/secure/passkey';
@@ -13,20 +13,35 @@ type Page = 'connecting' | 'unavailable' | 'private' | 'pair' | 'unlock' | 'memb
 type Session = SessionPayload & { registrationMode?: 'open' | 'disabled' | 'invite_only' };
 const checkMs = 15_000;
 
+class WorkspaceDenied extends Error {
+    constructor(readonly pairingRequired: boolean) {
+        super(pairingRequired
+            ? 'Forget this device, then pair it again with your Mac.'
+            : 'Check that your original personal workspace is active on the Mac and has no other members.');
+    }
+}
+
 export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: (session: SessionPayload) => void, cleanup: () => Promise<void>) {
     const page = ref<Page>('connecting');
     const problem = ref('');
     const busy = ref(false);
+    const connecting = ref(false);
     const code = ref('');
     const challenge = shallowRef<Unlock>();
     const pin = ref('');
     const usePin = ref(false);
+    const canCreatePasskey = ref(false);
     const email = ref('');
     const password = ref('');
     const newPassword = ref('');
     const signup = ref(false);
     const invited = ref(false);
+    const inviteRecovery = ref<'offer' | 'signin'>();
+    const creating = computed(() => signup.value && inviteRecovery.value !== 'signin');
+    const returning = computed(() => invited.value && !signup.value && inviteRecovery.value !== 'signin');
     const allowRegistration = ref(false);
+    let formRevision = 0;
+    watch([email, password, newPassword], () => { ++formRevision; }, { flush: 'sync' });
     let answer: ((value: ChallengeAnswer) => void) | undefined;
     let controller: AbortController | undefined;
     let cloudOrigin = '';
@@ -35,6 +50,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     let guestHost: RemoteBootstrap | undefined;
     let started = false;
     let connected = false;
+    let confirmTransport: (() => void) | undefined;
     let submitted = false;
     let checking = false;
     let attempts = 0;
@@ -48,6 +64,8 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         clearTimeout(timer);
         controller?.abort();
         controller = undefined;
+        connecting.value = false;
+        confirmTransport = undefined;
         setRemoteTransport(null);
         answer = undefined;
         submitted = connected = checking = busy.value = false;
@@ -59,9 +77,10 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     function retry() {
         shouldRetry = true;
         clearTimeout(timer);
-        if (document.hidden || ending) return;
+        if (document.hidden || ending || navigator.onLine === false) return;
         const delay = RECONNECT_MS[Math.min(++attempts, RECONNECT_MS.length - 1)];
-        timer = setTimeout(connect, delay);
+        // The network can drop during backoff. Use the same checks as a foreground wake.
+        timer = setTimeout(resume, delay);
     }
 
     function failed(error: unknown, signal: AbortSignal) {
@@ -71,6 +90,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         if (page.value === 'member' && !liveAccount) {
             if (submitted) {
                 clearGuest();
+                if (invited.value) inviteRecovery.value ??= 'offer';
                 problem.value = 'The connection closed. Check that the Mac is awake and try again.';
             } else if (busy.value) problem.value = 'Couldn’t reconnect. Check that the Mac is awake and try again.';
             stop(!submitted);
@@ -78,6 +98,11 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         }
         stop();
         page.value = 'unavailable';
+        if (error instanceof WorkspaceDenied) {
+            needsPairing.value = error.pairingRequired;
+            problem.value = error.message;
+            return;
+        }
         if (error instanceof LinkError) {
             if (error.code === 'too_many_connections') {
                 elsewhere.value = true;
@@ -114,6 +139,12 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         if (liveAccount && liveAccount !== id) return void end();
         const recovering = page.value !== 'workspace';
         liveAccount = id;
+        if (confirmTransport) {
+            confirmTransport();
+            confirmTransport = undefined;
+            // A replacement can become usable well after the browser's online event.
+            if (started && !document.hidden) window.dispatchEvent(new Event('or3:remote-workspace-reconnected'));
+        }
         page.value = document.hidden ? 'connecting' : 'workspace';
         busy.value = false;
         attempts = 0;
@@ -131,6 +162,10 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     async function sessionRead(signal: AbortSignal): Promise<Session> {
         const limit = AbortSignal.any([signal, AbortSignal.timeout(checkMs)]);
         const response = await remoteRequest('session.read', {}, limit);
+        if (response.status === 403) {
+            const denial = await response.json() as { pairingRequired?: boolean } | null;
+            throw new WorkspaceDenied(role === 'owner' && denial?.pairingRequired === true);
+        }
         if (!response.ok) throw new Error('Mac unavailable');
         return response.json();
     }
@@ -150,12 +185,20 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     async function prompt(request: Unlock, signal: AbortSignal) {
         const passkey = !!request.options && (await canUsePasskey().catch(() => false));
         signal.throwIfAborted();
+        canCreatePasskey.value = request.lock.state === 'setup' && passkey;
         usePin.value = request.lock.state === 'locked' ? request.lock.method === 'pin' : !passkey;
         problem.value = request.error ?? '';
         challenge.value = request;
         page.value = 'unlock';
         busy.value = false;
         return new Promise<ChallengeAnswer>((resolve) => { answer = resolve; });
+    }
+
+    function createPasskey() {
+        if (busy.value || !canCreatePasskey.value || challenge.value?.lock.state !== 'setup') return;
+        pin.value = problem.value = '';
+        usePin.value = false;
+        void unlock();
     }
 
     async function unlock() {
@@ -187,8 +230,13 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         problem.value = '';
         allowRegistration.value = session.registrationMode === 'open';
         invited.value = signup.value = false;
+        inviteRecovery.value = undefined;
         if (fragment.invite) {
-            const response = await remoteRequest('auth.invite', { code: fragment.invite }, signal);
+            const response = await remoteRequest('auth.invite', { code: fragment.invite },
+                AbortSignal.any([signal, AbortSignal.timeout(checkMs)]));
+            signal.throwIfAborted();
+            // A failed lookup leaves the one-time link in memory for the next connection.
+            if (!response.ok && response.status !== 403) throw new Error('Invitation unavailable');
             if (response.ok) {
                 const invitation = await response.json() as { email?: unknown; returning?: boolean };
                 signal.throwIfAborted();
@@ -205,13 +253,19 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
         page.value = 'member';
     }
 
+    function switchInvitationMode() {
+        if (busy.value || !inviteRecovery.value) return;
+        password.value = newPassword.value = problem.value = '';
+        inviteRecovery.value = inviteRecovery.value === 'offer' ? 'signin' : 'offer';
+    }
+
     async function submit() {
         if (page.value !== 'member' || busy.value || ending) return;
-        const returning = invited.value && !signup.value;
-        if (returning && newPassword.value === password.value) {
+        if (returning.value && newPassword.value === password.value) {
             problem.value = 'Choose a different password.';
             return;
         }
+        const revision = formRevision;
         const { signal } = controller ??= new AbortController();
         busy.value = true;
         problem.value = '';
@@ -219,7 +273,9 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             if (!connected) {
                 const info = await directory<RemoteBootstrap>('bootstrap', undefined, signal);
                 signal.throwIfAborted();
-                if (info.mode !== 'shared' || info.hostKey !== guestHost?.hostKey || info.revision !== guestHost?.revision) {
+                // Bootstrap also reports private while the Mac is asleep. Nothing has been sent yet.
+                if (info.mode !== 'shared') throw new Error('Sharing unavailable');
+                if (info.hostKey !== guestHost?.hostKey || info.revision !== guestHost?.revision) {
                     stop();
                     page.value = 'unavailable';
                     problem.value = 'Sharing has changed. Try again to check access.';
@@ -229,16 +285,34 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
                 if (signal.aborted) return pipe.close();
                 attach(pipe, signal);
                 connected = true;
+                // A slow reconnect can outlive the form the user actually submitted.
+                if (revision !== formRevision) {
+                    problem.value = 'Your details changed. Review them and try again.';
+                    return;
+                }
             }
             submitted = true;
-            const result = await remoteRequest(signup.value ? 'auth.signup' : 'auth.signin', {
+            const result = await remoteRequest(creating.value ? 'auth.signup' : 'auth.signin', {
                 email: email.value.trim(), password: password.value,
-                ...(invited.value && { code: fragment.invite }),
-                ...(returning && { newPassword: newPassword.value }),
+                ...(invited.value && inviteRecovery.value !== 'signin' && { code: fragment.invite }),
+                ...(returning.value && { newPassword: newPassword.value }),
             }, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
-            const payload = await result.json() as Session & { statusMessage?: string };
+            const payload = await result.json() as Session & { statusMessage?: string; clientDiscarded?: boolean; invitationRequired?: boolean };
             signal.throwIfAborted();
             if (!result.ok) {
+                if (invited.value) inviteRecovery.value ??= 'offer';
+                if (payload.clientDiscarded === true) {
+                    stop();
+                    clearGuest();
+                    if (payload.invitationRequired === true) {
+                        problem.value = 'Ask the host for a new invitation and use your current password.';
+                        return;
+                    }
+                    problem.value = result.status === 403
+                        ? 'Check that your original personal workspace is active on the Mac and has no other members. Then sign in again.'
+                        : 'Sign in again to continue.';
+                    return;
+                }
                 problem.value = payload.statusMessage || 'Check your email and password and try again.';
                 return;
             }
@@ -259,15 +333,21 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     }
 
     function attach(pipe: MessagePipe, signal: AbortSignal) {
-        setRemoteTransport(pipe);
+        confirmTransport = setRemoteTransport(pipe);
         void pipe.closed.then(() => failed(undefined, signal));
     }
 
-    async function connect() {
-        if (ending) return;
+    // Bootstrap intentionally presents a sleeping shared Mac as private.
+    // Recheck only public availability, never a saved owner session.
+    const canCheckSharing = computed(() => page.value === 'private' && !role && !fragment.invite);
+    async function connect(sharing?: 'manual' | 'wake') {
+        if (sharing && (!canCheckSharing.value || busy.value)) return;
+        // The retry screen stays visible during backoff and slow automatic attempts.
+        if (ending || connecting.value) return;
         stop();
+        connecting.value = true;
         needsPairing.value = elsewhere.value = shouldRetry = false;
-        if (!attempts) {
+        if (!attempts && !sharing) {
             page.value = 'connecting';
             problem.value = '';
         }
@@ -276,9 +356,21 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             const info = await directory<RemoteBootstrap>('bootstrap', undefined, signal);
             signal.throwIfAborted();
             cloudOrigin = info.cloudOrigin;
+            if (sharing) {
+                if (info.mode !== 'shared') {
+                    if (sharing === 'manual') problem.value = 'Check that the Mac is awake and sharing is on.';
+                    return;
+                }
+                role = 'member';
+                problem.value = '';
+                page.value = 'connecting';
+            }
             if (fragment.device) {
                 const id = fragment.device;
                 fragment.device = null;
+                // A lost one-use approval reply must not route an owner into
+                // member registration when the next device check has no cookie.
+                if (!fragment.invite) role = 'owner';
                 await finishOwner(id, signal);
             }
             let device: RemoteDevice | undefined;
@@ -320,7 +412,11 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             connected = true;
             if (session.session?.authenticated || role === 'owner') accept(session, signal);
             else await member(session, signal);
-        } catch (error) { failed(error, signal); }
+        } catch (error) {
+            if (sharing && !role && !signal.aborted) {
+                problem.value = 'Couldn’t check member access. Check your connection and try again.';
+            } else failed(error, signal);
+        } finally { if (!signal.aborted) connecting.value = false; }
     }
 
     async function leave(forget: boolean, reauthenticate = false) {
@@ -346,7 +442,8 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
             if (page.value === 'workspace') page.value = 'connecting';
             clearTimeout(timer);
         } else if (liveAccount && controller) void check();
-        else if (!controller && shouldRetry) void connect();
+        else if (canCheckSharing.value && navigator.onLine !== false) void connect('wake');
+        else if (!controller && shouldRetry && navigator.onLine !== false) void connect();
     }
     onMounted(() => {
         if (location.hash === '#owner') role = 'owner';
@@ -364,7 +461,8 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     });
 
     return {
-        page, elsewhere, needsPairing, problem, busy, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
-        connect, owner, unlock, submit, end, forget,
+        page, elsewhere, needsPairing, problem, busy, connecting, code, challenge, usePin, pin, signup, invited, allowRegistration, email, password, newPassword,
+        connect: () => connect(), canCheckSharing, checkSharing: () => connect('manual'),
+        owner, unlock, canCreatePasskey, createPasskey, submit, end, forget, creating, returning, inviteRecovery, switchInvitationMode,
     };
 }

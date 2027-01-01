@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
+import { activate, expectStatus, grants, makeEvent, request, resetRequest } from './isolation-request.fixture';
+import { livePackage, resetLivePackage } from './isolation-package.fixture';
 import type { PluginGrantReviewSnapshot } from '~~/shared/plugins/grant-review';
 import {
-    clearHostActivationsForTests,
-    registerHostActivation,
     resolveHostActivation,
     revokeHostActivation,
     type HostActivationRecord,
@@ -21,55 +21,6 @@ import { getActivationAdmissionStats } from '../../../utils/plugins/isolation/ac
  * live state (session, enabled, access, selected package), and only then the
  * capability, which is dispatched through the host RPC broker.
  */
-
-vi.mock('h3', () => ({
-    createError: (input: { statusCode?: number; statusMessage?: string; message?: string }) =>
-        Object.assign(new Error(input.statusMessage ?? input.message ?? 'error'), {
-            statusCode: input.statusCode,
-            data: (input as { data?: unknown }).data,
-        }),
-    defineEventHandler: (handler: unknown) => handler,
-}));
-
-const configMock = vi.fn();
-vi.mock('#imports', () => ({
-    useRuntimeConfig: () => configMock(),
-}));
-
-const mutationMock = vi.fn();
-vi.mock('../../../utils/plugins/connections/api-context', () => ({
-    requirePluginMutation: mutationMock as any,
-}));
-
-const requireSessionMock = vi.fn();
-const requireCanMock = vi.fn();
-vi.mock('../../../auth/can', () => ({
-    requireSession: requireSessionMock as any,
-    requireCan: requireCanMock as any,
-}));
-
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock as any,
-}));
-
-const readBodyMock = vi.fn();
-vi.mock('../../../utils/security/limited-json-body', async (importOriginal) => ({
-    ...await importOriginal<typeof import('../../../utils/security/limited-json-body')>(),
-    readLimitedJsonBody: readBodyMock as any,
-}));
-
-const listInstalledExtensionsMock = vi.fn();
-vi.mock('../../../admin/extensions/extension-manager', () => ({
-    listInstalledExtensions: listInstalledExtensionsMock as any,
-}));
-
-const getEnabledPluginsMock = vi.fn();
-const getPluginGrantReviewMock = vi.fn();
-vi.mock('../../../admin/plugins/workspace-plugin-store', () => ({
-    getEnabledPlugins: getEnabledPluginsMock as any,
-    getPluginGrantReview: getPluginGrantReviewMock as any,
-}));
 
 const settingsValues = new Map<string, string>();
 const settingsStore = {
@@ -93,35 +44,14 @@ vi.mock('../../../admin/stores/registry', () => ({
     getWorkspaceSettingsStore: () => settingsStore,
 }));
 
-vi.mock('../../../admin/extensions/paths', () => ({
-    EXTENSIONS_BASE_DIR: '/extensions',
-}));
-
-const resolvePluginPackageMock = vi.fn();
-vi.mock('../../../utils/plugins/setup/discovery', () => ({
-    resolvePluginPackage: resolvePluginPackageMock as any,
-}));
-
-const checkPluginAccessMock = vi.fn();
-vi.mock('../../../utils/plugins/access/require-plugin-access', () => ({
-    checkPluginAccess: checkPluginAccessMock as any,
-}));
-
-const packageGrantCandidateMock = vi.fn();
-const readPackageManifestMock = vi.fn();
-vi.mock('../../../admin/plugins/package-operation-support', () => ({
-    packageGrantCandidate: packageGrantCandidateMock as any,
-    readPackageManifest: readPackageManifestMock as any,
-}));
-
 const resolveConnectionServiceMock = vi.fn();
 vi.mock('../../../utils/plugins/connections/resolve', () => ({
-    resolveConnectionService: resolveConnectionServiceMock as any,
+    resolveConnectionService: resolveConnectionServiceMock,
 }));
 
 const listProvidersMock = vi.fn((): Array<{ readonly id: string }> => []);
 vi.mock('../../../utils/plugins/connections/providers/registry', () => ({
-    listConnectionProviders: listProvidersMock as any,
+    listConnectionProviders: listProvidersMock,
 }));
 
 vi.mock('../../../utils/plugins/connections/transport', () => ({
@@ -130,7 +60,7 @@ vi.mock('../../../utils/plugins/connections/transport', () => ({
 
 const dispatchMock = vi.fn();
 vi.mock('../../../utils/plugins/connections/dispatch', () => ({
-    dispatchApprovedConnectionOperation: dispatchMock as any,
+    dispatchApprovedConnectionOperation: dispatchMock,
 }));
 
 const descriptorsMock = vi.fn(
@@ -142,8 +72,8 @@ const descriptorsMock = vi.fn(
 );
 const toDispatchPolicyMock = vi.fn((): unknown => null);
 vi.mock('../../../utils/plugins/setup/load-descriptors', () => ({
-    loadPackageDescriptors: descriptorsMock as any,
-    toConnectionDispatchPolicy: toDispatchPolicyMock as any,
+    loadPackageDescriptors: descriptorsMock,
+    toConnectionDispatchPolicy: toDispatchPolicyMock,
 }));
 
 type MockCapabilityMethod = {
@@ -160,7 +90,7 @@ const aiFactoryMock = vi.fn(
 );
 vi.mock('../../../utils/plugins/ai/plugin-invocation', () => ({
     PLUGIN_AI_COMPLETE_METHOD: 'ai.complete',
-    createPluginAiCompleteMethod: aiFactoryMock as any,
+    createPluginAiCompleteMethod: aiFactoryMock,
 }));
 
 const providerFactoryMock = vi.fn((_options: unknown) => ({ complete: async () => ({}) }));
@@ -175,25 +105,6 @@ vi.mock('../../../utils/plugins/connections/broker-binding', () => ({
 const handler = (await import('../isolation/capability.post')).default as (
     event: H3Event
 ) => Promise<unknown>;
-
-const DIGEST = `sha256-${'a'.repeat(64)}`;
-
-function grants(approved: readonly string[]): PluginGrantReviewSnapshot {
-    return {
-        requestedGrants: [...approved],
-        approvedGrants: [...approved],
-        revision: 'g1',
-        status: 'current',
-        authoritySha256: null,
-        packageDigest: DIGEST,
-    };
-}
-
-function makeEvent(
-    res?: { on: (name: string, listener: () => void) => void; off: (name: string, listener: () => void) => void; writableEnded?: boolean }
-): H3Event {
-    return { context: {}, node: { req: { headers: {} }, ...(res ? { res } : {}) } } as unknown as H3Event;
-}
 
 /** Captures the close listener so a test can simulate a client disconnect. */
 function makeCloseableEvent(): {
@@ -220,10 +131,6 @@ function makeCloseableEvent(): {
     };
 }
 
-async function expectStatus(promise: Promise<unknown>, statusCode: number): Promise<void> {
-    await expect(promise).rejects.toMatchObject({ statusCode });
-}
-
 /** Assert one refusal without calling the handler a second time. */
 async function expectFailure(
     promise: Promise<unknown>,
@@ -244,80 +151,86 @@ async function expectFailure(
 describe('POST /api/plugins/isolation/capability', () => {
     let record: HostActivationRecord;
 
+    function modelsRequest({ activationId }: HostActivationRecord, requestId?: string) {
+        return { activationId, method: 'ai.models', ...(requestId && { requestId }) };
+    }
+
+    function completionRequest({ activationId }: HostActivationRecord, requestId?: string, deadlineMs?: number) {
+        return {
+            activationId,
+            method: 'ai.complete',
+            params: { model: 'm', prompt: 'p' },
+            ...(requestId && { requestId }),
+            ...(deadlineMs !== undefined && { deadlineMs }),
+        };
+    }
+
+    function dispatchRequest({ activationId }: HostActivationRecord, requestId?: string) {
+        return {
+            activationId,
+            method: 'connections.dispatch',
+            params: { ref: 'orc_a_r1', operationId: 'items.list', url: 'https://x.test/v1/' },
+            ...(requestId && { requestId }),
+        };
+    }
+
+    function configureModel(extra: { openrouterBaseUrl?: string; openaiApiKey?: string } = {}) {
+        request.config.mockReturnValue({
+            auth: { enabled: true },
+            openrouterApiKey: 'sk-or-host',
+            ...extra,
+            admin: {
+                pluginModuleLoaderV2Enabled: true,
+                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
+                pluginAllowedModels: ['m'],
+            },
+        });
+    }
+
+    function useCompletionHandler(handler: MockCapabilityMethod['handler']) {
+        aiFactoryMock.mockReturnValue({ method: 'ai.complete', grant: 'network.http', handler });
+    }
+
+    function useDurableConnection(lookupGate?: Promise<void>, scopes = ['read:items']) {
+        resolveConnectionServiceMock.mockReturnValue({
+            service: {
+                resolve: vi.fn(async () => {
+                    if (lookupGate) await lookupGate;
+                    return { status: 'resolved', connection: { providerId: 'fake.provider', scopes } };
+                }),
+                revealCredential: vi.fn(() => 'tok_live_123'),
+            },
+            storeId: 'durable',
+            durable: true,
+        });
+        listProvidersMock.mockReturnValue([{ id: 'fake.provider' }]);
+        descriptorsMock.mockResolvedValue({ setup: null, policy: { id: 'p' }, problems: [] });
+        toDispatchPolicyMock.mockReturnValue({ connections: [], destinations: [] });
+    }
+
     afterEach(() => vi.unstubAllEnvs());
 
     beforeEach(() => {
         // Credential absence must not depend on a developer's configured key.
         vi.stubEnv('OPENROUTER_API_KEY', '');
-        mutationMock.mockReset();
-        requireSessionMock.mockReset();
-        requireCanMock.mockReset();
-        clearHostActivationsForTests();
+        resetRequest({
+            owner: true,
+            config: { admin: { pluginModuleLoaderV2Enabled: true }, openrouterApiKey: '' },
+        });
+        resetLivePackage();
         settingsValues.clear();
-        settingsStore.get.mockClear();
+        descriptorsMock.mockReset();
+        providerFactoryMock.mockReset();
+        settingsStore.get.mockReset();
         settingsStore.set.mockClear();
         settingsStore.compareAndSet.mockClear();
         aiFactoryMock.mockReset();
-        aiFactoryMock.mockReturnValue({
-            method: 'ai.complete',
-            grant: 'network.http',
-            handler: async () => ({ text: 'ok' }),
-        });
         dispatchMock.mockReset();
         resolveConnectionServiceMock.mockReset();
         listProvidersMock.mockReset();
-        listProvidersMock.mockReturnValue([]);
         toDispatchPolicyMock.mockReset();
-        toDispatchPolicyMock.mockReturnValue(null);
-        resolveSessionContextMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            role: 'owner',
-            user: { id: 'user_1' },
-            workspace: { id: 'ws_1' },
-        });
-        readBodyMock.mockReset().mockResolvedValue({
-            method: 'unknown.method',
-            params: {},
-        });
-        listInstalledExtensionsMock.mockReset().mockResolvedValue([
-            { kind: 'plugin', id: 'example.plugin', path: '/extensions/example' },
-        ]);
-        getEnabledPluginsMock.mockReset().mockResolvedValue(['example.plugin']);
-        checkPluginAccessMock
-            .mockReset()
-            .mockResolvedValue({ decision: { allowed: true, reasons: [] } });
-        resolvePluginPackageMock.mockReset().mockResolvedValue({
-            pluginId: 'example.plugin',
-            path: '/extensions/example',
-            source: 'package',
-            digest: DIGEST,
-        });
-        readPackageManifestMock.mockReset().mockResolvedValue({
-            kind: 'plugin',
-            id: 'example.plugin',
-            access: undefined,
-        });
-        packageGrantCandidateMock.mockReset().mockResolvedValue({
-            requestedGrants: ['network.http'],
-            releaseId: null,
-            packageDigest: DIGEST,
-            authoritySha256: null,
-            authority: null,
-        });
-        getPluginGrantReviewMock.mockReset().mockResolvedValue(grants(['network.http']));
-        configMock.mockReset().mockReturnValue({
-            auth: { enabled: true },
-            admin: { pluginModuleLoaderV2Enabled: true },
-            openrouterApiKey: '',
-        });
-        record = registerHostActivation({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            userId: 'user_1',
-            packageDigest: DIGEST,
-            grants: grants(['network.http']),
-        });
-        readBodyMock.mockResolvedValue({
+        record = activate();
+        request.body.mockResolvedValue({
             activationId: record.activationId,
             method: 'unknown.method',
             params: {},
@@ -331,8 +244,7 @@ describe('POST /api/plugins/isolation/capability', () => {
         { pluginModuleLoaderV2Enabled: false },
         { pluginModuleLoaderV2WorkspaceIds: ['other-workspace'] },
     ])('enforces operator runtime policy %j', async policy => {
-        configMock.mockReturnValue({ ...configMock(), admin: { pluginModuleLoaderV2Enabled: true, ...policy } });
-        readBodyMock.mockResolvedValue({ activationId: record.activationId, method: 'unknown.method', params: {} });
+        request.config.mockReturnValue({ ...request.config(), admin: { pluginModuleLoaderV2Enabled: true, ...policy } });
         await expectStatus(handler(makeEvent()), 403);
         expect(dispatchMock).not.toHaveBeenCalled();
         expect(aiFactoryMock).not.toHaveBeenCalled();
@@ -340,25 +252,25 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('runs the mutation guard before reading anything else', async () => {
-        mutationMock.mockImplementation(() => {
+        request.mutation.mockImplementation(() => {
             throw Object.assign(new Error('Missing mutation intent'), { statusCode: 403 });
         });
         await expectStatus(handler(makeEvent()), 403);
-        expect(readBodyMock).not.toHaveBeenCalled();
+        expect(request.body).not.toHaveBeenCalled();
     });
 
     it('requires an authenticated workspace session', async () => {
-        resolveSessionContextMock.mockResolvedValue({
+        request.session.mockResolvedValue({
             authenticated: false,
             user: null,
             workspace: null,
         });
-        requireSessionMock.mockImplementation(() => {
+        request.requireSession.mockImplementation(() => {
             throw Object.assign(new Error('Unauthorized'), { statusCode: 401 });
         });
         await expectStatus(handler(makeEvent()), 401);
 
-        resolveSessionContextMock.mockResolvedValue({
+        request.session.mockResolvedValue({
             authenticated: true,
             user: { id: 'user_1' },
             workspace: null,
@@ -367,7 +279,7 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('refuses an activation handle this host never minted', async () => {
-        readBodyMock.mockResolvedValue({
+        request.body.mockResolvedValue({
             activationId: 'act_forged',
             method: 'ai.models',
         });
@@ -375,7 +287,7 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('refuses a missing handle instead of falling back to pluginId/generation', async () => {
-        readBodyMock.mockResolvedValue({
+        request.body.mockResolvedValue({
             pluginId: 'example.plugin',
             generation: 99,
             method: 'ai.models',
@@ -384,27 +296,14 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('refuses an expired activation', async () => {
-        const expired = registerHostActivation({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            userId: 'user_1',
-            packageDigest: DIGEST,
-            grants: grants(['network.http']),
-            ttlMs: -1,
-        });
-        readBodyMock.mockResolvedValue({
-            activationId: expired.activationId,
-            method: 'ai.models',
-        });
+        const expired = activate({ ttlMs: -1 });
+        request.body.mockResolvedValue(modelsRequest(expired));
         await expectFailure(handler(makeEvent()), 409, 'activation-expired');
     });
 
     it('revokes an activation used from another session', async () => {
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.models',
-        });
-        resolveSessionContextMock.mockResolvedValue({
+        request.body.mockResolvedValue(modelsRequest(record));
+        request.session.mockResolvedValue({
             authenticated: true,
             user: { id: 'user_2' },
             workspace: { id: 'ws_1' },
@@ -412,7 +311,7 @@ describe('POST /api/plugins/isolation/capability', () => {
         await expectFailure(handler(makeEvent()), 403, 'activation-session-mismatch');
 
         // The handle does not survive the refusal.
-        resolveSessionContextMock.mockResolvedValue({
+        request.session.mockResolvedValue({
             authenticated: true,
             user: { id: 'user_1' },
             workspace: { id: 'ws_1' },
@@ -421,22 +320,13 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('revokes the activation when the plugin is disabled or its package changed', async () => {
-        getEnabledPluginsMock.mockResolvedValueOnce([]);
+        livePackage.enabled.mockResolvedValueOnce([]);
         await expectStatus(handler(makeEvent()), 403);
         await expectStatus(handler(makeEvent()), 409);
 
-        const second = registerHostActivation({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            userId: 'user_1',
-            packageDigest: DIGEST,
-            grants: grants(['network.http']),
-        });
-        readBodyMock.mockResolvedValue({
-            activationId: second.activationId,
-            method: 'ai.models',
-        });
-        resolvePluginPackageMock.mockResolvedValue({
+        const second = activate();
+        request.body.mockResolvedValue(modelsRequest(second));
+        livePackage.resolve.mockResolvedValue({
             pluginId: 'example.plugin',
             path: '/extensions/example',
             source: 'package',
@@ -447,22 +337,10 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('ignores a caller-supplied pluginId and generation', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
+        configureModel();
         const governed = vi.fn(async (_params: unknown, _context: unknown) => ({ text: 'ok' }));
-        aiFactoryMock.mockReturnValue({
-            method: 'ai.complete',
-            grant: 'network.http',
-            handler: governed,
-        });
-        readBodyMock.mockResolvedValue({
+        useCompletionHandler(governed);
+        request.body.mockResolvedValue({
             activationId: record.activationId,
             pluginId: 'other.plugin',
             generation: 999,
@@ -484,7 +362,7 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('does not let network.http spend on OpenAI images', async () => {
-        readBodyMock.mockResolvedValue({
+        request.body.mockResolvedValue({
             activationId: record.activationId,
             method: 'ai.images.generate',
             params: { prompt: 'test' },
@@ -496,23 +374,14 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('refuses a capability the sealed grant review does not approve', async () => {
-        const unapproved = registerHostActivation({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            userId: 'user_1',
-            packageDigest: DIGEST,
-            grants: grants(['storage.read']),
-        });
-        configMock.mockReturnValue({
+        const unapproved = activate({ approved: ['storage.read'] });
+        request.config.mockReturnValue({
             auth: { enabled: true },
             openrouterApiKey: 'sk-or-host',
             admin: { pluginModuleLoaderV2Enabled: true },
         });
-        readBodyMock.mockResolvedValue({
-            activationId: unapproved.activationId,
-            method: 'ai.models',
-        });
-        getPluginGrantReviewMock.mockResolvedValueOnce(grants(['storage.read']));
+        request.body.mockResolvedValue(modelsRequest(unapproved));
+        livePackage.review.mockResolvedValueOnce(grants(['storage.read']));
         await expect(handler(makeEvent())).rejects.toMatchObject({
             statusCode: 403,
             data: { rpcCode: 'grant-denied' },
@@ -520,41 +389,14 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('rebuilds the governed method from the durable identity ledger per activation', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
+        configureModel({ openrouterBaseUrl: 'https://openrouter.ai/api/v1' });
         const governed = vi.fn(async (_params: unknown, _context: unknown) => ({ text: 'ok' }));
-        aiFactoryMock.mockReturnValue({
-            method: 'ai.complete',
-            grant: 'network.http',
-            handler: governed,
-        });
-        const second = registerHostActivation({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            userId: 'user_1',
-            packageDigest: DIGEST,
-            grants: grants(['network.http']),
-        });
+        useCompletionHandler(governed);
+        const second = activate();
 
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-        });
+        request.body.mockResolvedValue(completionRequest(record));
         await handler(makeEvent());
-        readBodyMock.mockResolvedValue({
-            activationId: second.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-        });
+        request.body.mockResolvedValue(completionRequest(second));
         await handler(makeEvent());
 
         // The governor is intentionally request-scoped; the durable settings
@@ -563,7 +405,7 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('refuses an unknown capability method', async () => {
-        readBodyMock.mockResolvedValue({
+        request.body.mockResolvedValue({
             activationId: record.activationId,
             method: 'unknown.method',
         });
@@ -571,18 +413,13 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('refuses ai.complete without a host provider credential', async () => {
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-        });
+        request.body.mockResolvedValue(completionRequest(record));
         await expectStatus(handler(makeEvent()), 503);
         expect(aiFactoryMock).not.toHaveBeenCalled();
     });
 
     it('offers ai.complete with only an OpenAI key when the allowlist names an OpenAI model', async () => {
-        providerFactoryMock.mockClear();
-        configMock.mockReturnValue({
+        request.config.mockReturnValue({
             auth: { enabled: true },
             openaiApiKey: 'sk-openai-host',
             openaiBaseUrl: 'https://gateway.example/v1',
@@ -592,13 +429,12 @@ describe('POST /api/plugins/isolation/capability', () => {
                 pluginAllowedModels: ['@openai/m'],
             },
         });
-        readBodyMock.mockResolvedValue({
+        request.body.mockResolvedValue({
             activationId: record.activationId,
             method: 'ai.complete',
             params: { model: '@openai/m', prompt: 'p' },
             requestId: 'rpc-openai',
         });
-        aiFactoryMock.mockReturnValue({ method: 'ai.complete', grant: 'network.http', handler: async () => ({ text: 'ok' }) });
 
         await expect(handler(makeEvent())).resolves.toMatchObject({ ok: true, result: { text: 'ok' } });
         expect(providerFactoryMock).toHaveBeenCalledTimes(1);
@@ -609,44 +445,16 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('never resolves the OpenAI key for an allowlist without OpenAI models', async () => {
-        providerFactoryMock.mockClear();
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openaiApiKey: 'sk-openai-host',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-            requestId: 'rpc-openrouter',
-        });
-        aiFactoryMock.mockReturnValue({ method: 'ai.complete', grant: 'network.http', handler: async () => ({ text: 'ok' }) });
+        configureModel({ openaiApiKey: 'sk-openai-host' });
+        request.body.mockResolvedValue(completionRequest(record, 'rpc-openrouter'));
 
         await expect(handler(makeEvent())).resolves.toMatchObject({ ok: true });
         expect(providerFactoryMock.mock.calls[0]![0]).toMatchObject({ apiKey: 'sk-or-host', openAi: { apiKey: undefined } });
     });
 
     it('discloses the approved models with prices and limits (phase 9)', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.models',
-            requestId: 'rpc-models',
-        });
+        configureModel();
+        request.body.mockResolvedValue(modelsRequest(record, 'rpc-models'));
         await expect(handler(makeEvent())).resolves.toMatchObject({
             ok: true,
             result: {
@@ -665,11 +473,7 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('reports an unconfigured model allowlist without refusing the disclosure', async () => {
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.models',
-            requestId: 'rpc-models-empty',
-        });
+        request.body.mockResolvedValue(modelsRequest(record, 'rpc-models-empty'));
         await expect(handler(makeEvent())).resolves.toMatchObject({
             ok: true,
             result: { configured: false, models: [] },
@@ -677,28 +481,10 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('routes ai.complete through the governed factory with host prices', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-            requestId: 'rpc-1',
-        });
+        configureModel({ openrouterBaseUrl: 'https://openrouter.ai/api/v1' });
+        request.body.mockResolvedValue(completionRequest(record, 'rpc-1'));
         const governed = vi.fn(async (_params: unknown, _context: unknown) => ({ text: 'ok' }));
-        aiFactoryMock.mockReturnValue({
-            method: 'ai.complete',
-            grant: 'network.http',
-            handler: governed,
-        });
+        useCompletionHandler(governed);
 
         await expect(handler(makeEvent())).resolves.toMatchObject({
             ok: true,
@@ -722,16 +508,7 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('aborts an in-flight handler when the client disconnects', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
+        configureModel({ openrouterBaseUrl: 'https://openrouter.ai/api/v1' });
         let aborted = false;
         const governed = vi.fn(
             async (_params: unknown, context: { signal: AbortSignal }) =>
@@ -742,17 +519,8 @@ describe('POST /api/plugins/isolation/capability', () => {
                     });
                 })
         );
-        aiFactoryMock.mockReturnValue({
-            method: 'ai.complete',
-            grant: 'network.http',
-            handler: governed,
-        });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-            requestId: 'rpc-abort',
-        });
+        useCompletionHandler(governed);
+        request.body.mockResolvedValue(completionRequest(record, 'rpc-abort'));
 
         const { event, close } = makeCloseableEvent();
         const pending = handler(event);
@@ -769,11 +537,7 @@ describe('POST /api/plugins/isolation/capability', () => {
             storeId: 'memory',
             durable: false,
         });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'connections.dispatch',
-            params: { ref: 'orc_a_r1', operationId: 'items.list', url: 'https://x.test/v1/' },
-        });
+        request.body.mockResolvedValue(dispatchRequest(record));
         await expectStatus(handler(makeEvent()), 503);
         expect(dispatchMock).not.toHaveBeenCalled();
     });
@@ -788,22 +552,14 @@ describe('POST /api/plugins/isolation/capability', () => {
             durable: true,
         });
         descriptorsMock.mockResolvedValue({ setup: null, policy: null, problems: [] });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'connections.dispatch',
-            params: { ref: 'orc_a_r1', operationId: 'items.list', url: 'https://x.test/v1/' },
-        });
+        request.body.mockResolvedValue(dispatchRequest(record));
 
         await expectStatus(handler(makeEvent()), 403);
         expect(dispatchMock).not.toHaveBeenCalled();
     });
 
     it('rejects a duplicate request ID across separate HTTP requests', async () => {
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.models',
-            requestId: 'rpc-cross-request-dup',
-        });
+        request.body.mockResolvedValue(modelsRequest(record, 'rpc-cross-request-dup'));
         await expect(handler(makeEvent())).resolves.toMatchObject({ ok: true });
 
         // A second HTTP request reusing the same activation and request ID is
@@ -815,20 +571,11 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('rejects a reused request ID with a different method as a replay', async () => {
-        readBodyMock.mockResolvedValueOnce({
-            activationId: record.activationId,
-            method: 'ai.models',
-            requestId: 'rpc-reused-id',
-        });
+        request.body.mockResolvedValueOnce(modelsRequest(record, 'rpc-reused-id'));
         await expect(handler(makeEvent())).resolves.toMatchObject({ ok: true });
 
         // The same ID must never silently become a different side effect.
-        readBodyMock.mockResolvedValueOnce({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-            requestId: 'rpc-reused-id',
-        });
+        request.body.mockResolvedValueOnce(completionRequest(record, 'rpc-reused-id'));
         await expect(handler(makeEvent())).rejects.toMatchObject({
             statusCode: 400,
             data: {
@@ -839,39 +586,16 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('allows the same request ID under different activations', async () => {
-        const second = registerHostActivation({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            userId: 'user_1',
-            packageDigest: DIGEST,
-            grants: grants(['network.http']),
-        });
-        readBodyMock.mockResolvedValueOnce({
-            activationId: record.activationId,
-            method: 'ai.models',
-            requestId: 'rpc-shared-id',
-        });
+        const second = activate();
+        request.body.mockResolvedValueOnce(modelsRequest(record, 'rpc-shared-id'));
         await expect(handler(makeEvent())).resolves.toMatchObject({ ok: true });
 
-        readBodyMock.mockResolvedValueOnce({
-            activationId: second.activationId,
-            method: 'ai.models',
-            requestId: 'rpc-shared-id',
-        });
+        request.body.mockResolvedValueOnce(modelsRequest(second, 'rpc-shared-id'));
         await expect(handler(makeEvent())).resolves.toMatchObject({ ok: true });
     });
 
     it('enforces the concurrency ceiling across simultaneous requests', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
+        configureModel({ openrouterBaseUrl: 'https://openrouter.ai/api/v1' });
         let release!: () => void;
         const gate = new Promise<void>((resolve) => {
             release = resolve;
@@ -885,14 +609,9 @@ describe('POST /api/plugins/isolation/capability', () => {
             },
         });
         let callIndex = 0;
-        readBodyMock.mockImplementation(async () => {
+        request.body.mockImplementation(async () => {
             callIndex += 1;
-            return {
-                activationId: record.activationId,
-                method: 'ai.complete',
-                params: { model: 'm', prompt: 'p' },
-                requestId: `rpc-concurrent-${callIndex}`,
-            };
+            return completionRequest(record, `rpc-concurrent-${callIndex}`);
         });
 
         const pending = Array.from({ length: 9 }, () =>
@@ -926,44 +645,14 @@ describe('POST /api/plugins/isolation/capability', () => {
         ['deadline-exceeded', 'deadline-exceeded', 504],
     ] as const)(
         'reports a connection %s as an RPC failure', async (code, rpcCode, statusCode) => {
-        resolveConnectionServiceMock.mockReturnValue({
-            service: {
-                resolve: vi.fn(async () => ({
-                    status: 'resolved',
-                    connection: { providerId: 'fake.provider', scopes: ['read:items'] },
-                })),
-                revealCredential: vi.fn(() => 'tok_live_123'),
-            },
-            storeId: 'durable',
-            durable: true,
-        });
-        listProvidersMock.mockReturnValue([{ id: 'fake.provider' }]);
-        descriptorsMock.mockResolvedValue({ setup: null, policy: { id: 'p' }, problems: [] });
-        toDispatchPolicyMock.mockReturnValue({ connections: [], destinations: [] });
+        useDurableConnection();
         dispatchMock.mockResolvedValue({ status: 'failed', code, operationId: 'items.list', message: 'failed' });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId, method: 'connections.dispatch',
-            params: { ref: 'orc_a_r1', operationId: 'items.list', url: 'https://x.test/v1/' },
-            requestId: 'rpc-conn-failure',
-        });
+        request.body.mockResolvedValue(dispatchRequest(record, 'rpc-conn-failure'));
         await expect(handler(makeCloseableEvent().event)).rejects.toMatchObject({ statusCode, data: { rpcCode } });
     });
 
     it('threads the broker cancellation signal into connection dispatch', async () => {
-        resolveConnectionServiceMock.mockReturnValue({
-            service: {
-                resolve: vi.fn(async () => ({
-                    status: 'resolved',
-                    connection: { providerId: 'fake.provider', scopes: ['read:items'] },
-                })),
-                revealCredential: vi.fn(() => 'tok_live_123'),
-            },
-            storeId: 'durable',
-            durable: true,
-        });
-        listProvidersMock.mockReturnValue([{ id: 'fake.provider' }]);
-        descriptorsMock.mockResolvedValue({ setup: null, policy: { id: 'p' }, problems: [] });
-        toDispatchPolicyMock.mockReturnValue({ connections: [], destinations: [] });
+        useDurableConnection();
         let observedSignal: AbortSignal | undefined;
         let aborted = false;
         dispatchMock.mockImplementation(async (input: { signal?: AbortSignal }) => {
@@ -976,12 +665,7 @@ describe('POST /api/plugins/isolation/capability', () => {
             });
             return { status: 'ok', operationId: 'items.list', response: {} };
         });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'connections.dispatch',
-            params: { ref: 'orc_a_r1', operationId: 'items.list', url: 'https://x.test/v1/' },
-            requestId: 'rpc-conn-cancel',
-        });
+        request.body.mockResolvedValue(dispatchRequest(record, 'rpc-conn-cancel'));
 
         const { event, close } = makeCloseableEvent();
         const pending = handler(event);
@@ -999,30 +683,9 @@ describe('POST /api/plugins/isolation/capability', () => {
         const lookupGate = new Promise<void>((resolve) => {
             releaseLookup = resolve;
         });
-        resolveConnectionServiceMock.mockReturnValue({
-            service: {
-                resolve: vi.fn(async () => {
-                    await lookupGate;
-                    return {
-                        status: 'resolved',
-                        connection: { providerId: 'fake.provider', scopes: [] },
-                    };
-                }),
-                revealCredential: vi.fn(() => 'tok_live_123'),
-            },
-            storeId: 'durable',
-            durable: true,
-        });
-        listProvidersMock.mockReturnValue([{ id: 'fake.provider' }]);
-        descriptorsMock.mockResolvedValue({ setup: null, policy: { id: 'p' }, problems: [] });
-        toDispatchPolicyMock.mockReturnValue({ connections: [], destinations: [] });
+        useDurableConnection(lookupGate, []);
         dispatchMock.mockResolvedValue({ status: 'ok', operationId: 'items.list', response: {} });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'connections.dispatch',
-            params: { ref: 'orc_a_r1', operationId: 'items.list', url: 'https://x.test/v1/' },
-            requestId: 'rpc-conn-precancel',
-        });
+        request.body.mockResolvedValue(dispatchRequest(record, 'rpc-conn-precancel'));
 
         const { event, close } = makeCloseableEvent();
         const pending = handler(event);
@@ -1041,12 +704,8 @@ describe('POST /api/plugins/isolation/capability', () => {
         const lookupGate = new Promise<PluginGrantReviewSnapshot>((resolve) => {
             releaseLookup = resolve;
         });
-        getPluginGrantReviewMock.mockImplementationOnce(() => lookupGate);
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.models',
-            requestId: 'rpc-race-grant',
-        });
+        livePackage.review.mockImplementationOnce(() => lookupGate);
+        request.body.mockResolvedValue(modelsRequest(record, 'rpc-race-grant'));
 
         const pending = handler(makeEvent());
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1066,33 +725,15 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('refuses without dispatching when revocation lands during method preparation', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
+        configureModel({ openrouterBaseUrl: 'https://openrouter.ai/api/v1' });
         let releaseRead!: (raw: string | null) => void;
         const readGate = new Promise<string | null>((resolve) => {
             releaseRead = resolve;
         });
         settingsStore.get.mockImplementationOnce(() => readGate);
         const governed = vi.fn(async () => ({ text: 'ok' }));
-        aiFactoryMock.mockReturnValue({
-            method: 'ai.complete',
-            grant: 'network.http',
-            handler: governed,
-        });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-            requestId: 'rpc-race-prep',
-        });
+        useCompletionHandler(governed);
+        request.body.mockResolvedValue(completionRequest(record, 'rpc-race-prep'));
 
         const pending = handler(makeEvent());
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1112,21 +753,8 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('refuses preparation when the client is already disconnected', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.models',
-            requestId: 'rpc-early-disconnect',
-        });
+        configureModel({ openrouterBaseUrl: 'https://openrouter.ai/api/v1' });
+        request.body.mockResolvedValue(modelsRequest(record, 'rpc-early-disconnect'));
         const res = {
             on: () => undefined,
             off: () => undefined,
@@ -1141,16 +769,7 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('reports a mid-dispatch timeout as deadline-exceeded rather than cancelled', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
+        configureModel({ openrouterBaseUrl: 'https://openrouter.ai/api/v1' });
         aiFactoryMock.mockReturnValue({
             method: 'ai.complete',
             grant: 'network.http',
@@ -1159,13 +778,7 @@ describe('POST /api/plugins/isolation/capability', () => {
                 return { text: 'too late' };
             },
         });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-            requestId: 'rpc-dispatch-deadline',
-            deadlineMs: 10,
-        });
+        request.body.mockResolvedValue(completionRequest(record, 'rpc-dispatch-deadline', 10));
 
         await expect(handler(makeEvent())).rejects.toMatchObject({
             statusCode: 504,
@@ -1175,30 +788,15 @@ describe('POST /api/plugins/isolation/capability', () => {
     });
 
     it('releases the admission slot at the deadline without waiting for a stalled preparation', async () => {
-        configMock.mockReturnValue({
-            auth: { enabled: true },
-            openrouterApiKey: 'sk-or-host',
-            openrouterBaseUrl: 'https://openrouter.ai/api/v1',
-            admin: {
-                pluginModuleLoaderV2Enabled: true,
-                pluginModelPrices: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
-                pluginAllowedModels: ['m'],
-            },
-        });
+        configureModel({ openrouterBaseUrl: 'https://openrouter.ai/api/v1' });
         let releaseRead!: (raw: string | null) => void;
         const readGate = new Promise<string | null>((resolve) => {
             releaseRead = resolve;
         });
         settingsStore.get.mockImplementationOnce(() => readGate);
         const governed = vi.fn(async () => ({ text: 'ok' }));
-        aiFactoryMock.mockReturnValue({ method: 'ai.complete', grant: 'network.http', handler: governed });
-        readBodyMock.mockResolvedValue({
-            activationId: record.activationId,
-            method: 'ai.complete',
-            params: { model: 'm', prompt: 'p' },
-            requestId: 'rpc-prep-stall',
-            deadlineMs: 10,
-        });
+        useCompletionHandler(governed);
+        request.body.mockResolvedValue(completionRequest(record, 'rpc-prep-stall', 10));
 
         await expect(handler(makeEvent())).rejects.toMatchObject({
             statusCode: 504,

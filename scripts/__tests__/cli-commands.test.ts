@@ -12,6 +12,7 @@ import { join } from 'path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { parseFlags, toBooleanFlag, toStringFlag } from '../cli/flags';
 import {
     serializeInitialCredentials,
     writeInitialCredentialsFile,
@@ -59,6 +60,17 @@ async function runBunCliScript(
 }
 
 describe('CLI Commands', () => {
+    it('keeps positional arguments and distinguishes switches from string values', () => {
+        const { rest, flags } = parseFlags([
+            'save', 'local', '--name', 'first', '--strict', '--name', 'last', '--force', 'false',
+        ]);
+        expect(rest).toEqual(['save', 'local']);
+        expect(toStringFlag(flags, 'name')).toBe('last');
+        expect(toStringFlag(flags, 'strict')).toBeUndefined();
+        expect(toBooleanFlag(flags, 'strict')).toBe(true);
+        expect(toBooleanFlag(flags, 'force')).toBe(false);
+    });
+
     describe('Process-level CLI behavior', () => {
         it('runs or3-cloud help successfully', async () => {
             const result = await runBunCliScript(
@@ -270,6 +282,7 @@ describe('CLI Commands', () => {
 
                 expect(result.exitCode).toBe(0);
                 expect(result.output).toContain('Fresh sandbox created');
+                expect(result.output).toContain('Install: skipped');
                 expect(existsSync(join(destDir, 'src', 'index.ts'))).toBe(true);
                 expect(
                     existsSync(join(destDir, 'node_modules', 'left-pad', 'index.js'))

@@ -2,11 +2,10 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { Blob as NativeBlob, File as NativeFile } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-    evictWorkspaceDb,
-    getDb,
-    setActiveWorkspaceDb,
-} from '../client';
+import { evictWorkspaceDb, getDb, setActiveWorkspaceDb } from '../client';
+import { openTestWorkspace, writableScope } from './fixtures/workspace';
+import { installTestHooksWithActionMock } from './fixtures/hooks';
+import { imageMeta } from './fixtures/files';
 import type { FileMeta, Message } from '../schema';
 import {
     addFilesToMessage,
@@ -18,38 +17,7 @@ import { parseFileHashes } from '../files-util';
 import { HookBridge } from '~/core/sync/hook-bridge';
 import { saveConnectorImages } from '~/utils/connectors/chat-files';
 
-const hooks = vi.hoisted(() => {
-    const filters = new Map<
-        string,
-        Array<(value: unknown) => unknown | Promise<unknown>>
-    >();
-    return {
-        addFilter(
-            name: string,
-            filter: (value: unknown) => unknown | Promise<unknown>
-        ) {
-            const registered = filters.get(name) ?? [];
-            registered.push(filter);
-            filters.set(name, registered);
-        },
-        clear() {
-            filters.clear();
-        },
-        async applyFilters(name: string, initial: unknown) {
-            let value = initial;
-            for (const filter of filters.get(name) ?? []) {
-                value = await filter(value);
-            }
-            return value;
-        },
-        doAction: vi.fn(async (_name: string) => {}),
-    };
-});
-
-vi.mock('~/core/hooks/useHooks', () => ({
-    useHooks: () => hooks,
-}));
-
+let hooks: ReturnType<typeof installTestHooksWithActionMock>;
 const TEST_HASH = `sha256:${'a'.repeat(64)}`;
 
 const computeFileHashMock = vi.hoisted(() => vi.fn());
@@ -78,22 +46,10 @@ function message(id: string, fileHashes?: string[]): Message {
     };
 }
 
-function fileMeta(
-    hash = TEST_HASH,
-    refCount = 0
-): FileMeta {
-    return {
-        hash,
-        name: 'attachment.txt',
-        mime_type: 'text/plain',
-        kind: 'image',
-        size_bytes: 4,
-        ref_count: refCount,
-        created_at: 1,
-        updated_at: 1,
-        deleted: false,
-        clock: 0,
-    };
+function fileMeta(hash = TEST_HASH, refCount = 0): FileMeta {
+    return imageMeta(hash, {
+        name: 'attachment.txt', mime_type: 'text/plain', size_bytes: 4, ref_count: refCount, clock: 0,
+    });
 }
 
 async function storedHashes(messageId: string): Promise<string[]> {
@@ -103,23 +59,13 @@ async function storedHashes(messageId: string): Promise<string[]> {
 
 beforeEach(async () => {
     vi.stubGlobal('Blob', NativeBlob);
-    hooks.clear();
-    hooks.doAction.mockReset();
-    hooks.doAction.mockImplementation(async () => {});
+    hooks = installTestHooksWithActionMock();
     computeFileHashMock.mockReset();
     computeFileHashMock.mockResolvedValue(TEST_HASH);
-    workspaceId = `file-ref-count-${crypto.randomUUID()}`;
-    const db = setActiveWorkspaceDb(workspaceId);
-    await db.open();
+    ({ workspaceId } = await openTestWorkspace('file-ref-count'));
 });
 
-afterEach(async () => {
-    vi.unstubAllGlobals();
-    const dbName = `or3-db-${workspaceId}`;
-    setActiveWorkspaceDb(null);
-    evictWorkspaceDb(workspaceId);
-    await Dexie.delete(dbName);
-});
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('message file ref_count integrity', () => {
     it.each([false, true])('restores direct-upload coordinates in one write (concurrent %s)', async concurrent => {
@@ -187,8 +133,7 @@ describe('message file ref_count integrity', () => {
             expect(await storedHashes('reattach')).toEqual([TEST_HASH]);
         } else if (path === 'import') {
             const { importWorkspaceFile } = await import('../workspace-files');
-            const saved = await importWorkspaceFile({ db, workspaceId, generation: 0, subject: null,
-                signal: new AbortController().signal, writable: true, assertCurrent: () => {} }, blob, 'same.txt');
+            const saved = await importWorkspaceFile(writableScope(db, workspaceId), blob, 'same.txt');
             expect(saved.post.file_hashes).toContain(TEST_HASH);
         } else if (path === 'restore') await restoreMany([TEST_HASH]);
         else await createOrRefFile(blob, 'same.txt');
@@ -270,8 +215,7 @@ describe('message file ref_count integrity', () => {
     // failed notifications cannot undo committed ownership or invite a retry.
     it.each(['new-file', 'duplicate', 'attach', 'detach', 'catalog', 'remove', 'batch'] as const)('commits %s before asynchronous file notifications', async path => {
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         if (path !== 'new-file') await db.file_meta.put(fileMeta(TEST_HASH, path === 'detach' || path === 'remove' ? 1 : 0));
         await db.messages.put(message('notify-message', path === 'detach' ? [TEST_HASH] : []));
         const observed: boolean[] = [];
@@ -308,8 +252,7 @@ describe('message file ref_count integrity', () => {
         const { importWorkspaceFile, updateWorkspaceFile } = await import('../workspace-files');
         const { workspaceRevision } = await import('~/utils/chat/workspace-items');
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         const observed: number[] = [];
         hooks.doAction.mockImplementation(async name => {
             if (name === 'workspace.files:action:after') observed.push((await db.file_meta.get(TEST_HASH))!.ref_count);
@@ -333,8 +276,7 @@ describe('message file ref_count integrity', () => {
         const { updateWorkspaceFile, removeWorkspaceFile } = await import('../workspace-files');
         const { workspaceRevision } = await import('~/utils/chat/workspace-items');
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         await db.file_meta.put(fileMeta(TEST_HASH, 2));
         await db.file_blobs.put({ hash: TEST_HASH, blob: new Blob(['original']) });
         const row = { id: 'removed-document', title: 'Removed document', postType: 'doc', content: '{"type":"doc","content":[]}',
@@ -382,8 +324,7 @@ describe('message file ref_count integrity', () => {
         const { workspaceRevision } = await import('~/utils/chat/workspace-items');
         const { isVisibleWorkspaceItem } = await import('~~/shared/posts/workspace-item');
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         await db.file_meta.put(fileMeta());
         const saved = await catalogWorkspaceFile(scope, TEST_HASH);
         const unsupported = { ...saved.post, meta: JSON.stringify({ 'or3.workspace-item': { version: 2, trashed_at: 1 } }) };
@@ -398,8 +339,7 @@ describe('message file ref_count integrity', () => {
         const { importWorkspaceFile } = await import('../workspace-files');
         const { workspaceRead } = await import('~/utils/chat/workspace-items');
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         const original = 'a'.repeat(65535) + '😀tail';
         const imported = await importWorkspaceFile(scope, new Blob([original], { type: 'text/plain' }), 'continuation.txt');
         let continuation: string | undefined;
@@ -418,8 +358,7 @@ describe('message file ref_count integrity', () => {
         const { catalogWorkspaceFile, updateWorkspaceFile, enableWorkspaceFileText } = await import('../workspace-files');
         const { workspaceRevision } = await import('~/utils/chat/workspace-items');
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         await db.file_meta.put({ ...fileMeta(), name: 'existing.txt', kind: 'file' });
         const original = await catalogWorkspaceFile(scope, TEST_HASH);
         expect(original.post.content).toBe('');
@@ -439,8 +378,7 @@ describe('message file ref_count integrity', () => {
         const { FILE_CATALOG_POST_TYPE } = await import('~~/shared/posts/workspace-item');
         const { workspaceFileId } = await import('../workspace-files');
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         const metas = Array.from({ length: 101 }, (_, index) => ({
             ...fileMeta('sha256:' + index.toString(16).padStart(64, '0')),
             mime_type: index === 100 ? 'application/pdf' : 'text/plain', kind: 'file' as const,
@@ -464,8 +402,7 @@ describe('message file ref_count integrity', () => {
         const { catalogWorkspaceFile } = await import('../workspace-files');
         const { workspaceItemMetadata } = await import('~~/shared/posts/workspace-item');
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         await db.file_meta.put({ ...fileMeta(), name: 'note.wav', kind: 'file', mime_type: 'audio/wav' });
         let concurrent = false;
         hooks.doAction.mockImplementation(async name => {
@@ -482,7 +419,7 @@ describe('message file ref_count integrity', () => {
         const { importWorkspaceFile } = await import('../workspace-files');
         const db = getDb();
         const scope = { db, workspaceId, signal: new AbortController().signal, writable: true, assertCurrent() {} } as never;
-        hooks.addFilter('files.attach:filter:input', () => false);
+        hooks.addFilter('files.attach:filter:input', () => false as const);
         await expect(importWorkspaceFile(scope, new Blob(['private']), 'private.txt')).rejects.toThrow(/rejected/);
         expect(await db.file_meta.count()).toBe(0);
         expect(await db.posts.count()).toBe(0);
@@ -495,8 +432,7 @@ describe('message file ref_count integrity', () => {
         await db.file_meta.put(fileMeta(TEST_HASH, 1));
         await db.file_blobs.put({ hash: TEST_HASH, blob: new Blob(['shared']) });
         await db.messages.put(message('shared-message', [TEST_HASH]));
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent() {} } as never;
+        const scope = writableScope(db, workspaceId);
         const saved = await catalogWorkspaceFile(scope, TEST_HASH);
         await expect(removeWorkspaceFile(scope, saved.post.id, await workspaceRevision(saved.post))).rejects.toThrow(/Trash/);
         const trashed = await updateWorkspaceFile(scope, saved.post.id, await workspaceRevision(saved.post), { trashed: true });
@@ -530,8 +466,7 @@ describe('message file ref_count integrity', () => {
         const { importWorkspaceFile, updateWorkspaceFile } = await import('../workspace-files');
         const { workspaceRevision } = await import('~/utils/chat/workspace-items');
         const db = getDb();
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         const first = await importWorkspaceFile(scope, new Blob(['saffron notes'], { type: 'text/plain' }), 'notes.txt');
         expect(first.post.content).toBe('saffron notes');
         const renamed = await updateWorkspaceFile(scope, first.post.id, await workspaceRevision(first.post), { title: 'My notes' });
@@ -576,7 +511,6 @@ describe('message file ref_count integrity', () => {
         expect(invalid).toEqual({ text: '', coverage: 'none', indexed_bytes: 0 });
     });
     it('rejects a stale workspace after hashing before writing metadata', async () => {
-        const originalWorkspaceId = workspaceId;
         let releaseHash!: () => void;
         let hashStarted!: () => void;
         const hashGate = new Promise<void>((resolve) => {
@@ -607,7 +541,6 @@ describe('message file ref_count integrity', () => {
         setActiveWorkspaceDb(null);
         evictWorkspaceDb(nextWorkspaceId);
         await Dexie.delete(`or3-db-${nextWorkspaceId}`);
-        workspaceId = originalWorkspaceId;
     });
 
     it('increments a hash attachment once and keeps duplicate attachment idempotent', async () => {

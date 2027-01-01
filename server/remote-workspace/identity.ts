@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { createError, type H3Event } from 'h3';
+import { createError, H3Error, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import { getAuthProvider } from '../auth/registry';
 import { getAuthWorkspaceStore } from '../auth/store/registry';
@@ -30,13 +30,23 @@ export function allowed(access: WorkspaceAccess) {
 }
 function deny(): never { throw createError({ statusCode: 403, statusMessage: 'Access denied' }); }
 
+export class MemberInvitationRequired extends H3Error {
+    override statusCode = 403;
+}
+
 // Access records carry no passwords or session secrets. A restore rotates the
 // installation revision outside the backup so restored records cannot authorize anyone.
 function pin(access: WorkspaceAccess, key: string, identity: string, enroll: boolean) {
     const id = createHash('sha256').update(JSON.stringify([access.origin, access.revision, key])).digest('hex');
     const path = join(access.storageDirectory, 'admin', 'remote-' + id);
-    if (enroll && !existsSync(path)) writeFileSync(path, identity, { mode: 0o600, flag: 'wx' });
-    if (!existsSync(path) || readFileSync(path, 'utf8') !== identity) deny();
+    if (!existsSync(path)) {
+        // A password change can outlive its connection. Only the invitation flow
+        // may complete enrollment, even when the current password is valid.
+        if (!enroll && access.role === 'member') throw new MemberInvitationRequired('Access denied');
+        if (!enroll) deny();
+        writeFileSync(path, identity, { mode: 0o600, flag: 'wx' });
+    }
+    if (readFileSync(path, 'utf8') !== identity) deny();
 }
 
 export function canRegisterMember(access: WorkspaceAccess, pending: number) {

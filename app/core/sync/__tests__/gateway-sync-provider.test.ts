@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PullResponse, SnapshotResponse, SyncChange, SyncScope } from '~~/shared/sync/types';
 import { FULL_HISTORY_PULL_RETENTION } from '~~/shared/sync/types';
+import * as remote from '~/utils/remote-access';
 import { createGatewaySyncProvider } from '../providers/gateway-sync-provider';
 import { OutboxManager } from '../outbox-manager';
 import { isHistoryProtocolBoundary } from '../history-incarnation';
@@ -327,6 +328,33 @@ describe('GatewaySyncProvider', () => {
             expect(fetchMock).toHaveBeenCalledTimes(2);
         }
     );
+
+    it('catches up on a verified Mac reconnect without inheriting a sleeping route’s poll backoff', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        let paused = true;
+        vi.spyOn(remote, 'isRemoteWorkspacePaused').mockImplementation(() => paused);
+        const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
+            if (paused) throw new TypeError('The Mac is unavailable.');
+            return makeOkResponse({ changes: [], nextCursor: 5, hasMore: false });
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const provider = createGatewaySyncProvider({ pollIntervalMs: 1000 });
+        const stop = await provider.subscribe({ workspaceId: 'ws-1' }, ['messages'], () => undefined, { cursor: 5 });
+        try {
+            window.dispatchEvent(new Event('online'));
+            await vi.advanceTimersByTimeAsync(33_000);
+            const before = fetchMock.mock.calls.length;
+            paused = false;
+            (stop as typeof stop & { nudge(): void }).nudge();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(fetchMock.mock.calls.length - before).toBe(1);
+            expect(before).toBe(0);
+            expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body)).cursor).toBe(5);
+        } finally {
+            stop();
+            await provider.dispose();
+        }
+    });
 
     it('backs off repeated outages and keeps the retry deadline across resume', async () => {
         vi.spyOn(Math, 'random').mockReturnValue(0);

@@ -4,7 +4,8 @@ import { clearPersistedUserApiKey, findLegacyOpenRouterKey, migrateLegacyOpenRou
 
 /** One metadata request per account/reconnect; no credentials in hydration state. */
 export default defineNuxtPlugin((nuxtApp) => {
-    if (useRuntimeConfig().public.ssrAuthEnabled !== true) return;
+    const config = useRuntimeConfig().public;
+    if (config.ssrAuthEnabled !== true) return;
     const session = useSessionContext();
     const toast = useToast();
     // Reset before page mount. The callback starts its status request in
@@ -36,6 +37,10 @@ export default defineNuxtPlugin((nuxtApp) => {
         }
     };
     let stop = () => {};
+    // A lost save reply leaves the old metadata on screen. Reconcile it on
+    // the verified Mac connection without replaying a save or prompting to migrate.
+    const reconnected = () => { void refreshOpenRouterConnection().catch(() => {}); };
+    const removeReconnect = () => window.removeEventListener('or3:remote-workspace-reconnected', reconnected);
     const visible = () => { if (document.visibilityState === 'visible') void refresh(); };
     // Metadata and migration UI must not change the SSR tree during hydration.
     const removeMountedHook = nuxtApp.hook('app:mounted', () => {
@@ -47,8 +52,12 @@ export default defineNuxtPlugin((nuxtApp) => {
             void refresh();
         });
         void refresh();
+        if (config.authProvider === 'mac-remote') {
+            window.addEventListener('or3:remote-workspace-reconnected', reconnected);
+            nuxtApp.vueApp.onUnmount(removeReconnect);
+        }
         window.addEventListener('online', refresh);
         document.addEventListener('visibilitychange', visible);
     });
-    if (import.meta.hot) import.meta.hot.dispose(() => { removeMountedHook(); stop(); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', visible); });
+    if (import.meta.hot) import.meta.hot.dispose(() => { removeMountedHook(); stop(); removeReconnect(); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', visible); });
 });

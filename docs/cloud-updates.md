@@ -99,10 +99,11 @@ bun run type-check
 bun run test                   # the same core tests the CI gate runs
 ```
 
-Optionally run a narrower check while iterating:
+Preview the affected tests while iterating. Shared changes can select every non-live Vitest project.
 
 ```bash
-bun run test:changed           # tests affected by uncommitted changes
+bun run test:changed --list    # preview the selection and any full fallback
+bun run test:changed           # run the selected non-live tests
 bun run lint:changed -- <files>
 ```
 
@@ -142,7 +143,8 @@ Pushing to `or3-cloud` starts the **Checks** workflow
 (`.github/workflows/tests.yml`):
 
 - **Core checks** (required gate): type-check, core tests, changed-file lint,
-  documentation check, banned-import check.
+  documentation, Vitest project discovery and banned-import checks. The Chat
+  tools browser job also verifies Home widget containment when selected.
 - **Contracts and compatibility** (runs in parallel, does not gate the image):
   script and release-policy tests, Cloud package contracts, plugin
   compatibility checks.

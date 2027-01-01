@@ -1,59 +1,34 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { H3Event } from 'h3';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+    resetWorkspaceRoute,
+    resolveSessionContext,
+    store,
+    workspaceEvent,
+    workspaceSession,
+} from './route-fixture';
 
-vi.mock('../../../utils/headers', () => ({ setNoCacheHeaders: vi.fn() }));
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
-
-const requireWorkspaceSessionMock = vi.fn();
-const listUserWorkspacesMock = vi.fn();
-vi.mock('../_helpers', () => ({
-    requireWorkspaceSession: (...args: unknown[]) => requireWorkspaceSessionMock(...args),
-    resolveWorkspaceStore: () => ({
-        listUserWorkspaces: (...args: unknown[]) => listUserWorkspacesMock(...args),
-    }),
-}));
-
-function makeEvent(): H3Event {
-    return { context: {} } as H3Event;
-}
+const { default: handler } = await import('../index.get');
 
 describe('GET /api/workspaces', () => {
-    beforeEach(() => {
-        requireWorkspaceSessionMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-active' },
-        });
-        listUserWorkspacesMock.mockReset().mockResolvedValue([]);
-    });
+    beforeEach(resetWorkspaceRoute);
 
     it('returns 401 when user id is missing', async () => {
-        const handler = (await import('../index.get')).default as (event: H3Event) => Promise<unknown>;
-        requireWorkspaceSessionMock.mockResolvedValue({ authenticated: true, user: undefined });
+        resolveSessionContext.mockResolvedValue(workspaceSession(null));
 
-        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
+        await expect(handler(workspaceEvent('GET'))).rejects.toMatchObject({ statusCode: 401 });
+        expect(store.listUserWorkspaces).not.toHaveBeenCalled();
     });
 
     it('normalizes workspace fields with defaults', async () => {
-        const handler = (await import('../index.get')).default as (event: H3Event) => Promise<unknown>;
-        listUserWorkspacesMock.mockResolvedValue([
-            { id: 'ws-1', name: 'A', role: 'editor' },
+        store.listUserWorkspaces.mockResolvedValue([
+            { id: 'ws-other', name: 'A', role: 'editor' },
         ]);
 
-        await expect(handler(makeEvent())).resolves.toEqual({
+        await expect(handler(workspaceEvent('GET'))).resolves.toEqual({
             accountId: 'user-1',
             workspaces: [
                 {
-                    id: 'ws-1',
+                    id: 'ws-other',
                     name: 'A',
                     description: null,
                     role: 'editor',
@@ -62,16 +37,16 @@ describe('GET /api/workspaces', () => {
                 },
             ],
         });
+        expect(store.listUserWorkspaces).toHaveBeenCalledWith('user-1');
     });
 
-    it('sorts workspaces by createdAt descending', async () => {
-        const handler = (await import('../index.get')).default as (event: H3Event) => Promise<unknown>;
-        listUserWorkspacesMock.mockResolvedValue([
-            { id: 'ws-older', name: 'Older', role: 'viewer', createdAt: 1 },
+    it('sorts by createdAt descending and infers the active workspace from the session', async () => {
+        store.listUserWorkspaces.mockResolvedValue([
+            { id: 'ws-1', name: 'Older', role: 'viewer', createdAt: 1 },
             { id: 'ws-newer', name: 'Newer', role: 'owner', createdAt: 5 },
         ]);
 
-        await expect(handler(makeEvent())).resolves.toEqual({
+        await expect(handler(workspaceEvent('GET'))).resolves.toEqual({
             accountId: 'user-1',
             workspaces: [
                 {
@@ -83,30 +58,29 @@ describe('GET /api/workspaces', () => {
                     isActive: false,
                 },
                 {
-                    id: 'ws-older',
+                    id: 'ws-1',
                     name: 'Older',
                     description: null,
                     role: 'viewer',
                     createdAt: 1,
-                    isActive: false,
+                    isActive: true,
                 },
             ],
         });
     });
 
-    it('returns empty list when no workspaces found', async () => {
-        const handler = (await import('../index.get')).default as (event: H3Event) => Promise<unknown>;
-        listUserWorkspacesMock.mockResolvedValue([]);
+    it('returns an empty list with no-cache headers when no workspaces are found', async () => {
+        store.listUserWorkspaces.mockResolvedValue([]);
 
-        const event = makeEvent();
+        const event = workspaceEvent('GET');
         await expect(handler(event)).resolves.toEqual({ accountId: 'user-1', workspaces: [] });
-        expect((await import('../../../utils/headers')).setNoCacheHeaders).toHaveBeenCalledWith(event);
+        expect(event.node.res.getHeader('cache-control')).toBe('no-store, no-cache, must-revalidate');
+        expect(event.node.res.getHeader('pragma')).toBe('no-cache');
     });
 
     it('propagates store failure', async () => {
-        const handler = (await import('../index.get')).default as (event: H3Event) => Promise<unknown>;
-        listUserWorkspacesMock.mockRejectedValue(new Error('store failure'));
+        store.listUserWorkspaces.mockRejectedValue(new Error('store failure'));
 
-        await expect(handler(makeEvent())).rejects.toThrow('store failure');
+        await expect(handler(workspaceEvent('GET'))).rejects.toThrow('store failure');
     });
 });

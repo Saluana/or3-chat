@@ -1,3 +1,4 @@
+import { listenLocal } from '../../../tests/utils/listen-local';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, symlinkSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -55,8 +56,7 @@ async function startedPid(root: string): Promise<number> {
 
 async function freePort(): Promise<number> {
     const server = createServer();
-    await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
-    const { port } = server.address() as { port: number };
+    const port = await listenLocal(server);
     await new Promise<void>(done => server.close(() => done()));
     return port;
 }
@@ -143,13 +143,13 @@ describe.skipIf(process.platform === 'win32')('owned development processes', () 
             response.writeHead(200, { 'Content-Type': 'application/json' });
             response.end(JSON.stringify({ status: ++probes < 3 ? 'starting' : 'ready' }));
         });
-        await new Promise<void>(done => app.listen(0, '127.0.0.1', done));
+        const port = await listenLocal(app);
         const existing = new Set(process.listeners('SIGHUP'));
         const added = () => process.listeners('SIGHUP').filter(listener => !existing.has(listener));
         const controller = new AbortController();
         const running = superviseDevelopment({
             signal: controller.signal, root, runtime: process.execPath, args: [join(root, 'app.mjs')],
-            origin: `http://127.0.0.1:${(app.address() as { port: number }).port}`, envFile: join(root, '.env'),
+            origin: `http://127.0.0.1:${port}`, envFile: join(root, '.env'),
             environment: async () => ({ ...process.env, OR3_DEV_RESTART_STATE_DIR: join(root, 'state') }),
             probeIntervals: { unreadyMs: 20, readyMs: 30_000 },
         });

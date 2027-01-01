@@ -379,6 +379,17 @@ describe('qualified candidate receipts', () => {
             });
             const roundTrip = verifyCreated(receipt.sourceSha, receipt.workflowRunId);
             expect(roundTrip.status, roundTrip.stderr).toBe(0);
+            const output = join(directory, 'output.json');
+            const qualified = JSON.parse(await readFile(output, 'utf8'));
+            for (const [field, reason] of [['tarballSha256', 'SHA-256'], ['tarballIntegrity', 'integrity']] as const) {
+                await writeFile(output, JSON.stringify({ ...qualified, [field]: receipt[field] }));
+                await rm(trace, { force: true });
+                const drift = verifyCreated(receipt.sourceSha, receipt.workflowRunId);
+                expect(drift.status, drift.stderr).toBe(1);
+                expect(drift.stderr).toContain(`Qualified tarball ${reason} mismatch`);
+                expect(existsSync(trace)).toBe(false);
+            }
+            await writeFile(output, JSON.stringify(qualified));
             // A valid archive from a different source or workflow run is not the selected candidate.
             for (const [source, run] of [[receipt.sourceSha, '43'], ['f'.repeat(40), receipt.workflowRunId]] as const) {
                 await rm(trace, { force: true });
@@ -437,8 +448,12 @@ describe('qualified candidate receipts', () => {
             const integrity = `sha512-${createHash('sha512').update(await readFile(tarball)).digest('base64')}`;
             await writeFile(actualReceipt, JSON.stringify({ ...receipt, tarballSha256, tarballIntegrity: integrity }));
             expect(invoke(['--receipt', actualReceipt]).status).toBe(0);
-            await writeFile(actualReceipt, JSON.stringify({ ...receipt, tarballSha256, tarballIntegrity: integrity, workflowRunId: '999' }));
-            expect(invoke(['--receipt', actualReceipt]).status).not.toBe(0);
+            for (const change of [{ workflowRunId: '999' }, { tarballSha256: receipt.tarballSha256 }, { tarballIntegrity: receipt.tarballIntegrity }]) {
+                await writeFile(actualReceipt, JSON.stringify({ ...receipt, tarballSha256, tarballIntegrity: integrity, ...change }));
+                const mismatch = invoke(['--receipt', actualReceipt]);
+                expect(mismatch.status, mismatch.stderr).toBe(1);
+                expect(mismatch.stderr).toContain('does not match the retained candidate receipt');
+            }
             const path = join(evidence, 'browser.json'); const original = await readFile(path, 'utf8');
             for (const change of [{ workflowRunId: '999' }, { candidateDigest: receipt.operatorCandidateDigest }, { tarballSha256: '0'.repeat(64) }, { unexpected: true }]) {
                 await writeFile(path, JSON.stringify({ ...JSON.parse(original), ...change })); expect(invoke().status).not.toBe(0);
@@ -505,6 +520,14 @@ describe('qualified candidate receipts', () => {
             expect(label.status).toBe(1);
             expect(invoke(['verify', '--receipt', receiptPath, ...common]).status).toBe(1);
             const originalReceipt = await readFile(receiptPath, 'utf8');
+            for (const field of ['tarballSha256', 'tarballIntegrity'] as const) {
+                await writeFile(receiptPath, JSON.stringify({ ...JSON.parse(originalReceipt), [field]: receipt[field] }));
+                await rm(trace, { force: true });
+                const mismatch = invoke(['verify', '--schema', '2', '--receipt', receiptPath, ...common]);
+                expect(mismatch.status, mismatch.stderr).toBe(1);
+                expect(mismatch.stderr).toContain('Qualified tarball checksum mismatch');
+                expect(existsSync(trace)).toBe(false);
+            }
             const duplicated = JSON.parse(originalReceipt);
             duplicated.applications[1].candidateDigest = duplicated.applications[0].candidateDigest;
             duplicated.applications[1].qualification.candidateDigest = duplicated.applications[0].candidateDigest;

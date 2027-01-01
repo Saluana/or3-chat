@@ -1,31 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { library, resetLibraryRequest } from './library-request.fixture';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import type {
     LibraryEntitlementsView,
     LibraryLinkStatusView,
 } from '../../../../admin/library/link-service';
-
-const siteAdmin = vi.hoisted(() => vi.fn());
-vi.mock('../../../../admin/api', () => ({ requireAdminApiContext: siteAdmin }));
-vi.mock('h3', async (importOriginal) => ({
-    // Real h3 readers are kept so proxy/host resolution behaves as in production;
-    // only the request-scoped writers and the error factory are observable.
-    ...(await importOriginal<typeof import('h3')>()),
-    defineEventHandler: (handler: unknown) => handler,
-    createError: (input: Record<string, unknown>) =>
-        Object.assign(new Error(String(input.statusMessage ?? 'error')), input),
-    setResponseHeader: vi.fn(),
-    setResponseStatus: vi.fn(),
-}));
-
-const resolveSessionContextMock = vi.fn();
-const requireCloudMutationMock = vi.fn();
-vi.mock('../../../../utils/security/cloud-mutation', () => ({
-    requireCloudMutation: requireCloudMutationMock,
-}));
-vi.mock('../../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock as never,
-}));
 
 const statusMock = vi.fn();
 const startMock = vi.fn();
@@ -69,11 +48,16 @@ const SESSION = {
     role: 'owner' as const,
 };
 
+beforeEach(() => {
+    resetLibraryRequest();
+    for (const mock of [statusMock, startMock, disconnectMock, entitlementsMock]) mock.mockReset();
+    library.session.mockResolvedValue(SESSION);
+});
+
 it('refuses Marketplace pairing for a workspace owner without site admin access', async () => {
-    resolveSessionContextMock.mockResolvedValue(SESSION);
-    siteAdmin.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { statusCode: 403 }));
+    library.siteAdmin.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { statusCode: 403 }));
     await expect(startRoute(event())).rejects.toMatchObject({ statusCode: 403 });
-    expect(siteAdmin).toHaveBeenCalledWith(expect.anything(), { superAdminOnly: true });
+    expect(library.siteAdmin).toHaveBeenCalledWith(expect.anything(), { superAdminOnly: true });
     expect(startMock).not.toHaveBeenCalled();
 });
 
@@ -91,32 +75,30 @@ const UNLINKED: LibraryLinkStatusView = { configured: true, state: 'unlinked' };
 
 describe('library link routes', () => {
     it('guards both link mutations before resolving a cookie session', async () => {
-        requireCloudMutationMock.mockImplementationOnce(() => {
+        library.guard.mockImplementationOnce(() => {
             throw Object.assign(new Error('Forbidden origin'), { statusCode: 403 });
         });
-        resolveSessionContextMock.mockClear();
-        await expect(startRoute(event() as never)).rejects.toMatchObject({ statusCode: 403 });
-        expect(resolveSessionContextMock).not.toHaveBeenCalled();
+        await expect(startRoute(event())).rejects.toMatchObject({ statusCode: 403 });
+        expect(library.session).not.toHaveBeenCalled();
 
-        requireCloudMutationMock.mockImplementationOnce(() => {
+        library.guard.mockImplementationOnce(() => {
             throw Object.assign(new Error('Forbidden origin'), { statusCode: 403 });
         });
-        await expect(disconnectRoute(event() as never)).rejects.toMatchObject({ statusCode: 403 });
-        expect(resolveSessionContextMock).not.toHaveBeenCalled();
+        await expect(disconnectRoute(event())).rejects.toMatchObject({ statusCode: 403 });
+        expect(library.session).not.toHaveBeenCalled();
     });
 
     it('requires an authenticated local user', async () => {
-        resolveSessionContextMock.mockResolvedValue(null);
-        await expect(statusRoute(event() as never)).rejects.toMatchObject({ statusCode: 401 });
-        await expect(startRoute(event() as never)).rejects.toMatchObject({ statusCode: 401 });
-        await expect(disconnectRoute(event() as never)).rejects.toMatchObject({ statusCode: 401 });
-        await expect(entitlementsRoute(event() as never)).rejects.toMatchObject({ statusCode: 401 });
+        library.session.mockResolvedValue(null);
+        await expect(statusRoute(event())).rejects.toMatchObject({ statusCode: 401 });
+        await expect(startRoute(event())).rejects.toMatchObject({ statusCode: 401 });
+        await expect(disconnectRoute(event())).rejects.toMatchObject({ statusCode: 401 });
+        await expect(entitlementsRoute(event())).rejects.toMatchObject({ statusCode: 401 });
     });
 
     it('returns the caller’s own link state without credential fields', async () => {
-        resolveSessionContextMock.mockResolvedValue(SESSION);
         statusMock.mockResolvedValue(UNLINKED);
-        const result = (await statusRoute(event() as never)) as LibraryLinkStatusView & {
+        const result = (await statusRoute(event())) as LibraryLinkStatusView & {
             token?: unknown;
             secret?: unknown;
         };
@@ -127,7 +109,6 @@ describe('library link routes', () => {
     });
 
     it('starts a pairing with this server’s own public host as label and origin', async () => {
-        resolveSessionContextMock.mockResolvedValue(SESSION);
         startMock.mockResolvedValue({
             ok: true,
             value: {
@@ -142,7 +123,7 @@ describe('library link routes', () => {
             },
         });
 
-        const result = (await startRoute(event() as never)) as LibraryLinkStatusView;
+        const result = (await startRoute(event())) as LibraryLinkStatusView;
         expect(startMock).toHaveBeenCalledWith('user-1', {
             label: 'or3.example.test',
             origin: 'https://or3.example.test',
@@ -151,12 +132,11 @@ describe('library link routes', () => {
     });
 
     it('reports a retryable marketplace failure without pretending to be paired', async () => {
-        resolveSessionContextMock.mockResolvedValue(SESSION);
         startMock.mockResolvedValue({
             ok: false,
             failure: { code: 'central-unreachable', message: 'down', retryable: true },
         });
-        const result = (await startRoute(event() as never)) as {
+        const result = (await startRoute(event())) as {
             error: { code: string; retryable: boolean };
         };
         expect(result.error).toEqual({
@@ -167,12 +147,11 @@ describe('library link routes', () => {
     });
 
     it('disconnects the caller’s own link only', async () => {
-        resolveSessionContextMock.mockResolvedValue(SESSION);
         disconnectMock.mockResolvedValue({
             ok: true,
             value: { configured: true, state: 'revoked', centralRevokePending: true },
         });
-        const result = (await disconnectRoute(event() as never)) as LibraryLinkStatusView;
+        const result = (await disconnectRoute(event())) as LibraryLinkStatusView;
         expect(disconnectMock).toHaveBeenCalledWith('user-1');
         expect(result.state).toBe('revoked');
         expect(result.centralRevokePending).toBe(true);
@@ -181,7 +160,6 @@ describe('library link routes', () => {
 
 describe('library entitlements route', () => {
     it('returns the caller’s own purchases without credential fields', async () => {
-        resolveSessionContextMock.mockResolvedValue(SESSION);
         entitlementsMock.mockResolvedValue({
             configured: true,
             linked: true,
@@ -200,7 +178,7 @@ describe('library entitlements route', () => {
             ],
         });
 
-        const result = (await entitlementsRoute(event() as never)) as LibraryEntitlementsView & {
+        const result = (await entitlementsRoute(event())) as LibraryEntitlementsView & {
             token?: unknown;
         };
         expect(entitlementsMock).toHaveBeenCalledWith('user-1', {});

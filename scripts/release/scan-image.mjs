@@ -10,6 +10,7 @@
 //     [--syft <path>] [--trivy <path>] [--platform <linux/arch>]
 
 import { imageInventory, localeAbsent, localeFinding } from './locale-evidence.mjs';
+import { candidateFlags, candidateIdentity, qualificationFlags, qualificationResult, writeQualification } from './qualification.mjs';
 import { spawn } from 'node:child_process';
 import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -26,26 +27,16 @@ const syftPath = flagValue('--syft');
 const trivyPath = flagValue('--trivy');
 const platform = flagValue('--platform');
 const qualificationPath = flagValue('--qualification-out');
-const profile = flagValue('--profile');
-const sourceSha = flagValue('--source-sha');
-const runId = flagValue('--run-id');
 const expectedDigest = flagValue('--candidate-digest');
 
-if (qualificationPath) {
-  const allowed = new Set(['--out', '--syft', '--trivy', '--platform', '--qualification-out', '--profile', '--source-sha', '--run-id', '--candidate-digest']);
-  const seen = new Set();
-  let valid = args[0] === image;
-  for (let i = 1; i < args.length; i += 2) {
-    if (!allowed.has(args[i]) || seen.has(args[i]) || !args[i + 1] || args[i + 1].startsWith('--')) valid = false;
-    seen.add(args[i]);
-  }
-  const suffix = profile === 'basic-sqlite-fs' ? '' : profile === 'clerk-sqlite-s3' ? 'clerk-s3-' : null;
-  const candidate = suffix !== null && /^[0-9a-f]{40}$/.test(sourceSha ?? '') && /^sha256:[0-9a-f]{64}$/.test(expectedDigest ?? '')
-    ? new RegExp(`^ghcr\\.io/saluana/or3-chat:candidate-${suffix}\\d+\\.\\d+\\.\\d+-${sourceSha}@${expectedDigest}$`) : null;
-  if (!valid || !candidate?.test(image ?? '') || !/^\d+$/.test(runId ?? '') || !['linux/amd64', 'linux/arm64'].includes(platform) || (outPath && resolve(outPath) === resolve(qualificationPath))) {
-    console.error('Qualification requires a pinned candidate image with matching profile, source, digest, run and architecture.');
-    process.exit(2);
-  }
+// Ordinary scans accept loose CLI options. Evidence requires exact flag pairs.
+const scanFlags = [...candidateFlags, '--profile', '--out', '--syft', '--trivy', '--platform'];
+const flags = qualificationPath && qualificationFlags(args.slice(1), scanFlags);
+const identity = flags && candidateIdentity(args[0], flags);
+if (qualificationPath && (!identity || !['linux/amd64', 'linux/arm64'].includes(platform) ||
+    (outPath && resolve(outPath) === resolve(qualificationPath)))) {
+  console.error('Qualification requires a pinned candidate image with matching profile, source, digest, run and architecture.');
+  process.exit(2);
 }
 
 if (!image) {
@@ -268,8 +259,8 @@ if (gate > 0) {
   process.exit(1);
 }
 if (qualificationPath) {
-  const artifact = { schemaVersion: 1, profile, check: platform === 'linux/amd64' ? 'scanAmd64' : 'scanArm64', result: 'passed', sourceSha, workflowRunId: runId, candidateDigest: expectedDigest };
-  await writeFile(resolve(qualificationPath), `${JSON.stringify(artifact, null, 2)}\n`, { flag: 'wx' });
+  const check = platform === 'linux/amd64' ? 'scanAmd64' : 'scanArm64';
+  await writeQualification(qualificationPath, qualificationResult(check, identity));
   console.log(`Wrote scan qualification to ${qualificationPath}`);
 }
 console.log(`Scan complete: ${evidence.high} high, ${evidence.critical} critical, ${evidence.medium} medium, ${evidence.low} low.`);

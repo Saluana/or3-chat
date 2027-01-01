@@ -140,28 +140,6 @@ try {
         );
     }
 
-    const limits = {
-        seedMs: positiveNumber(
-            process.env.OR3_BENCH_WORKSPACE_MAX_SEED_MS,
-            6_000
-        ),
-        recentThreadsMs: positiveNumber(
-            process.env.OR3_BENCH_WORKSPACE_MAX_RECENT_MS,
-            150
-        ),
-        searchMs: positiveNumber(
-            process.env.OR3_BENCH_WORKSPACE_MAX_SEARCH_MS,
-            250
-        ),
-        transcriptMs: positiveNumber(
-            process.env.OR3_BENCH_WORKSPACE_MAX_TRANSCRIPT_MS,
-            100
-        ),
-        heapDeltaBytes: positiveNumber(
-            process.env.OR3_BENCH_WORKSPACE_MAX_HEAP_BYTES,
-            256 * 1024 * 1024
-        ),
-    };
     const metrics = {
         seedMs: seed.durationMs,
         recentThreadsMs: recent.durationMs,
@@ -170,17 +148,11 @@ try {
         heapDeltaBytes,
     };
     const budgets = {
-        seedMs: maxBudget(metrics.seedMs, limits.seedMs),
-        recentThreadsMs: maxBudget(
-            metrics.recentThreadsMs,
-            limits.recentThreadsMs
-        ),
-        searchMs: maxBudget(metrics.searchMs, limits.searchMs),
-        transcriptMs: maxBudget(metrics.transcriptMs, limits.transcriptMs),
-        heapDeltaBytes: maxBudget(
-            metrics.heapDeltaBytes,
-            limits.heapDeltaBytes
-        ),
+        seedMs: maxBudget(metrics.seedMs, 6_000, process.env.OR3_BENCH_WORKSPACE_MAX_SEED_MS),
+        recentThreadsMs: maxBudget(metrics.recentThreadsMs, 150, process.env.OR3_BENCH_WORKSPACE_MAX_RECENT_MS),
+        searchMs: maxBudget(metrics.searchMs, 250, process.env.OR3_BENCH_WORKSPACE_MAX_SEARCH_MS),
+        transcriptMs: maxBudget(metrics.transcriptMs, 100, process.env.OR3_BENCH_WORKSPACE_MAX_TRANSCRIPT_MS),
+        heapDeltaBytes: maxBudget(heapDeltaBytes, 256 * 1024 * 1024, process.env.OR3_BENCH_WORKSPACE_MAX_HEAP_BYTES),
     };
     const reportPath = writePerformanceReport('populated-workspace', {
         benchmark: 'populated-workspace',

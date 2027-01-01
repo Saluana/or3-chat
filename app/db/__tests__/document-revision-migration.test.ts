@@ -1,17 +1,9 @@
-import Dexie from 'dexie';
-import { afterEach, describe, expect, it } from 'vitest';
-import { Or3DB } from '../client';
-
-const names: string[] = [];
-
-afterEach(async () => {
-    await Promise.all(names.splice(0).map((name) => Dexie.delete(name)));
-});
+import { describe, expect, it } from 'vitest';
+import { isolatedDatabase } from './fixtures/workspace';
 
 describe('document revision index migration', () => {
     it('upgrades v13 to v14 without modifying existing posts', async () => {
-        const name = `document-revision-migration-${crypto.randomUUID()}`;
-        names.push(name);
+        const database = isolatedDatabase('document-revision-migration');
         const existing = {
             id: 'existing-document',
             title: 'Untouched document',
@@ -25,7 +17,7 @@ describe('document revision index migration', () => {
             file_hashes: JSON.stringify(['sha256-image']),
         };
 
-        const legacy = new Dexie(name);
+        const legacy = database.legacy();
         legacy.version(13).stores({
             posts: 'id, title, postType, deleted, created_at, updated_at',
         });
@@ -33,13 +25,10 @@ describe('document revision index migration', () => {
         await legacy.table('posts').put(existing);
         legacy.close();
 
-        const upgraded = new Or3DB(name);
-        await upgraded.open();
+        const upgraded = await database.open();
 
         expect(await upgraded.posts.get(existing.id)).toEqual(existing);
         expect(await upgraded.posts.where('[postType+title]')
             .equals(['document', existing.title]).primaryKeys()).toEqual([existing.id]);
-
-        upgraded.close();
     });
 });

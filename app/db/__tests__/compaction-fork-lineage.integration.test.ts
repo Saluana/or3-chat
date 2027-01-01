@@ -1,21 +1,19 @@
 import Dexie from 'dexie';
 import { beforeEach, afterEach, describe, it, expect } from 'vitest';
-import { getDb, setActiveWorkspaceDb, evictWorkspaceDb, Or3DB } from '../client';
+import { getDb, Or3DB } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import { ThreadSchema } from '../schema';
 import { forkThread as anchoredFork, retryBranch } from '../branching';
 import { forkThread as ordinaryFork, createThread, upsertThread } from '../threads';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
+import { installTestHooks } from './fixtures/hooks';
+import { useHooks } from '~/core/hooks/useHooks';
 import { testRuntimeConfig } from '~~/tests/setup';
-let workspace: string;
 let originalSsrAuth: boolean;
 beforeEach(async () => {
     originalSsrAuth = testRuntimeConfig.value.public.ssrAuthEnabled;
     testRuntimeConfig.value.public.ssrAuthEnabled = false;
-    workspace = `fork-lineage-${crypto.randomUUID()}`;
-    setHookEngine(createTypedHookEngine(createHookEngine()));
-    await setActiveWorkspaceDb(workspace).open();
+    installTestHooks();
+    await openTestWorkspace('fork-lineage');
     const base = { status: 'ready', deleted: false, pinned: false, forked: false, created_at: 1, updated_at: 1, clock: 1 };
     await getDb().threads.bulkPut([
         { ...base, id: 'root' }, { ...base, id: 'legacy', parent_thread_id: 'root' },
@@ -27,7 +25,7 @@ beforeEach(async () => {
         { id: 'own-anchor', thread_id: 'compacted', role: 'user', index: 1, data: { content: 'New question' }, pending: false, deleted: false, created_at: 1, updated_at: 1, clock: 1 },
     ]);
 });
-afterEach(async () => { testRuntimeConfig.value.public.ssrAuthEnabled = originalSsrAuth; const name = getDb().name; setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(name); setHookEngine(null); });
+afterEach(() => { testRuntimeConfig.value.public.ssrAuthEnabled = originalSsrAuth; });
 
 describe('ordinary forks after compaction', () => {
     it('copies the complete visible reference history and remaps tool and turn ownership', async () => {

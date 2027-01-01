@@ -6,6 +6,7 @@ import type { MessagePipe } from '../../packages/agent-link/src/contract/provide
 export type { WorkspaceOp };
 let current: ReturnType<typeof workspaceChannel> | undefined;
 let authenticated = false;
+let workspaceReady = false;
 let remote = false;
 
 export function isRemoteAccess(): boolean {
@@ -13,11 +14,17 @@ export function isRemoteAccess(): boolean {
     if (remote) return true;
     const hostname = (window.location as Partial<Location> | undefined)?.hostname;
     if (!hostname?.startsWith('m-')) return false;
-    const origin = useRuntimeConfig().public.remoteAccessOrigin;
+    const origin: unknown = useRuntimeConfig().public.remoteAccessOrigin;
     return remote = !!remoteSlug(hostname, String(origin ?? ''));
 }
 
+/** The phone can be online while the Mac is asleep or still verifying the workspace. */
+export function isRemoteWorkspacePaused() {
+    return remote && (!current || !workspaceReady);
+}
+
 export function setRemoteTransport(pipe: MessagePipe | null) {
+    workspaceReady = false;
     const last = current;
     current = pipe ? workspaceChannel(pipe) : undefined;
     last?.close();
@@ -25,6 +32,8 @@ export function setRemoteTransport(pipe: MessagePipe | null) {
         remote = true;
         const channel = current;
         void channel.done.then(() => { if (current === channel) current = undefined; });
+        // The gate must verify the account and workspace before background sync resumes.
+        return () => { if (current === channel) workspaceReady = true; };
     }
 }
 export async function remoteRequest(op: WorkspaceOp, input: unknown, signal?: AbortSignal, hints?: WorkspaceHints) {
@@ -65,6 +74,7 @@ const routes: Record<string, WorkspaceOp> = {
 /** Opt in only at the workspace API callers. Unrelated requests keep the normal fetch implementation. */
 export async function workspaceFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
     if (!isRemoteAccess()) return fetch(input, init);
+    if (!workspaceReady) throw new TypeError('The Mac is unavailable.');
     const url = new URL(String(input), location.origin);
     const op = routes[url.pathname];
     if (!op || url.origin !== location.origin) throw new TypeError('Unavailable on a remote workspace.');
@@ -75,7 +85,9 @@ export async function workspaceFetch(input: RequestInfo | URL, init: RequestInit
         installation: headers.get('x-or3-sync-installation') ?? undefined,
     };
     if (op === 'file.upload' || op === 'file.download') hints.file = url.searchParams.get('handle') ?? '';
-    const payload: unknown = op === 'file.policy' ? { workspaceId: url.searchParams.get('workspaceId') }
+    const payload: unknown = op === 'file.download'
+        ? { ranges: true, range: headers.get('range'), validator: headers.get('if-range') }
+        : op === 'file.policy' ? { workspaceId: url.searchParams.get('workspaceId') }
         : typeof init.body === 'string' ? JSON.parse(init.body) : init.body ?? {};
     if (op === 'file.upload' && !(payload instanceof Blob)) throw new TypeError('Invalid file.');
     return remoteRequest(op, payload, init.signal ?? undefined, hints);

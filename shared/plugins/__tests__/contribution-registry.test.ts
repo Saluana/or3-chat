@@ -231,7 +231,8 @@ describe('ContributionRegistry', () => {
         contributions.registerLegacy({ value: { id: 'alpha', order: 1, label: 'A' } });
 
         const inspected = contributions.inspect();
+        expect(inspected).toMatchObject([{ id: 'alpha' }]);
         expect(Object.isFrozen(inspected)).toBe(true);
-        expect(inspected.every(Object.isFrozen)).toBe(true);
+        expect(Object.isFrozen(inspected[0])).toBe(true);
     });
 });

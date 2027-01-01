@@ -1,19 +1,17 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { evictWorkspaceDb, setActiveWorkspaceDb, type Or3DB } from '../client';
+import type { Or3DB } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import { listImagePage, listImageSummaries } from '../files-select';
+import { imageMeta } from './fixtures/files';
 import type { FileMeta } from '../schema';
 
 let db: Or3DB;
-let workspace: string;
-const image = (hash: string, overrides: Partial<FileMeta> = {}): FileMeta => ({
-    hash, name: hash + '.png', kind: 'image', mime_type: 'image/png', created_at: 1, updated_at: 1,
-    deleted: false, size_bytes: 30, clock: 1, ref_count: 1, ...overrides,
-});
+const image = (hash: string, overrides: Partial<FileMeta> = {}) =>
+    imageMeta(hash, { size_bytes: 30, ref_count: 1, ...overrides });
 
 beforeEach(async () => {
-    workspace = 'gallery-resilience-' + crypto.randomUUID();
-    db = setActiveWorkspaceDb(workspace);
+    ({ db } = await openTestWorkspace('gallery-resilience'));
     await db.file_meta.bulkAdd([
         image('B', { name: 'z.png' }), image('a', { name: 'a.png' }),
         image('c', { created_at: 2, size_bytes: 10 }), image('d', { created_at: 3, size_bytes: 20 }),
@@ -23,12 +21,7 @@ beforeEach(async () => {
         image('bad', { created_at: NaN, size_bytes: NaN }),
     ]);
 });
-afterEach(async () => {
-    vi.restoreAllMocks();
-    setActiveWorkspaceDb(null);
-    evictWorkspaceDb(workspace);
-    await db.delete();
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 it('rebuilds trusted summaries in covering-index order after a partially delivered scan', async () => {
     const scan = vi.spyOn(db.file_meta, 'each');

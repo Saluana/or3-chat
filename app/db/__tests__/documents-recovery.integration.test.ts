@@ -1,34 +1,23 @@
 import 'fake-indexeddb/auto';
-import Dexie from 'dexie';
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { setActiveWorkspaceDb, evictWorkspaceDb, type Or3DB } from '~/db/client';
+import type { Or3DB } from '../client';
+import { openTestWorkspace } from './fixtures/workspace';
 import { createDocumentInDb, DocumentConflictError, getDocumentInDb, hardDeleteDocumentInDb, listDocuments, updateDocumentInDb } from '~/db/documents';
 import { loadDocument, useDocumentState } from '~/composables/documents/useDocumentsStore';
 import { prepareDocumentRevision, pruneDocumentRevisions, listCompleteDocumentRevisions } from '~/db/document-revisions';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { setHookEngine } from '~/core/hooks/useHooks';
+import { installTestHooks } from './fixtures/hooks';
 
 let db: Or3DB;
-let workspace: string;
-let hooks: ReturnType<typeof createTypedHookEngine>;
+let hooks: ReturnType<typeof installTestHooks>;
 const content = (text: string) => ({ type: 'doc' as const, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 
 beforeEach(async () => {
     vi.stubGlobal('Blob', NodeBlob);
-    workspace = `editor-audit-${crypto.randomUUID()}`;
-    db = setActiveWorkspaceDb(workspace);
-    await db.open();
-    hooks = createTypedHookEngine(createHookEngine());
-    setHookEngine(hooks);
+    ({ db } = await openTestWorkspace('editor-audit'));
+    hooks = installTestHooks();
 });
-afterEach(async () => {
-    hooks.removeAllCallbacks();
-    setHookEngine(null);
-    setActiveWorkspaceDb(null);
-    evictWorkspaceDb(workspace);
-    await Dexie.delete(db.name);
+afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });

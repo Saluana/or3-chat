@@ -795,6 +795,15 @@ describe('Mac app settings', () => {
         Object.assign(bridge, { remoteAccess: remote });
         const wrapper = mountIn(DesktopSettings);
         await see(() => expect(wrapper.find('[data-remote-access]').exists()).toBe(true));
+        expect(wrapper.get('[data-server-actions]').attributes('aria-expanded')).toBe('false');
+        const entry = wrapper.get<HTMLButtonElement>('[data-remote-access]');
+        expect(entry.isVisible()).toBe(true);
+        entry.element.focus();
+        await entry.trigger('click');
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-remote-back]').element));
+        await wrapper.get('[data-remote-back]').trigger('keydown', { key: 'Escape' });
+        await see(() => expect(document.activeElement).toBe(wrapper.get('[data-remote-access]').element));
+        expect(wrapper.get('[data-server-actions]').attributes('aria-expanded')).toBe('false');
         await wrapper.get('[data-server-actions]').trigger('click');
         await wrapper.get('[data-remote-access]').trigger('click');
         await see(() => expect(wrapper.find('[data-remote-enable]').exists()).toBe(true));
@@ -825,6 +834,121 @@ describe('Mac app settings', () => {
         expect(wrapper.find('[data-remote-invite]').exists()).toBe(false);
         await wrapper.get('[data-remote-private]').trigger('click');
         expect(mode).toBe('private');
+    });
+
+    it.each(['ok', 'failed'] as const)('only confirms the most recent clipboard action in Remote access (%s)', async outcome => {
+        const { bridge } = await mac();
+        const origin = 'https://127.0.0.1:48123';
+        bridge.servers.set(origin, { old: false, managedLocal: true, workspaceAgents: true });
+        await bridge.server({ action: 'signIn', address: origin });
+        const local = vi.fn(async () => outcome);
+        bridge.manageLocalServer = local;
+        const remote = vi.fn(async () => ({
+            mode: 'private', state: 'ready', devices: [], pairing: true, keepAwake: false,
+            origin: 'https://m-0123456789ab.or3.chat',
+        }));
+        Object.assign(bridge, { remoteAccess: remote });
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-copy-remote]').exists()).toBe(true));
+        await wrapper.get('[data-remote-access]').trigger('click');
+        await flushPromises();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        cleanups.push(() => vi.useRealTimers());
+        const copyRemote = wrapper.get('[data-copy-remote]');
+        const copyLocal = wrapper.findAll('button').find(item => item.text().includes('Copy local URL'))!;
+        await copyRemote.trigger('click');
+        await flushPromises();
+        expect(copyRemote.text()).toBe('Copied');
+        expect(wrapper.text()).toContain('Remote link copied.');
+        await vi.advanceTimersByTimeAsync(500);
+        await copyLocal.trigger('click');
+        await flushPromises();
+        expect(local).toHaveBeenCalledWith('copy');
+        expect(copyRemote.text()).toBe('Copy remote link');
+        expect(wrapper.text()).not.toContain('Remote link copied.');
+        if (outcome === 'ok') {
+            expect(copyLocal.text()).toContain('Copied');
+            expect(wrapper.text()).toContain('Server address copied.');
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(copyLocal.text()).toContain('Copied');
+            await copyRemote.trigger('click');
+            await flushPromises();
+            expect(wrapper.text()).not.toContain('Server address copied.');
+            expect(copyLocal.text()).toContain('Copy local URL');
+            remote.mockRejectedValueOnce(new Error('Clipboard busy'));
+            await copyRemote.trigger('click');
+            await flushPromises();
+            expect(copyRemote.text()).toBe('Copy remote link');
+            expect(wrapper.text()).not.toContain('Remote link copied.');
+            expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t copy');
+            await copyLocal.trigger('click');
+            await flushPromises();
+            expect(copyLocal.text()).toContain('Copied');
+        } else {
+            expect(wrapper.text()).not.toContain('Server address copied.');
+            expect(wrapper.get('[role=alert]').text()).toContain('Try again');
+            await copyRemote.trigger('click');
+            await flushPromises();
+            expect(copyRemote.text()).toBe('Copied');
+        }
+        expect(wrapper.find('[role=alert]').exists()).toBe(false);
+
+        // Clipboard feedback must not dismiss unrelated server failures.
+        await wrapper.get('[data-remote-back]').trigger('click');
+        await wrapper.get('[data-server-actions]').trigger('click');
+        local.mockRejectedValueOnce(new Error('Backup unavailable'));
+        await wrapper.get('[data-local=backup]').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t reach');
+        await copyRemote.trigger('click');
+        await flushPromises();
+        expect(copyRemote.text()).toBe('Copied');
+        expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t reach');
+    });
+
+    it.each(['authorizing', 'ready'])('keeps an unconfirmed Mac action visible through passive status polls (%s)', async state => {
+        const { bridge } = await mac();
+        const origin = 'https://127.0.0.1:48123';
+        bridge.servers.set(origin, { old: false, managedLocal: true, workspaceAgents: true });
+        await bridge.server({ action: 'signIn', address: origin });
+        bridge.manageLocalServer = async () => 'ok';
+        const ready = state === 'ready';
+        const remote = vi.fn(async (action: string) => {
+            if (action === 'disable' || action === 'copy') throw new Error('No confirmation');
+            return { mode: ready ? 'private' : 'off', state, devices: [], pairing: ready,
+                sharedAvailable: false, keepAwake: false, origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined };
+        });
+        Object.assign(bridge, { remoteAccess: remote });
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-remote-access]').exists()).toBe(true));
+        await wrapper.get('[data-remote-access]').trigger('click');
+        await flushPromises();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        cleanups.push(() => vi.useRealTimers());
+        const action = ready ? wrapper.get('[data-copy-remote]') : wrapper.findAll('button').find(b => b.text() === 'Cancel')!;
+        await action.trigger('click');
+        await flushPromises();
+        const alert = wrapper.get('[role=alert]');
+        const text = alert.text();
+        const before = remote.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(4500);
+        expect(remote.mock.calls.slice(before).map(([name]) => name)).toEqual(['status', 'status', 'status']);
+        expect(wrapper.find('[role=alert]').exists()).toBe(true);
+        expect(wrapper.get('[role=alert]').element).toBe(alert.element);
+        expect(wrapper.text().split(text)).toHaveLength(2);
+        remote.mockRejectedValueOnce(new Error('Status unavailable'));
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(wrapper.get('[role=alert]').text()).toContain('Couldn’t reach');
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(wrapper.get('[role=alert]').text()).toBe(text);
+        remote.mockResolvedValueOnce({ mode: ready ? 'private' : 'off', state: ready ? 'ready' : 'off',
+            sharedAvailable: false, keepAwake: false, pairing: ready, devices: [],
+            origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined });
+        await action.trigger('click');
+        await flushPromises();
+        expect(wrapper.find('[role=alert]').exists()).toBe(false);
+        if (ready) expect(action.text()).toBe('Copied');
+        else expect(wrapper.find('[data-remote-enable]').exists()).toBe(true);
     });
 
     it('shows native controls only for a managed server and serializes the actions', async () => {

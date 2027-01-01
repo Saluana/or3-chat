@@ -1,4 +1,5 @@
 import { isRemoteAccess } from '~/utils/remote-access';
+import { useRemoteKeyDialog } from '~/features/remote-access/remote-key-dialog';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /**
  * @module app/core/auth/useOpenrouter
@@ -76,6 +77,7 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
     // is normally called from a click handler, where invoking inject-backed
     // composables can produce warnings and lose the component context.
     const runtimeConfig = useRuntimeConfig();
+    const remoteKey = isRemoteAccess() ? useRemoteKeyDialog() : undefined;
     const toast = useToast();
     const sessionContext =
         runtimeConfig.public.ssrAuthEnabled === true
@@ -114,7 +116,8 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
     };
 
     const startLogin = async () => {
-        if (isRemoteAccess()) {
+        if (remoteKey) {
+            remoteKey.value = true;
             window.dispatchEvent(new Event('or3:remote-add-key'));
             return;
         }

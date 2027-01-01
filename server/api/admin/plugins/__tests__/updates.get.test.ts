@@ -1,3 +1,5 @@
+import { isolatedAuthority } from './release-registry.fixture';
+import { adminEvent } from './admin-route.fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const historyMock = vi.fn();
@@ -15,22 +17,11 @@ const enabledMock = vi.fn();
 const reviewMock = vi.fn();
 const currentAuthorityMock = vi.fn();
 const policyMock = vi.fn();
-const adminContextMock = vi.fn();
+let admin: object;
 
 vi.mock('../../../../utils/plugins/marketplace/update-pins', () => ({ readUpdatePin: (...args: unknown[]) => pinMock(...args) }));
 vi.mock('../../../../admin/library/route-support', () => ({ libraryLinkServiceFor: async () => ({ service: { entitlements: entitlementsMock } }) }));
 
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-}));
-
-vi.mock('../../../../admin/api', () => ({
-    requireAdminApiContext: (...args: unknown[]) => adminContextMock(...args),
-}));
-
-vi.mock('../../../../admin/stores/registry', () => ({
-    getWorkspaceSettingsStore: () => ({}),
-}));
 vi.mock('../../../../admin/plugins/workspace-plugin-store', () => ({
     getEnabledPlugins: (...args: unknown[]) => enabledMock(...args),
     getPluginGrantReview: (...args: unknown[]) => reviewMock(...args),
@@ -65,14 +56,6 @@ vi.mock('../../../../utils/plugins/acquisition/route-support', () => ({
     listAllWorkspaceIds: async () => ['ws-1', 'ws-2'],
 }));
 
-vi.mock('../../../../utils/plugins/acquisition/registry-state', () => ({
-    RegistryStateStore: class {
-        async read() {
-            return { acceptedAdvisorySequence: 0, quarantinedReleases: {} };
-        }
-    },
-}));
-
 function readyPackage(pluginId: string, version: string) {
     return { status: 'ready', pluginId, manifest: { version } };
 }
@@ -88,12 +71,13 @@ async function callRoute(): Promise<{
     }[];
 }> {
     const handler = (await import('../updates.get')).default;
-    return (await handler({} as never)) as never;
+    return (await handler(adminEvent({ admin }))) as never;
 }
 
 describe('plugin update check', () => {
     beforeEach(() => {
-        adminContextMock.mockReset().mockResolvedValue({ session: { user: { id: 'user-1' } } });
+        historyMock.mockReset();
+        admin = { session: { user: { id: 'user-1' } } };
         enabledMock.mockReset().mockResolvedValue(['or3.model-compare']);
         reviewMock.mockReset().mockResolvedValue({ status: 'current', approvedGrants: ['documents.read'] });
         currentAuthorityMock.mockReset().mockResolvedValue({ authority: null });
@@ -181,7 +165,7 @@ describe('plugin update check', () => {
     });
 
     it('counts only enabled workspaces but also checks the disabled initiating canary consent', async () => {
-        adminContextMock.mockResolvedValue({ session: { user: { id: 'user-1' }, workspace: { id: 'ws-2' } } });
+        admin = { session: { user: { id: 'user-1' }, workspace: { id: 'ws-2' } } };
         listSelectedMock.mockResolvedValue([readyPackage('or3.model-compare', '1.2.0')]);
         enabledMock.mockImplementation(async (_settings: unknown, workspaceId: string) => workspaceId === 'ws-1' ? ['or3.model-compare'] : []);
         reviewMock.mockImplementation(async (_settings: unknown, workspaceId: string) => ({
@@ -197,10 +181,7 @@ describe('plugin update check', () => {
             releaseId: pluginId === 'or3.model-compare' ? 'rel_2' : `rel_${pluginId}`,
             packageTreeSha256: `sha256-${'c'.repeat(64)}`, authoritySha256: `sha256-${'b'.repeat(64)}`,
         } }));
-        const authority = {
-            trust: 'isolated-client', grants: ['documents.read'], features: [], engines: [],
-            destinations: [], connectionScopes: [], dataScopes: [], writes: [], setupHooks: [], dependencies: [],
-        };
+        const authority = isolatedAuthority(['documents.read']);
         currentAuthorityMock.mockResolvedValue({ authority });
         reviewMock.mockResolvedValue({ status: 'stale', approvedGrants: [] });
         resolveReleaseMock.mockResolvedValue({ ok: true, value: { document: {
@@ -232,7 +213,7 @@ describe('plugin update check', () => {
         expect(result.plugins[0]?.reason).toContain('Registry unreachable');
     });
     it('picks an enabled workspace even when the console has no Chat session', async () => {
-        adminContextMock.mockResolvedValue({ session: null });
+        admin = { session: null };
         enabledMock.mockImplementation(async (_, id) => id === 'ws-2' ? ['or3.model-compare'] : []);
         expect((await callRoute()).plugins[0]).toMatchObject({
             status: 'update-available', updateScope: { workspaceId: 'ws-2', count: 1, free: true },

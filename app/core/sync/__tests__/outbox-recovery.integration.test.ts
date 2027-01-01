@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Or3DB } from '~/db/client';
+import * as remote from '~/utils/remote-access';
+import { getSyncCircuitBreaker } from '~~/shared/sync/circuit-breaker';
 import { getWriteTxTableNames } from '~/db/util';
 import * as generations from '~/core/storage/generation';
 import { pauseHistoryProtocol, protocolPauseId, releaseHistoryProtocol } from '../history-incarnation';
@@ -72,6 +74,35 @@ describe('outbox durable recovery integration', () => {
             return write();
         });
     }
+
+    it.each(['before', 'during'])('keeps a queued edit immediately due when the Mac pipe goes away %s push', async timing => {
+        const edit = op('mac-reconnect');
+        await db.pending_ops.put(edit);
+        let paused = timing === 'before';
+        vi.spyOn(remote, 'isRemoteWorkspacePaused').mockImplementation(() => paused);
+        const push = vi.fn(async (batch: PushBatch) => {
+            if (paused) throw new TypeError('The Mac is unavailable.');
+            return accepted(batch.ops);
+        });
+        if (!paused) push.mockImplementationOnce(async () => {
+            paused = true;
+            throw new Error('The Mac connection was interrupted.');
+        });
+        const outbox = manager({ ...provider(push), mode: 'gateway' });
+        for (let tick = 0; tick < 6; tick++) await outbox.flush();
+        const retained = await db.pending_ops.get(edit.id);
+        const breaker = getSyncCircuitBreaker(db.name + ':outbox-integration');
+        expect(breaker.getState()).toBe('closed');
+        // The first push durably normalizes the payload before touching the transport.
+        expect(retained).toMatchObject({ attempts: 0, stamp: edit.stamp,
+            payload: timing === 'before' ? edit.payload : push.mock.calls[0]![0].ops[0]!.payload });
+        expect(retained?.payload).toMatchObject({ data: { content: 'local content' } });
+        expect(push).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1);
+        paused = false;
+        await outbox.flush();
+        expect(await db.pending_ops.get(edit.id)).toBeUndefined();
+        expect(push.mock.calls.at(-1)?.[0].ops[0]?.stamp.opId).toBe(edit.stamp.opId);
+    });
 
     async function startIdleGateway(push: SyncProvider['push'], flushIntervalMs = 10_000) {
         const outbox = new OutboxManager(db, { ...provider(push), mode: 'gateway' },

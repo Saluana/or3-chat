@@ -1,3 +1,4 @@
+import '~/components/__tests__/mock-icon-tokens';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, defineComponent, h, nextTick, ref, shallowRef, type Component } from 'vue';
 import { mount } from '@vue/test-utils';
@@ -115,14 +116,6 @@ vi.mock('~/composables/search/useCommandPalette', () => ({
 
 vi.mock('~/composables/search/useCommandPaletteShortcut', () => ({
     useCommandPaletteShortcut: () => {},
-}));
-
-vi.mock('~/composables/useIcon', () => ({
-    useIcon: (name: string) => ref(name),
-}));
-
-vi.mock('~/composables/useThemeResolver', () => ({
-    useThemeOverrides: () => computed(() => ({})),
 }));
 
 const CommandPalette = (await import('../CommandPalette.vue')).default;

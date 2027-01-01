@@ -1,11 +1,7 @@
 import 'fake-indexeddb/auto';
-import Dexie from 'dexie';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-    evictWorkspaceDb,
-    setActiveWorkspaceDb,
-    type Or3DB,
-} from '~/db/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Or3DB } from '../client';
+import { openTestWorkspace, writableScope } from './fixtures/workspace';
 import type { Post } from '../schema';
 import { reportError } from '~/utils/errors';
 import {
@@ -17,9 +13,7 @@ import {
     updateDocument,
     updateDocumentInDb,
 } from '../documents';
-import { createHookEngine } from '~/core/hooks/hooks';
-import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { setHookEngine } from '~/core/hooks/useHooks';
+import { installTestHooks } from './fixtures/hooks';
 
 function doc(
     id: string,
@@ -44,28 +38,17 @@ describe('document storage integrity and reference reads', () => {
     let db: Or3DB;
     let workspaceId: string;
     let postReads = 0;
-    let hooks: ReturnType<typeof createTypedHookEngine>;
+    let hooks: ReturnType<typeof installTestHooks>;
 
     beforeEach(async () => {
-        hooks = createTypedHookEngine(createHookEngine());
-        setHookEngine(hooks);
+        hooks = installTestHooks();
         // tests/setup.ts replaces reportError with a spy; dbTry reports failures through it.
         vi.mocked(reportError).mockClear();
-        workspaceId = `doc-refs-${crypto.randomUUID()}`;
-        db = setActiveWorkspaceDb(workspaceId);
-        await db.open();
+        ({ db, workspaceId } = await openTestWorkspace('doc-refs'));
         db.posts.hook('reading', (value) => {
             postReads += 1;
             return value;
         });
-    });
-
-    afterEach(async () => {
-        hooks.removeAllCallbacks();
-        setHookEngine(null);
-        setActiveWorkspaceDb(null);
-        evictWorkspaceDb(workspaceId);
-        await Dexie.delete(db.name);
     });
 
     it.each(['missing', 'deleted'])('rejects new ownership of a %s image even with provisional intake', async state => {
@@ -83,8 +66,7 @@ describe('document storage integrity and reference reads', () => {
     it('commits a Files rename and filtered image ownership together', async () => {
         const { updateWorkspaceFile } = await import('../workspace-files');
         const { workspaceRevision } = await import('~/utils/chat/workspace-items');
-        const scope = { db, workspaceId, generation: 0, subject: null,
-            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const scope = writableScope(db, workspaceId);
         const hash = `sha256:${'b'.repeat(64)}`;
         const image = { type: 'doc', content: [{ type: 'or3Image', attrs: { hash } }] };
         const { id } = await createDocumentInDb(db, { title: 'Original' });
