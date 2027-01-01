@@ -68,12 +68,36 @@ describe('Plugin V2 package conformance', () => {
     it.each([
         "const ref = (value) => ({ value }); export default ref('local');",
         'export default links => links.map((ref, index) => [index, ref]);',
+        'export default (ref) => { return ref.items.map(item => ref.id + item); };',
+        'export default ref => ref.ok ? ref.id : ref.fallback;',
+        'export default ref =>\n    ref.id +\n    ref.value;',
+        'export default ref => ref.ok ?\n    ref.id :\n    ref.fallback;',
+        'export default ref => ref.items\n    .map(item => ref.id + item);',
+        'export default ($fetch) => $fetch("/data");',
     ])('allows local bindings that share auto-import names in %s', async (source) => {
         const root = copyValidFixture();
         writeFileSync(resolve(root, 'client.mjs'), source);
         expect(await issueCodes(root)).not.toContain('nuxt-auto-import');
         const sdk = await checkSdkConformance(root);
         expect(sdk.issues.map((item) => item.code)).not.toContain('nuxt-auto-import');
+    });
+
+    it.each([
+        'const label = (ref) => ref.id; export const count = ref(0);',
+        'const label = ref => { return ref.id }; export const count = ref(0);',
+        'export const count = ref(0); const label = ref => ref.id;',
+        'export default [items.map((ref, index) => [index, ref]), ref(0)];',
+        'export default items.map(ref => ref.id).map(item => ref(item));',
+        'const label = ref => ref.id\nexport const count = ref(0);',
+        'const label = ref => ref.id\nref(0);',
+        'const label = ref => ref.id\nconst next = ref(0);',
+        'export default [($fetch) => $fetch("/local"), $fetch("/outside")];',
+    ])('does not extend arrow parameter scope to unrelated uses in %s', async (source) => {
+        const root = copyValidFixture();
+        writeFileSync(resolve(root, 'client.mjs'), source);
+        const sdk = await checkSdkConformance(root);
+        expect(sdk.issues.map(item => item.code)).toContain('nuxt-auto-import');
+        expect(await issueCodes(root)).toContain('nuxt-auto-import');
     });
 
     it('accepts minified host imports in the packed artifact without hiding real bare imports', async () => {

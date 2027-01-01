@@ -307,6 +307,8 @@ no private path aliases:
   script calls this command.
 - `validate` runs the portable profile rules and the shared import/auto-import
   rules. It reuses the same rule constants and validator as the OR3 reviewer.
+  Arrow parameters such as `ref` in `items.map(ref => ref.id)` are local to the
+  callback. Import or declare any separate use of `ref` outside that callback.
 - `marketplace-check .` checks the package offline, lists excluded files and
   previews the source and runtime inventories. It exits with code 1 and
   JSON diagnostics for blockers. Choose your own SPDX license expression.

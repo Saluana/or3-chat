@@ -1016,7 +1016,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 2,
-                    "summary": "SDK installation and command reference for scaffolding, validation, tests, deterministic builds, packing, inspection, and frozen candidates. Build a standalone SDK tarball in a temporary staging directory with Bun."
+                    "summary": "SDK installation and command reference for scaffolding, validation, Nuxt auto-import diagnostics, tests, deterministic builds, packing, inspection, and frozen candidates. Build a standalone SDK tarball in a temporary staging directory with Bun."
                 },
                 {
                     "name": "connections.md",
