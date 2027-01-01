@@ -11,7 +11,6 @@
             <!-- Register the PWA web manifest on all pages -->
             <NuxtPwaManifest />
             <ErrorRecovery />
-            <RemoteKey v-if="runtimeConfig.public.authProvider === 'mac-remote'" />
             <ClientOnly><LazyDelegatedChatHost v-if="delegationActive" /></ClientOnly>
             <AccountDeletionReceipt v-if="closureReceipt" />
             <FatalErrorBoundary v-else>
@@ -40,7 +39,6 @@ onMounted(() => {
     if (runtimeConfig.public.ssrAuthEnabled && !closureReceipt.value) closureReceipt.value = recoverAccountReceipt();
 });
 
-const RemoteKey = defineAsyncComponent(() => import('~/features/remote-access/RemoteKey.vue'));
 const LazyDelegatedChatHost = defineAsyncComponent(() => import('~/components/chat/DelegatedChatHost.vue'));
 const delegationActive = computed(hasDelegatedChatJobs);
 // Apply initial theme class to <html> so CSS variables cascade app-wide

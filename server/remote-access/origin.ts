@@ -30,7 +30,7 @@ const themeSheet = /^\/themes\/(?:selectors\/[a-z][a-z0-9-]*|[a-z][a-z0-9-]*(?:\
 export function tenantPath(path: string, method: string) {
     if (tenantApi.test(path)) return 'api';
     if (method !== 'GET' && method !== 'HEAD') return;
-    if (path === '/' || /^\/(?:chat|docs)(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(path)) return 'shell';
+    if (path === '/' || path === '/openrouter-callback' || /^\/(?:chat|docs)(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(path)) return 'shell';
     if (path.includes('..') || !/^\/[a-zA-Z0-9_.\/-]+$/.test(path)) return;
     if (path.startsWith('/_nuxt/') || themeSheet.test(path) ||
         (/^\/(?:themes|logos|agent-birds|agent-harnesses|chat-artwork|fonts|liquid-glass)\//.test(path) && image.test(path)) ||

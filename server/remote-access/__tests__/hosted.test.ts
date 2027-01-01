@@ -209,11 +209,11 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
             },
         }));
     };
-    for (const path of ['/', '/chat', '/chat/example-12', '/docs/example_12'])
+    for (const path of ['/', '/openrouter-callback?code=sample&state=test', '/chat', '/chat/example-12', '/docs/example_12'])
         expect(await (await call(tenant, path, undefined, { cookie: 'cloud=session' })).json()).toEqual({ ssrDisabled: true });
     for (const path of ['/themes/blank.BR_jNc-k.css', '/themes/liquid-glass.css', '/themes/selectors/retro.css?v=1'])
         expect(await (await call(tenant, path)).text()).toBe('stylesheet');
-    for (const path of ['/admin', '/chat/a/b', '/docs/a%2fb', '/themes/blank.js', '/themes/uploads/other.css'])
+    for (const path of ['/admin', '/api/openrouter/oauth', '/openrouter-callback/extra', '/chat/a/b', '/docs/a%2fb', '/themes/blank.js', '/themes/uploads/other.css'])
         expect((await call(tenant, path)).status).toBe(404);
     expect((await call(tenant, '/themes/blank.css', {})).status).toBe(404);
     const policy = appContentPolicy(['wss://relay.test'], tenant);

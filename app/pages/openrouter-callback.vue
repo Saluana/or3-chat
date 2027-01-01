@@ -73,7 +73,7 @@ import { watch } from 'vue';
 import { getCachedSessionContext, refreshCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { reportError, err } from '~/utils/errors';
 import { exchangeOpenRouterCode } from '~/core/auth/openrouter-auth';
-import { persistUserApiKey, refreshOpenRouterConnection, useUserApiKey } from '~/core/auth/useUserApiKey';
+import { finishRemoteOpenRouter, persistUserApiKey, refreshOpenRouterConnection, useUserApiKey } from '~/core/auth/useUserApiKey';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import {
     clearOpenRouterPkceAttempt,
@@ -95,6 +95,7 @@ const loading = ref(true);
 const ready = ref(false);
 const redirecting = ref(false);
 const errorMessage = ref('');
+const remote = useRuntimeConfig().public.authProvider === 'mac-remote';
 const account = useRuntimeConfig().public.ssrAuthEnabled === true ? useUserApiKey() : null;
 let expectedOwner: string | undefined;
 let disposed = false;
@@ -226,7 +227,7 @@ async function checkConnection() {
 }
 
 onMounted(async () => {
-    if (account) {
+    if (account && !remote) {
         const outcome = route.query.connection;
         if (outcome === 'connected') {
             expectedOwner = sessionOwner();
@@ -297,10 +298,31 @@ onMounted(async () => {
         return;
     }
 
+    if (remote && (!pkce?.remote || pkce.remote.owner !== sessionOwner() || pkce.remote.expires <= Date.now()
+        || codeMethod !== 'S256' || !isCurrentOpenRouterPkceAttempt(pkce))) {
+        loading.value = false;
+        errorMessage.value = 'Start again from the same Mac workspace and account.';
+        return;
+    }
     if (!pkce || !consumeOpenRouterPkceAttempt(pkce)) {
         loading.value = false;
         ready.value = true;
         errorMessage.value = 'This connection attempt is unavailable or was already used. Try again to start a fresh connection.';
+        return;
+    }
+
+    if (remote && pkce.remote) {
+        expectedOwner = pkce.remote.owner;
+        try {
+            await finishRemoteOpenRouter(expectedOwner, code, verifier);
+        } catch {
+            errorMessage.value = 'Couldn’t confirm the connection. Check that the Mac is online and running the latest OR3 app.';
+            return;
+        } finally {
+            clearOpenRouterPkceAttempt(savedState);
+            loading.value = false;
+        }
+        await finishConnection();
         return;
     }
 
