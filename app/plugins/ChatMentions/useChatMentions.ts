@@ -7,16 +7,8 @@ import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
 import type { ExplorerItemKey } from '~/db/schema';
 import { parseFileHashes } from '~/db/files-util';
-
-export interface MentionItem {
-    id: string;
-    source: 'document' | 'chat' | 'file';
-    label: string;
-    subtitle?: string;
-    score?: number;
-    imageHash?: string;
-    imageSizeBytes?: number;
-}
+import { collectMentions, type MentionItem } from '~/utils/chat/mention-references';
+export { collectMentions, type MentionItem };
 
 let MAX_PER_GROUP = 5;
 export function mentionResultsPerGroup() { return MAX_PER_GROUP; }
@@ -172,7 +164,7 @@ export function initMentionsIndex(): Promise<void> {
         } catch (error) {
             if (generation !== getWorkspaceGeneration()) return;
             if (version !== revision) return;
-            reportError(error, { code: 'ERR_INTERNAL', message: 'Mentions index init failed',
+        reportError(error, { code: 'ERR_INTERNAL', message: 'Mentions index init failed',
                 tags: { domain: 'chat', feature: 'mentions', stage: 'init' }, toast: false });
             return;
         }
@@ -288,28 +280,6 @@ export async function searchMentionIndex(
     }
     if (!current() || (!documents.length && !chats.length)) return null;
     return [...documents, ...chats];
-}
-
-/** Extract valid identities from saved editor JSON, once per source and ID. */
-export function collectMentions(doc: unknown): MentionItem[] {
-    const mentions: MentionItem[] = [];
-    const seen = new Set<string>();
-    function walk(value: unknown) {
-        if (!value || typeof value !== 'object') return;
-        const node = value as { type?: unknown; attrs?: Partial<MentionItem>; content?: unknown };
-        const attrs = node.attrs;
-        if (node.type === 'mention' && attrs && typeof attrs.id === 'string' && attrs.id
-            && (attrs.source === 'document' || attrs.source === 'chat' || attrs.source === 'file')) {
-            const key = `${attrs.source}:${attrs.id}`;
-            if (!seen.has(key)) {
-                seen.add(key);
-                mentions.push({ id: attrs.id, source: attrs.source, label: typeof attrs.label === 'string' ? attrs.label : '' });
-            }
-        }
-        if (Array.isArray(node.content)) node.content.forEach(walk);
-    }
-    walk(doc);
-    return mentions;
 }
 
 function truncateBytes(text: string, maxBytes: number): string {

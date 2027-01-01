@@ -67,6 +67,20 @@ describe('ordinary chat follow-ups', () => {
         expect(q.items.value).toHaveLength(0);
     });
 
+    it('holds the original file tile and reports a rejected file lookup', async () => {
+        const q = mountQueue();
+        const file = { id: 'tile', fileId: 'saved', text: '@notes.md', preview: 'notes.md', previewFull: 'notes.md', wordCount: 1 };
+        const error = 'Couldn’t read an attached file.';
+        q.send.mockResolvedValueOnce({ status: 'rejected', reason: 'unavailable', error });
+        q.enqueue({ ...draft('Read'), largeTextBlocks: [file] }, Promise.resolve(complete));
+        await flushPromises();
+        expect(q.warn).toHaveBeenCalledWith(error);
+        expect(q.items.value).toMatchObject([{ text: 'Read', state: 'held', fileNames: ['notes.md'] }]);
+        q.dispatch(q.items.value[0]!.id);
+        await flushPromises();
+        expect(q.send.mock.calls[1]?.[0].draft.largeTextBlocks).toEqual([file]);
+    });
+
     it('steers only on a confirmed stop, then sends older queued drafts in order', async () => {
         const q = mountQueue();
         const first = pending();
