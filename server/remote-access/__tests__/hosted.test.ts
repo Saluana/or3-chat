@@ -195,6 +195,7 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     mac.renew('private');
     const tenant = directory.origin(mac.slug);
     const handle = toWebHandler(createApp().use(guardTenant(origin)).use(defineEventHandler(event => {
+        if (event.path.startsWith('/themes/')) return 'stylesheet';
         if (!event.context.remoteAccessShell) return handler(event);
         return { cookie: event.node.req.headers.cookie, ssrDisabled: event.context.nuxt?.noSSR };
     })));
@@ -210,7 +211,11 @@ it('serves a credential-free shell and exchanges a tenant-only approval via real
     };
     for (const path of ['/', '/chat', '/chat/example-12', '/docs/example_12'])
         expect(await (await call(tenant, path, undefined, { cookie: 'cloud=session' })).json()).toEqual({ ssrDisabled: true });
-    for (const path of ['/admin', '/chat/a/b', '/docs/a%2fb']) expect((await call(tenant, path)).status).toBe(404);
+    for (const path of ['/themes/blank.BR_jNc-k.css', '/themes/liquid-glass.css', '/themes/selectors/retro.css?v=1'])
+        expect(await (await call(tenant, path)).text()).toBe('stylesheet');
+    for (const path of ['/admin', '/chat/a/b', '/docs/a%2fb', '/themes/blank.js', '/themes/uploads/other.css'])
+        expect((await call(tenant, path)).status).toBe(404);
+    expect((await call(tenant, '/themes/blank.css', {})).status).toBe(404);
     const policy = appContentPolicy(['wss://relay.test'], tenant);
     expect(policy).toContain(`connect-src ${tenant}/_nuxt/ ${tenant}/api/remote-access/ wss://${mac.slug}.or3.test/remote-access/guest`);
     expect(policy).not.toContain('openrouter.ai');

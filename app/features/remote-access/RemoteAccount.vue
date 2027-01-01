@@ -16,7 +16,7 @@ async function logout() {
 </script>
 
 <template>
-    <UPopover>
+    <UPopover :content="{ side: 'right', align: 'end', sideOffset: 8 }">
         <UButton color="neutral" variant="ghost" :icon="avatar" aria-label="Account" />
         <template #content>
             <div class="grid max-w-xs gap-2 p-3!">

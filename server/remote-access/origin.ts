@@ -24,13 +24,15 @@ export function remoteHost(event: H3Event, cloudOrigin: string) {
 
 const tenantApi = /^\/api\/remote-access\/(?:bootstrap|device(?:\/(?:admit|exchange|logout|start))?)$/;
 const image = /\.(?:webp|png|svg|avif|gif|ico|jpe?g|woff2?)$/i;
+// Theme bundles and standalone selectors are emitted outside /_nuxt/.
+const themeSheet = /^\/themes\/(?:selectors\/[a-z][a-z0-9-]*|[a-z][a-z0-9-]*(?:\.[\w-]+)?)\.css$/;
 /** The workspace shell and shipped assets. Never proxy an image URL or upload. */
 export function tenantPath(path: string, method: string) {
     if (tenantApi.test(path)) return 'api';
     if (method !== 'GET' && method !== 'HEAD') return;
     if (path === '/' || /^\/(?:chat|docs)(?:\/[a-zA-Z0-9_-]{1,128})?$/.test(path)) return 'shell';
     if (path.includes('..') || !/^\/[a-zA-Z0-9_.\/-]+$/.test(path)) return;
-    if (path.startsWith('/_nuxt/') ||
+    if (path.startsWith('/_nuxt/') || themeSheet.test(path) ||
         (/^\/(?:themes|logos|agent-birds|agent-harnesses|chat-artwork|fonts|liquid-glass)\//.test(path) && image.test(path)) ||
         (path.indexOf('/', 1) === -1 && image.test(path))) return 'asset';
 }
