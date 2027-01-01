@@ -1,5 +1,6 @@
 /** Cancel a workspace-scoped admission before the client knows its job ID. */
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
+import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { requireJobWorkspaceAccess } from '../../utils/background-jobs/access';
 import { getJobProvider } from '../../utils/background-jobs/store';
 import { resolveSessionContext } from '../../auth/session';
@@ -12,10 +13,12 @@ import { logBackgroundEvent } from '../../utils/background-jobs/logging';
 export default defineEventHandler(async (event) => {
     setHeader(event, 'Cache-Control', 'no-store, private');
     requireCloudMutation(event);
-    const body = (await readBody(event).catch(() => null)) as {
-        admissionId?: unknown;
-        workspaceId?: unknown;
-    } | null;
+    // Nobody is signed in yet, so only a small body may be held in memory.
+    const body = await readLimitedJsonBody<{ admissionId?: unknown; workspaceId?: unknown } | null>(event)
+        .catch((error: unknown) => {
+            if ((error as { statusCode?: unknown }).statusCode === 413) throw error;
+            return null;
+        });
     const admissionId = typeof body?.admissionId === 'string' ? body.admissionId.trim() : '';
     const workspaceId = typeof body?.workspaceId === 'string' ? body.workspaceId : '';
     if (!admissionId || admissionId.length > 128 || !workspaceId || workspaceId.length > 256) {
