@@ -1,3 +1,4 @@
+import { isRemoteWorkspacePaused } from '~/utils/remote-access';
 import { usesVersionedUploads } from '~/core/storage/generation';
 import { parseDocumentFileHashes } from '~/utils/documents/document-content';
 import { MAX_PENDING_OPS, countQueuedSyncOperations } from './outbox-queue';
@@ -367,6 +368,7 @@ export class OutboxManager {
         // Offline time must not consume the retry budget of durable local edits.
         // The existing heartbeat sends the retained queue once connectivity returns.
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+        if (this.provider.mode === 'gateway' && isRemoteWorkspacePaused()) return false;
 
         // E2E Test Hook: Allow tests to simulate offline mode (dev only)
         if (import.meta.dev && (globalThis as { __OR3_TEST_OFFLINE?: boolean }).__OR3_TEST_OFFLINE) {
@@ -1151,7 +1153,9 @@ export class OutboxManager {
             // refusal and an upstream deferral all preserve the retry budget.
             let deferredRetryDelayMs: number | null;
             let throttleProvider = false;
-            if (status === null && typeof navigator !== 'undefined' && navigator.onLine === false) {
+            // A closed Mac pipe has no HTTP status, just like going offline.
+            const lostMac = this.provider.mode === 'gateway' && isRemoteWorkspacePaused();
+            if (status === null && (lostMac || (typeof navigator !== 'undefined' && navigator.onLine === false))) {
                 deferredRetryDelayMs = 0;
             } else if (status === 401 || status === 403) {
                 const firstDelay = this.config.retryDelays[0] ?? DEFAULT_RETRY_DELAYS[0] ?? 250;

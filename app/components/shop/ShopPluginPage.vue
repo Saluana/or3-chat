@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { pluginApi } from '~/utils/remote-plugin-api';
+
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useConnectors } from '~/composables/connectors/useConnectors';
 import { shopPluginPath } from '~~/shared/shop/storefront';
@@ -38,7 +40,7 @@ watch(() => props.details, async (details, previous, onCleanup) => {
     try {
         const result = props.loadMedia && !props.standalone
             ? await props.loadMedia(id, details.plugin)
-            : await $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, {
+            : await pluginApi($fetch)<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, {
             query: { media: '1', listing: props.standalone ? '1' : undefined }, signal: controller.signal,
         });
         if (!controller.signal.aborted) remote.value = sameListing(details.plugin, result.plugin)

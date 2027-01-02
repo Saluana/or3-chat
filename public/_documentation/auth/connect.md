@@ -20,6 +20,12 @@ The [Mac app](/documentation/guides/experimental-mac-app) opens OpenRouter in yo
 - **Signed-in workspace:** this is still the Cloud flow above. The app returns the code and state to the workspace that started it, and the server exchanges the code and stores the key in your account.
 - **Without an account:** this is the local flow. The app keeps the key on that Mac.
 
+## Connect from a phone or browser linked to a Mac
+
+Choose **Connect with OpenRouter** and approve in the same tab. When you return, unlock the workspace if asked. The Mac exchanges the code and stores your key for your account. Only connect if you trust the host. **Use an existing API key** is optional.
+
+If the connection cannot be confirmed, check that OR3 on the Mac is up to date and online. Start again in the same workspace with the same account.
+
 ## Paste an existing key
 
 Expand **Use an existing API key** on the welcome card to enter a key starting with `sk-or-`. OR3 checks its format before saving it: local mode uses the browser's Dexie KV table, while Cloud stores it in the account secret vault. Format validation does not prove that the key is active, funded, or permitted to use a particular model; the model request can still fail.

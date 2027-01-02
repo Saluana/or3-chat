@@ -51,6 +51,7 @@ fn main() {
     for framework in [
         "AuthenticationServices",
         "LocalAuthentication",
+        "IOKit",
         "ServiceManagement",
         "UserNotifications",
         "WebKit",

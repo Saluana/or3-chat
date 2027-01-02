@@ -44,6 +44,63 @@ This module is source-host integration code, not a published SDK package or a
 managed-release activation mechanism. Follow the repository's canonical update
 guide when deploying changes.
 
+## Mac remote access staging
+
+The [private staging edge](../../deploy/remote-access/Caddyfile.staging) serves the workspace wildcard separately from the static site. Device sign-in requires a one-time approval in the return fragment and the verifier from the same browser tab.
+
+Leave `NUXT_PUBLIC_REMOTE_ACCESS_ORIGIN` empty to disable the directory. For a
+staging host it must match the HTTPS origin in `OR3_BILLING_BASE_URL`, without
+a port or trailing slash. Use a single Node process, authenticated OR3 relay
+and a trusted HTTPS edge. Preserve Host and overwrite forwarded host, protocol
+and client address. Serve generated and custom subdomains only through this edge. Route
+the relay and existing service names first and keep cloud cookies host-only.
+Use wildcard TLS and DNS only for the workspace site. Reserve new service names
+in `validRemoteName` before routing them. The directory rejects unknown names.
+The generated and custom addresses open the same workspace directly. Browser
+sessions, device approvals and guest connections are specific to each origin.
+
+| Cloud directory and account sign-in | Workspace hosts |
+| --- | --- |
+| `https://staging.or3.chat` | `*.staging.or3.net` |
+| `https://or3.chat` | `*.or3.net` |
+
+The directory determines the workspace site. Other directory origins are rejected.
+Keep the static apex, www, mail and explicit service names on their existing
+origins. Route only the exact relay host to the relay. Do not forward a Cloud
+wildcard to the workspace service. To disable access, stop routing the workspace
+wildcard, clear `NUXT_PUBLIC_REMOTE_ACCESS_ORIGIN` and restart the hosted service.
+Keep the host guard enabled. Rebuild the Mac and browser together. Earlier
+preview registrations require reconnecting the Mac and pairing devices again.
+
+**Customers → Suspend Mac remote access** uses the audited support command
+with an optional expiry. It blocks enrollment and claiming or using either
+address without changing the plan. Withdrawal closes shared gateway connections
+and clears directory sessions and admissions. Direct connections can continue
+until the Mac's current lease expires (at most five minutes). Restoring access
+allows fresh enrollment. It never reactivates old credentials. Billing schema
+version 6 adds the remote pause fields. Before rolling back to an older binary,
+use a matching database backup.
+
+A paid account can reserve one name in Account settings, even before enrollment.
+The billing database stores it in `remote_mac_addresses` against the permanent
+binding slug. Claims never issue credentials. Switching to the automatic address
+disables the custom origin and keeps the name reserved. Disconnects and expired
+plans stop custom access. Retired links are never assigned to a different account.
+
+The directory uses the billing database and checks for paid access or renewal
+grace. Pending approvals, device sessions and relay admissions are in memory.
+Disconnect invalidates the credential and retains the owner's address.
+Account deletion retires the address even when the directory is disabled.
+If a renewal notice is late, the directory pauses access at the paid boundary and keeps the binding pending reconciliation. Uninterrupted renewals and grace preserve pairing without renewing the Mac’s
+live connection. A lapse, pause, review hold or replacement subscription
+requires the owner to approve the Mac again. Local files stay on the Mac.
+
+Shared access also requires `OR3_REMOTE_ACCESS_SHARED_STAGING=true` at both
+build and runtime. Forward WebSocket upgrades only for the official origin's
+`/remote-access/control` and `/remote-access/data` paths and for generated and custom
+subdomains' `/remote-access/guest`. Keep this off until the admission limits,
+revocation, certificate handling and reconnect flows have been verified on staging.
+
 ## Offer versioning
 
 Billing schema v4 seeds the existing annual USD $40 offer and preserves existing

@@ -7,6 +7,12 @@ deployment-admin grants). Reading a page never creates a billing account, trial,
 user, workspace or membership, and never calls Stripe or scans storage. Pages do
 not show conversations, documents, file names, API keys or card details.
 
+Sign in with your deployment admin credentials. After updating from an earlier
+preview, sign in again. HTTPS deployments use a secure, host-only
+`__Host-or3_admin` session cookie. Tools that sign in through
+`POST /api/admin/auth/login` must send JSON, the exact origin of the dashboard,
+and `X-OR3-Admin-Intent: admin`.
+
 ## Account deletion
 
 Export each workspace you want to keep before starting. In **Settings → Account**,
@@ -145,6 +151,8 @@ reuses the same operation ID, so it cannot apply twice.
 | Extend trial | Trial access until a new time (at most 90 days). The original trial decision and deadline are kept. Refused while a subscription exists. |
 | Additional storage | Bytes added to the current plan, trial or grant allowance, with optional expiry. On its own it does not grant access. |
 | Pause hosted access | Stops sync, uploads and new background jobs for this account. Sign-in, Free Local, foreground chat with the customer's own key, downloads, export and billing stay available. |
+| Suspend Mac remote access | Blocks the generated and custom addresses and ends shared connections. Direct connections end within five minutes. The custom name stays reserved. Billing, local files and other Cloud services are unchanged. |
+| Restore Mac remote access | Allows the owner to reconnect the Mac and pair devices again. The same applies when a timed suspension expires. |
 | Pause uploads / background jobs | Refuses only that kind of new work for workspaces this account owns. |
 
 Exceptions are stored in the private billing database (`billing_support`) with

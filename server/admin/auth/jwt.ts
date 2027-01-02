@@ -6,6 +6,8 @@ import type { H3Event } from 'h3';
 import { getCookie, setCookie, deleteCookie, createError } from 'h3';
 import jwt from 'jsonwebtoken';
 import { createHash } from 'node:crypto';
+import { normalizeHost } from '../../utils/normalize-host';
+import { getProxyRequestHost, getProxyRequestProtocol, normalizeProxyTrustConfig } from '../../utils/net/request-identity';
 import { readAdminCredentials } from './credentials';
 import { useRuntimeConfig } from '#imports';
 import {
@@ -24,10 +26,23 @@ async function credentialVersion(verifiedPasswordHash?: string): Promise<string 
         .digest('hex');
 }
 
-const COOKIE_NAME = process.env.OR3_PLUGIN_DEV_COOKIE_SCOPE
+const LOCAL_COOKIE_NAME = process.env.OR3_PLUGIN_DEV_COOKIE_SCOPE
     ? `or3_admin_${process.env.OR3_PLUGIN_DEV_COOKIE_SCOPE}`
     : 'or3_admin';
-const COOKIE_PATH = '/';
+// Use a separate name for local HTTP development. Never fall back to
+// reading an unprefixed cookie on a secure deployment.
+function adminCookie(event: H3Event) {
+    const { security } = useRuntimeConfig(event);
+    const proxy = normalizeProxyTrustConfig(security.proxy);
+    const local = normalizeHost(getProxyRequestHost(event, proxy) ?? '') === 'localhost';
+    const secure = security.forceHttps || getProxyRequestProtocol(event, proxy) !== 'http' ||
+        (process.env.NODE_ENV === 'production' && !local);
+    return { name: secure ? '__Host-or3_admin' : LOCAL_COOKIE_NAME, secure };
+}
+
+function clearLocalCookie(event: H3Event) {
+    for (const path of ['/', '/admin']) deleteCookie(event, LOCAL_COOKIE_NAME, { path });
+}
 
 /**
  * Parse JWT expiry string to seconds.
@@ -183,13 +198,15 @@ export async function setAdminCookie(
     const expiry = config.admin.auth.jwtExpiry || '24h';
     const maxAgeSeconds = parseExpiryToSeconds(expiry);
 
-    setCookie(event, COOKIE_NAME, token, {
+    const { name, secure } = adminCookie(event);
+    setCookie(event, name, token, {
         httpOnly: true,
-        secure: config.security.forceHttps,
+        secure,
         sameSite: 'strict',
-        path: COOKIE_PATH,
+        path: '/',
         maxAge: maxAgeSeconds,
     });
+    if (secure && getCookie(event, LOCAL_COOKIE_NAME)) clearLocalCookie(event);
 }
 
 /**
@@ -199,7 +216,7 @@ export async function setAdminCookie(
 export async function getAdminFromCookie(
     event: H3Event
 ): Promise<AdminJwtClaims | null> {
-    const token = getCookie(event, COOKIE_NAME);
+    const token = getCookie(event, adminCookie(event).name);
 
     if (!token) {
         return null;
@@ -212,11 +229,7 @@ export async function getAdminFromCookie(
  * Clear the admin JWT cookie (logout).
  */
 export function clearAdminCookie(event: H3Event): void {
-    deleteCookie(event, COOKIE_NAME, {
-        path: COOKIE_PATH,
-    });
-    // Clear legacy cookie path (/admin) from earlier versions
-    deleteCookie(event, COOKIE_NAME, {
-        path: '/admin',
-    });
+    const { name, secure } = adminCookie(event);
+    if (secure) deleteCookie(event, name, { path: '/', secure, httpOnly: true, sameSite: 'strict' });
+    if (!secure || getCookie(event, LOCAL_COOKIE_NAME)) clearLocalCookie(event);
 }

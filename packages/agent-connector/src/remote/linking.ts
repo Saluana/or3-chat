@@ -32,10 +32,10 @@ class LinkLine {
     readonly pipe: MessagePipe;
     readonly hash: Uint8Array;
     #reader: AsyncIterator<Uint8Array>;
-    constructor(pipe: MessagePipe, hash: Uint8Array) {
+    constructor(pipe: MessagePipe, hash: Uint8Array, reader?: AsyncIterator<Uint8Array>) {
         this.pipe = pipe;
         this.hash = hash;
-        this.#reader = pipe.messages[Symbol.asyncIterator]();
+        this.#reader = reader ?? pipe.messages[Symbol.asyncIterator]();
     }
     send = (message: LinkFromHost) => inTime(this.pipe.send(encodeLinkMessage(message)));
     refuse = async (reason: LinkRefusal) => {
@@ -175,9 +175,9 @@ export class Linking {
         return status;
     }
 
-    async receive({ pipe, hash, peerKey, origin }: Extract<Visitor, { purpose: 'link' }>) {
+    async receive({ pipe, hash, peerKey, origin }: Extract<Visitor, { purpose: 'link' }>, reader?: AsyncIterator<Uint8Array>) {
         const { store, prompts, ownerId, waiting } = this.#options;
-        const line = new LinkLine(pipe, hash);
+        const line = new LinkLine(pipe, hash, reader);
         const { refuse, next } = line;
         let mine: Open | undefined;
         try {

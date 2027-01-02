@@ -12,8 +12,6 @@ definePageMeta({ layout: false, lockPageProtected: true, lockPageSignInRequired:
 const access = useAgentAccess();
 const router = useRouter();
 const toast = useToast();
-const icon = useIcon('ui.shield');
-const loading = useIcon('ui.loading');
 const state = ref<'checking' | 'ready' | 'linked' | 'unavailable' | 'failed' | 'opening'>('checking');
 const name = ref('');
 const site = ref('');
@@ -52,8 +50,7 @@ onMounted(check);
 </script>
 
 <template>
-    <PlainCard :icon="state === 'checking' || state === 'opening' ? loading : icon"
-        :busy="state === 'checking' || state === 'opening'">
+    <PlainCard :busy="state === 'checking' || state === 'opening'">
         <h1 class="text-lg font-semibold break-words" role="status">
             {{ state === 'checking' ? 'Checking this browser…' : state === 'opening' ? 'Opening Agents…'
                 : state === 'linked' ? 'Already linked to ' + host
@@ -63,7 +60,7 @@ onMounted(check);
         <template v-if="state === 'ready'">
             <p class="text-sm text-balance">Continue only if you started linking on your Mac and trust <strong class="break-all">{{ site }}</strong>.</p>
             <p class="text-sm text-balance text-(--md-on-surface-variant)">This turns on Agents. Compare the six digits on both screens before allowing access on your Mac.</p>
-            <UButton block size="touch" data-link @click="open">Link your device</UButton>
+            <UButton block class="access-action" size="touch" data-link @click="open">Link your device</UButton>
         </template>
         <p v-if="state === 'unavailable'" class="text-sm text-balance">Use a browser on your other device and sign in to the same OR3 site with Agents and device linking enabled.</p>
         <UButton v-if="state === 'failed'" block size="touch" @click="check">Try again</UButton>

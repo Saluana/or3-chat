@@ -6,23 +6,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const revision = ref(0);
 const mocks = vi.hoisted(() => ({
     owner: 'account-a', provider: 'basic-auth', sessionRefresh: vi.fn(),
-    cloud: false, connected: { value: false }, refresh: vi.fn(), replace: vi.fn(),
+    remote: false, finishRemote: vi.fn(), cloud: false, connected: { value: false }, refresh: vi.fn(), replace: vi.fn(),
     toast: vi.fn(), exchange: vi.fn(), persist: vi.fn(), query: {} as Record<string, string>,
 }));
 vi.mock('#imports', () => ({
-    useRuntimeConfig: () => ({ public: { ssrAuthEnabled: mocks.cloud } }),
+    useRuntimeConfig: () => ({ public: { ssrAuthEnabled: mocks.cloud, authProvider: mocks.remote ? 'mac-remote' : 'basic-auth' } }),
     useToast: () => ({ add: mocks.toast }),
 }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
-    useSessionContext: vi.fn(),
+    useSessionContext: () => ({ data: { value: { session: { authenticated: true, provider: mocks.provider, user: { id: mocks.owner } } } } }),
     getCachedSessionContext: () => mocks.owner ? { authenticated: true, provider: mocks.provider, user: { id: mocks.owner } } : null,
     refreshCachedSessionContext: mocks.sessionRefresh,
 }));
 vi.mock('~/core/auth/useUserApiKey', () => ({
     useUserApiKey: () => ({ connected: mocks.connected, statusRevision: revision }),
-    persistUserApiKey: mocks.persist, refreshOpenRouterConnection: mocks.refresh, disconnectOpenRouterConnection: vi.fn(),
+    finishRemoteOpenRouter: mocks.finishRemote, persistUserApiKey: mocks.persist, refreshOpenRouterConnection: mocks.refresh, disconnectOpenRouterConnection: vi.fn(),
 }));
 vi.mock('~/core/auth/openrouter-auth', () => ({ exchangeOpenRouterCode: mocks.exchange }));
+
+vi.mock('~/utils/remote-access', () => ({ isRemoteAccess: () => mocks.remote, isRemoteMember: () => false }));
 
 import Callback from '../openrouter-callback.vue';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
@@ -57,7 +59,8 @@ beforeEach(async () => {
     mocks.owner = 'account-a';
     mocks.provider = 'basic-auth';
     mocks.sessionRefresh.mockReset().mockResolvedValue(undefined);
-    mocks.cloud = false;
+    mocks.cloud = mocks.remote = false;
+    mocks.finishRemote.mockReset();
     mocks.connected.value = false;
     mocks.refresh.mockReset().mockResolvedValue(undefined);
     mocks.replace.mockReset().mockResolvedValue(undefined);
@@ -67,7 +70,7 @@ beforeEach(async () => {
     vi.stubGlobal('defineNuxtPlugin', (plugin: unknown) => plugin);
     vi.stubGlobal('onBeforeUnmount', onBeforeUnmount);
     vi.stubGlobal('useIcon', (name: string) => name);
-    vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: mocks.cloud } }));
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: mocks.cloud, authProvider: mocks.remote ? 'mac-remote' : 'basic-auth' } }));
     vi.stubGlobal('useRoute', () => ({ query: mocks.query }));
     vi.stubGlobal('useRouter', () => ({ replace: mocks.replace }));
     capture = (await import('~/plugins/openrouter-capture.client')).default;
@@ -75,6 +78,37 @@ beforeEach(async () => {
 afterEach(() => {
     wrappers.splice(0).forEach(wrapper => wrapper.unmount());
     vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();
+});
+
+describe('paired Mac OpenRouter callback', () => {
+    beforeEach(() => { mocks.cloud = mocks.remote = true; });
+
+    it('starts OAuth on the paired origin and sends the matching code to the Mac only once', async () => {
+        const url = await beginFlow();
+        expect(url.origin + url.pathname).toBe('https://openrouter.ai/auth');
+        expect(url.searchParams.get('callback_url')).toBe(window.location.origin + '/openrouter-callback');
+        expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+        land(url.searchParams.get('state')!);
+        await showCallback();
+        expect(mocks.finishRemote).toHaveBeenCalledWith('["basic-auth","account-a"]', 'returned-code', expect.stringMatching(/^[a-f0-9]{128}$/));
+        expect(createHash('sha256').update(mocks.finishRemote.mock.calls[0]![2]).digest('base64url')).toBe(url.searchParams.get('code_challenge'));
+        expect(mocks.replace).toHaveBeenCalledWith('/');
+        await showCallback();
+        expect(mocks.finishRemote).toHaveBeenCalledOnce();
+        expect(mocks.exchange).not.toHaveBeenCalled();
+        expect(mocks.persist).not.toHaveBeenCalled();
+    });
+
+    it.each(['expired', 'account', 'state'])('rejects a mismatched or stale remote callback (%s)', async reason => {
+        const url = await beginFlow();
+        land(reason === 'state' ? 'wrong-state' : url.searchParams.get('state')!);
+        if (reason === 'account') mocks.owner = 'account-b';
+        if (reason === 'expired') vi.advanceTimersByTime(601_000);
+        await showCallback();
+        expect(mocks.finishRemote).not.toHaveBeenCalled();
+        expect(mocks.exchange).not.toHaveBeenCalled();
+        expect(mocks.replace).not.toHaveBeenCalled();
+    });
 });
 
 describe('signed-in OpenRouter callback', () => {

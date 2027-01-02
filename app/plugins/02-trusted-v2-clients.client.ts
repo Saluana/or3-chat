@@ -8,6 +8,8 @@ import { getWorkspacePluginCoordinator } from '~/composables/plugins/workspace-p
 import { applyTrustedEditorExtensions } from '~/composables/plugins/trusted-editor';
 import { TrustedV2ClientManager, installTrustedV2ClientManager } from '~/composables/plugins/trusted-v2-manager';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
+import { isRemoteAccess } from '~/utils/remote-access';
+import { pluginFetch } from '~/utils/remote-plugin-api';
 import type { ModuleV2Loader } from '~~/shared/plugins/module-v2-loader';
 import { ensureHostEsmAbi } from '~/plugins/00-host-esm-facade.client';
 
@@ -42,6 +44,17 @@ async function attachStylesheet(
         packageDigest: descriptor.artifact.packageDigest,
         entryPath: `${directory}${stylesheet.slice(2)}`,
     });
+    if (isRemoteAccess()) {
+        const response = await pluginFetch(href, { signal });
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('text/css')) {
+            throw new Error('Plugin stylesheet failed to load');
+        }
+        const style = document.createElement('style');
+        style.textContent = await response.text();
+        signal.throwIfAborted();
+        document.head.append(style);
+        return () => style.remove();
+    }
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = href;
@@ -90,7 +103,7 @@ async function loadSettingDefaults(
     const url = buildAssetUrl({
         pluginId: descriptor.id, packageDigest: descriptor.artifact.packageDigest, entryPath: schemaPath,
     });
-    const response = await fetch(url, { signal, credentials: 'same-origin' });
+    const response = await pluginFetch(url, { signal, credentials: 'same-origin' });
     if (!response.ok) throw new Error('Plugin settings schema unavailable');
     const schema = await response.json() as { properties?: Record<string, { default?: PluginJsonValue }> };
     for (const [key, property] of Object.entries(schema.properties ?? {})) {
@@ -145,7 +158,13 @@ export default defineNuxtPlugin((nuxtApp) => {
     const installedPluginIds = new Set<string>();
     const manager = new TrustedV2ClientManager({
         async activate(descriptor, generation, signal, isCurrent) {
-            const { loader, modules: [, { TRUSTED_HOST_FEATURES }, { buildPluginPackageAssetUrl }] } = await resolveRuntime();
+            const { loader: local, modules: [Sdk, { TRUSTED_HOST_FEATURES, createProductionModuleV2Loader }, { buildPluginPackageAssetUrl }] } = await resolveRuntime();
+            const loader = isRemoteAccess() ? createProductionModuleV2Loader({
+                assetUrl: buildPluginPackageAssetUrl,
+                hostExternals: { vue: Vue, '@or3/plugin-sdk': Sdk },
+                importModule: async url => (await import('~/utils/remote-trusted-plugin'))
+                    .importRemoteTrustedModule(url, descriptor, signal, isCurrent),
+            }) : local;
             const resolution = loader.resolve({
                 descriptor, generation, signal, isGenerationCurrent: isCurrent,
                 requiresTrustedHostUi: true,

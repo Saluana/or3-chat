@@ -66,6 +66,8 @@ test('offers, routes, linking messages, events and settings accept their own sha
     assert.equal(isDesktopSettingsChange({ agentNotifications: 'yes' }), false);
     assert.equal(isDesktopSettingsChange({ replyNotifications: true }), false);
     assert.equal(isDesktopSettingsChange({ quickChat: 'yes' }), false);
+    assert.ok(isDesktopSettingsChange({ quickChatKey: 'option-space' }));
+    assert.equal(isDesktopSettingsChange({ quickChatKey: 'unknown' }), false);
     for (const wrong of [{ siteOrigin: 'https://or3.example' }, { appVersion: '9' }, { shell: 'x' }])
         assert.equal(isDesktopSettingsChange(wrong), false);
     assert.ok(isSocketFromShell({ type: 'relay' }) && isSocketFromShell({ type: 'relay', url: 'https://relay.example.com', server: 'https://or3.example' }));

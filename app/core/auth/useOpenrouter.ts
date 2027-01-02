@@ -1,3 +1,4 @@
+import { isRemoteAccess, isRemoteMember } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /**
  * @module app/core/auth/useOpenrouter
@@ -75,6 +76,7 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
     // is normally called from a click handler, where invoking inject-backed
     // composables can produce warnings and lose the component context.
     const runtimeConfig = useRuntimeConfig();
+    const remote = isRemoteAccess();
     const toast = useToast();
     const sessionContext =
         runtimeConfig.public.ssrAuthEnabled === true
@@ -139,7 +141,7 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
             }
         }
         isLoggingIn.value = true;
-        if (rc.public.ssrAuthEnabled === true) {
+        if (!remote && rc.public.ssrAuthEnabled === true) {
             try {
                 const session = sessionContext?.data.value?.session;
                 const response = await fetch('/api/openrouter/oauth', { method: 'POST', credentials: 'same-origin', redirect: 'error',
@@ -164,6 +166,10 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
             return;
         }
         try {
+            const session = sessionContext?.data.value?.session;
+            const owner = remote && session?.authenticated && session.user?.id
+                ? JSON.stringify([session.provider, session.user.id]) : undefined;
+            if (remote && !owner) throw new Error('Sign in again');
             const codeVerifier = Array.from(
                 crypto.getRandomValues(new Uint8Array(64))
             )
@@ -175,14 +181,17 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
             const state = Array.from(crypto.getRandomValues(new Uint8Array(16)))
                 .map((b) => ('0' + b.toString(16)).slice(-2))
                 .join('');
-            if (agentClientKind() === 'desktop') {
+            if (!remote && agentClientKind() === 'desktop') {
                 await connectOnMac({ verifier: codeVerifier, challenge: codeChallenge, state });
                 return;
             }
-            storeOpenRouterPkceAttempt({ version: 1, verifier: codeVerifier, state, method: codeChallengeMethod });
+            // Keep the remote attempt in this tab. Only the Mac can exchange it.
+            storeOpenRouterPkceAttempt({ version: 1, verifier: codeVerifier, state, method: codeChallengeMethod,
+                ...(owner && { remote: { owner, member: isRemoteMember(), expires: Date.now() + 600_000 } }),
+            });
 
             // default callback to current origin + known path when not provided
-            const redirectUri = rc.public.openRouterRedirectUri;
+            const redirectUri = !remote && rc.public.openRouterRedirectUri;
             const callbackUrl =
                 (typeof redirectUri === 'string' && redirectUri) ||
                 `${window.location.origin}/openrouter-callback`;
@@ -196,10 +205,10 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
             params.append('code_challenge_method', codeChallengeMethod);
             // If you have a registered app on OpenRouter, including client_id helps avoid
             // app auto-creation based on referrer (which can be flaky on mobile).
-            const clientId = rc.public.openRouterClientId as string | undefined;
+            const clientId = !remote && rc.public.openRouterClientId;
             if (clientId) params.append('client_id', String(clientId));
 
-            const authUrlConfig = rc.public.openRouterAuthUrl;
+            const authUrlConfig = !remote && rc.public.openRouterAuthUrl;
             const authUrl =
                 (typeof authUrlConfig === 'string' && authUrlConfig) ||
                 'https://openrouter.ai/auth';

@@ -5,7 +5,9 @@
 import { hasShape, isOneOf, isText, ProtocolError, type Check } from './check.ts';
 import { MAX_ROUTE_BYTES } from './limits.ts';
 
-export type ProviderId = 'iroh' | 'this-mac' | 'memory';
+/** Workspace identifiers separate the secure channel from agent sessions.
+ * They are never accepted as serialized transport routes. */
+export type ProviderId = 'iroh' | 'this-mac' | 'memory' | 'workspace-iroh' | 'workspace-wss';
 export type PipeEnd = 'closed' | 'lost' | 'refused';
 
 /** A two-way, ordered pipe of whole messages. It promises delivery order, never trust. */

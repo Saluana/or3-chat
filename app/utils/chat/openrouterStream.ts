@@ -1,3 +1,4 @@
+import { workspaceFetch, isRemoteAccess } from '~/utils/remote-access';
 import { usageMessages } from './attachment-identity';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /** OpenRouter foreground streaming, with compatibility exports for host jobs. */
@@ -48,12 +49,15 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
     const openRouterChatUrl = getOpenRouterChatCompletionsUrl(
         runtimeConfig.public.openRouter?.baseUrl
     );
-    const allowClientFallback = hasApiKey === true && runtimeConfig.public.ssrAuthEnabled !== true;
-    const isSsrAuthEnabled = runtimeConfig.public.ssrAuthEnabled === true;
+    const allowClientFallback = !isRemoteAccess() && hasApiKey === true && runtimeConfig.public.ssrAuthEnabled !== true;
+    const isSsrAuthEnabled = isRemoteAccess() || runtimeConfig.public.ssrAuthEnabled === true;
     const forceServerRoute = Boolean(
         isSsrAuthEnabled
     );
 
+    if (isRemoteAccess() && params.tools?.length) {
+        throw new Error('This action needs plugin tools. Open OR3 on your Mac to use them.');
+    }
     const { hostBody: body, providerBody } = await prepareOpenRouterDispatch(params);
     if (params.contextPolicy) body._context = captureContextEnvelope({ ...params.contextPolicy,
         requestedCompletionTokens: params.contextPolicy.requestedCompletionTokens ?? params.maxCompletionTokens });
@@ -174,7 +178,7 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
     };
     const transportRequest = async (url: string, init: RequestInit) => {
         try {
-            const response = await fetchWithResponseDeadline(url, init, { signal, timeoutMs: params.responseTimeoutMs });
+            const response = await fetchWithResponseDeadline(url, init, { request: workspaceFetch, signal, timeoutMs: params.responseTimeoutMs });
             try { await recordRequestState?.(response.ok && response.body ? 'accepted' : 'failed'); }
             catch (error) {
                 // A refused turn must not leave the provider stream generating unseen tokens.
@@ -241,7 +245,7 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
                 const connectorRequest = serverBody.tools?.some(tool => isConnectorToolName(tool.function.name));
                 const payload = connectorRequest
                     ? { body: JSON.stringify(await currentProviderBody(serverBody)), compressed: false }
-                    : await prepareJsonBody(await currentProviderBody(serverBody), runtimeConfig.public.gzipRequests === true, signal);
+                    : await prepareJsonBody(await currentProviderBody(serverBody), !isRemoteAccess() && runtimeConfig.public.gzipRequests === true, signal);
                 if (payload.compressed) headers['Content-Encoding'] = 'gzip';
                 serverResp = await transportRequest('/api/openrouter/stream', {
                     method: 'POST',
@@ -289,6 +293,11 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
                     });
                 }
             } else if (networkError) {
+                if (isRemoteAccess()) {
+                    throw new OpenRouterStreamError('The Mac disconnected. Check the chat before sending again. OR3 didn’t retry.', {
+                        status: 0, retryable: false,
+                    });
+                }
                 if (forceServerRoute || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
                     throw new OpenRouterStreamError(networkError.message, {
                         status: 0,
@@ -452,6 +461,8 @@ export async function* openRouterStreamWithRetry(
                       );
             lastError = error;
             if (
+                // The Mac may have dispatched the request even if the first event was lost.
+                isRemoteAccess() ||
                 yieldedAnyEvent ||
                 !error.retryable ||
                 (error.retryAfterMs ?? 0) > maxRetryAfterMs ||

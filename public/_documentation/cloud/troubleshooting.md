@@ -79,7 +79,7 @@ console.log('Session:', session.data.value);
 
 **Solutions:**
 - Verify the selected backend's workspace store and provider health
-- Check invite-only/auto-provision policy; a first login does not always create a workspace
+- If you see **Invitation required**, open the invitation link with the invited email address or switch to an existing account. Ask the administrator for a link if you need one. On invite-only servers, signing in with a provider alone does not create a workspace.
 - Ensure user has proper permissions
 - Check server logs for `resolveSessionContext` errors
 

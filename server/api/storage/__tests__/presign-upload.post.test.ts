@@ -256,6 +256,20 @@ describe('POST /api/storage/presign-upload', () => {
         expect(presignUploadMock.mock.calls[0]?.[1].workspaceQuotaBytes).toBe(1_500);
     });
 
+    it('limits a shared Mac member even when the server has no configured quota', async () => {
+        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
+        useRuntimeConfigMock.mockReturnValue({ storage: {} });
+        readBodyMock.mockResolvedValue(makeValidBody());
+        getWorkspaceStorageUsageSnapshotMock.mockResolvedValue({
+            usedBytes: 1024 ** 3, reservedBytes: 0, filesByHash: new Map(),
+        });
+        const member = makeEvent();
+        member.context.remoteMember = true;
+        await expect(handler(member)).rejects.toMatchObject({ statusCode: 413 });
+        expect(presignUploadMock).not.toHaveBeenCalled();
+        await expect(handler(makeEvent())).resolves.toMatchObject({ url: 'https://upload.example' });
+    });
+
     it('returns 413 when workspace quota would be exceeded', async () => {
         useRuntimeConfigMock.mockReturnValue({
             storage: {

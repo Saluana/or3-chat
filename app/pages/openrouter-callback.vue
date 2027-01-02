@@ -1,79 +1,54 @@
 <template>
-    <main
-        class="min-h-[100dvh] flex items-center justify-center bg-[var(--md-surface)] text-[var(--md-on-surface)] px-4! py-10!"
-        data-page="openrouter-callback"
-    >
-        <UCard
-            class="w-full max-w-md"
-            :ui="{ body: 'p-6! sm:p-8!' }"
-            :aria-busy="loading"
-        >
-            <div
-                class="mb-5! flex size-12 items-center justify-center rounded-[var(--md-border-radius)] bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
-                :class="{ 'or3-loading-delay': loading }"
-                aria-hidden="true"
+    <PlainCard data-page="openrouter-callback" :busy="loading">
+        <div aria-live="polite" aria-atomic="true">
+            <h1 class="text-xl font-semibold leading-7">{{ title }}</h1>
+            <p
+                class="mt-3! text-sm leading-6 text-[var(--md-on-surface-variant)]"
             >
-                <UIcon
-                    :name="
-                        errorMessage
-                            ? warningIcon
-                            : ready
-                              ? checkIcon
-                              : loadingIcon
-                    "
-                    class="size-6"
-                    :class="{ 'animate-spin': loading }"
-                />
-            </div>
-            <div aria-live="polite" aria-atomic="true">
-                <h1 class="text-xl font-semibold leading-7">{{ title }}</h1>
-                <p
-                    class="mt-3! text-sm leading-6 text-[var(--md-on-surface-variant)]"
-                >
-                    {{ subtitle }}
-                </p>
-            </div>
-            <div v-if="!loading" class="mt-6! flex flex-col gap-3">
-                <UButton
-                    v-if="ready && !errorMessage"
-                    block
-                    size="touch"
-                    @click="goHome"
-                >
-                    Continue
-                </UButton>
-                <UButton
-                    v-if="errorMessage && retryAction"
-                    block
-                    size="touch"
-                    class="gap-2"
-                    :icon="retryIcon"
-                    @click="retryAction === 'status' ? checkConnection() : startAgain()"
-                >
-                    {{ retryAction === 'status' ? 'Check again' : 'Try again' }}
-                </UButton>
-                <UButton
-                    v-if="errorMessage"
-                    block
-                    size="touch"
-                    color="neutral"
-                    variant="outline"
-                    @click="goHome"
-                >
-                    Back to OR3
-                </UButton>
-            </div>
-        </UCard>
-    </main>
+                {{ subtitle }}
+            </p>
+        </div>
+        <div v-if="!loading" class="flex flex-col gap-3">
+            <UButton
+                v-if="ready && !errorMessage"
+                block
+                size="touch"
+                @click="goHome"
+            >
+                Continue
+            </UButton>
+            <UButton
+                v-if="errorMessage && retryAction"
+                block
+                size="touch"
+                class="gap-2"
+                :icon="retryIcon"
+                @click="retryAction === 'status' ? checkConnection() : startAgain()"
+            >
+                {{ retryAction === 'status' ? 'Check again' : 'Try again' }}
+            </UButton>
+            <UButton
+                v-if="errorMessage"
+                block
+                size="touch"
+                color="neutral"
+                variant="outline"
+                @click="goHome"
+            >
+                Back to OR3
+            </UButton>
+        </div>
+    </PlainCard>
 </template>
 
 <script setup lang="ts">
+import PlainCard from '~/components/desktop/PlainCard.vue';
 import { useToast } from '#imports';
 import { watch } from 'vue';
 import { getCachedSessionContext, refreshCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { reportError, err } from '~/utils/errors';
 import { exchangeOpenRouterCode } from '~/core/auth/openrouter-auth';
-import { persistUserApiKey, refreshOpenRouterConnection, useUserApiKey } from '~/core/auth/useUserApiKey';
+import { finishRemoteOpenRouter, persistUserApiKey, refreshOpenRouterConnection, useUserApiKey } from '~/core/auth/useUserApiKey';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import {
     clearOpenRouterPkceAttempt,
@@ -86,15 +61,13 @@ const toast = useToast();
 const route = useRoute();
 const router = useRouter();
 const { startLogin, isLoggingIn } = useOpenRouterAuth();
-const warningIcon = useIcon('ui.warning');
-const checkIcon = useIcon('ui.check');
-const loadingIcon = useIcon('ui.loading');
 const retryIcon = useIcon('ui.refresh');
 
 const loading = ref(true);
 const ready = ref(false);
 const redirecting = ref(false);
 const errorMessage = ref('');
+const remote = useRuntimeConfig().public.authProvider === 'mac-remote';
 const account = useRuntimeConfig().public.ssrAuthEnabled === true ? useUserApiKey() : null;
 let expectedOwner: string | undefined;
 let disposed = false;
@@ -226,7 +199,7 @@ async function checkConnection() {
 }
 
 onMounted(async () => {
-    if (account) {
+    if (account && !remote) {
         const outcome = route.query.connection;
         if (outcome === 'connected') {
             expectedOwner = sessionOwner();
@@ -297,10 +270,31 @@ onMounted(async () => {
         return;
     }
 
+    if (remote && (!pkce?.remote || pkce.remote.owner !== sessionOwner() || pkce.remote.expires <= Date.now()
+        || codeMethod !== 'S256' || !isCurrentOpenRouterPkceAttempt(pkce))) {
+        loading.value = false;
+        errorMessage.value = 'Start again from the same Mac workspace and account.';
+        return;
+    }
     if (!pkce || !consumeOpenRouterPkceAttempt(pkce)) {
         loading.value = false;
         ready.value = true;
         errorMessage.value = 'This connection attempt is unavailable or was already used. Try again to start a fresh connection.';
+        return;
+    }
+
+    if (remote && pkce.remote) {
+        expectedOwner = pkce.remote.owner;
+        try {
+            await finishRemoteOpenRouter(expectedOwner, code, verifier);
+        } catch {
+            errorMessage.value = 'Couldn’t confirm the connection. Check that the Mac is online and running the latest OR3 app.';
+            return;
+        } finally {
+            clearOpenRouterPkceAttempt(savedState);
+            loading.value = false;
+        }
+        await finishConnection();
         return;
     }
 

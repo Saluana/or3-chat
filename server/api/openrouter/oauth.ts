@@ -4,9 +4,7 @@ import { useRuntimeConfig } from '#imports';
 import { resolveSessionContext } from '../../auth/session';
 import { requireCan } from '../../auth/can';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
-import { checkRateLimit } from '../../utils/rate-limit';
-import { fetchWithResponseDeadline } from '~~/shared/openrouter/deadlines';
-import { openRouterCredentialOperation } from '../../secrets/openrouter';
+import { admitOpenRouterOAuth, exchangeAndSaveOpenRouter } from '../../secrets/openrouter-oauth';
 
 /** Cloud PKCE lives in an HttpOnly transaction cookie, bound to the account. */
 export default defineEventHandler(async event => {
@@ -23,9 +21,7 @@ export default defineEventHandler(async event => {
         if (getHeader(event, 'x-or3-account') !== JSON.stringify([session.provider, session.user.id]))
             throw createError({ statusCode: 409, statusMessage: 'The signed-in account changed. Refresh before trying again.' });
         requireCan(session, 'workspace.write', { kind: 'workspace', id: session.workspace.id });
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Partial runtime configs can omit secrets.
-        if (!useRuntimeConfig().secrets?.provider) throw createError({ statusCode: 503, statusMessage: 'OpenRouter credential storage unavailable.' });
-        if (!await checkRateLimit(`openrouter-oauth:${session.user.id}`, { max: 10, window: 60 })) throw createError({ statusCode: 429 });
+        await admitOpenRouterOAuth(session.user.id);
         // The origin has just passed the proxy-aware same-origin guard. Never accept a callback URL from the body.
         const originHeader = getHeader(event, 'origin');
         if (!originHeader) throw createError({ statusCode: 400, statusMessage: 'A browser Origin is required.' });
@@ -57,23 +53,7 @@ export default defineEventHandler(async event => {
             || !timingSafeEqual(Buffer.from(query.state), Buffer.from(transaction.state))) throw new Error('Invalid transaction');
         deleteCookie(event, name, options);
         requireCan(session, 'workspace.write', { kind: 'workspace', id: session.workspace.id });
-        stage = 'code-exchange';
-        const response = await fetchWithResponseDeadline('https://openrouter.ai/api/v1/auth/keys', {
-            method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ code: query.code, code_verifier: transaction.verifier, code_challenge_method: 'S256' }),
-        }, { timeoutMs: 15_000 });
-        if (!response.ok) {
-            stage = `code-exchange-http-${response.status}`;
-            throw new Error('Exchange refused');
-        }
-        stage = 'exchange-response';
-        const { readBoundedBody } = await import('../../utils/plugins/connections/bounded-body');
-        const body = await readBoundedBody(response, { maxBytes: 2048 });
-        if (!body.ok) throw new Error('Invalid response');
-        const payload: unknown = JSON.parse(body.text);
-        if (!payload || typeof payload !== 'object' || !('key' in payload) || typeof payload.key !== 'string') throw new Error('Invalid response');
-        stage = 'credential-storage';
-        const result = await openRouterCredentialOperation(session, { operation: 'save', key: payload.key });
+        const result = await exchangeAndSaveOpenRouter(session, query.code, transaction.verifier, name => { stage = name; });
         connected = result.connected;
     } catch {
         // Fixed diagnostics only; never log authorization codes, cookies, keys or upstream error bodies.

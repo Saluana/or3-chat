@@ -1,10 +1,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { createApp, toWebHandler } from 'h3';
+import { createApp, defineEventHandler, toWebHandler } from 'h3';
 const fixture = vi.hoisted(() => ({ userId: 'account-a', saved: vi.fn(), fetch: vi.fn() }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ auth: { enabled: true }, secrets: { provider: 'or3-secrets' }, security: { proxy: {}, allowedOrigins: [] } }) }));
 vi.mock('../../../auth/session', () => ({ resolveSessionContext: async () => ({ authenticated: true, provider: 'basic-auth', user: { id: fixture.userId }, workspace: { id: 'workspace' } }) }));
 vi.mock('../../../auth/can', () => ({ requireCan: () => {} }));
-vi.mock('../../../secrets/openrouter', () => ({ openRouterCredentialOperation: (...args: unknown[]) => fixture.saved(...args) }));
+vi.mock('../../../secrets/openrouter', async importOriginal => ({
+    ...await importOriginal<typeof import('../../../secrets/openrouter')>(),
+    openRouterCredentialOperation: (...args: unknown[]) => fixture.saved(...args),
+}));
+import credentials from '../credentials.post';
 import handler from '../oauth';
 const request = toWebHandler(createApp().use('/api/openrouter/oauth', handler));
 beforeEach(() => {
@@ -60,4 +64,43 @@ it('does not claim connection success when vault persistence fails', async () =>
     expect(response.headers.get('location')).toBe('/openrouter-callback?connection=failed');
     expect(response.headers.get('set-cookie')).toMatch(/^or3-openrouter-local=; Max-Age=0/);
     expect(await response.text()).not.toContain('private vault detail');
+});
+
+
+const exchange = { operation: 'exchange', code: 'one-use-code', verifier: 'f0'.repeat(64) };
+function submit(body: unknown, { remote = true, account = fixture.userId } = {}) {
+    const post = toWebHandler(createApp().use(defineEventHandler(event => {
+        event.context.remoteWorkspace = remote;
+        return credentials(event);
+    })));
+    return post(new Request('http://localhost/api/openrouter/credentials', { method: 'POST', headers: {
+        host: 'localhost', origin: 'http://localhost', 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation',
+        'x-or3-account': JSON.stringify(['basic-auth', account]),
+    }, body: JSON.stringify(body) }));
+}
+it('exchanges the paired browser’s S256 code on its Mac and returns only account metadata', async () => {
+    const response = await submit(exchange);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ connected: true, persisted: true });
+    expect(JSON.parse(fixture.fetch.mock.calls[0]![1].body)).toEqual({
+        code: exchange.code, code_verifier: exchange.verifier, code_challenge_method: 'S256',
+    });
+    expect(fixture.saved).toHaveBeenCalledWith(expect.objectContaining({ user: { id: fixture.userId } }),
+        { operation: 'save', key: 'sk-or-v1-oauth-secret-canary' });
+});
+it('rejects non-Mac, stale account and malformed remote exchanges before contacting the provider', async () => {
+    expect((await submit(exchange, { remote: false })).status).toBe(400);
+    expect((await submit(exchange, { account: 'other-account' })).status).toBe(409);
+    for (const invalid of [{ verifier: 'short' }, { code: 'a'.repeat(2049) }, { method: 'plain' }]) {
+        expect((await submit({ ...exchange, ...invalid })).status).toBe(400);
+    }
+    expect(fixture.fetch).not.toHaveBeenCalled();
+    expect(fixture.saved).not.toHaveBeenCalled();
+});
+it('never forwards a malformed provider response to the remote browser or vault', async () => {
+    fixture.fetch.mockResolvedValueOnce(new Response('sk-or-v1-private-canary'));
+    const response = await submit(exchange);
+    expect(response.status).toBe(502);
+    expect(await response.text()).not.toContain('private-canary');
+    expect(fixture.saved).not.toHaveBeenCalled();
 });

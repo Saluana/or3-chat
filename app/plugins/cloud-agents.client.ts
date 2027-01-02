@@ -1,3 +1,4 @@
+import { isRemoteAccess } from '~/utils/remote-access';
 /**
  * Private chats with agents that run in the cloud. They have their own pane, so nothing about the agents
  * of a computer can close or empty one. The Agents page in the sidebar lists both.
@@ -9,6 +10,7 @@ import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { CLOUD_PANE, useCloudAgents, wantCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 
 export default defineNuxtPlugin(() => {
+    if (isRemoteAccess()) return;
     const { userEnabled, instanceOff, isStaticBuild } = useAgentAccess();
     // A static build has no server to keep a chat.
     if (isStaticBuild) return;

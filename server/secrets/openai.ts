@@ -29,7 +29,7 @@ export async function resolveOpenAiCredential(event: H3Event, knownSession?: Ses
             catch (error) { if ((error as { code?: string }).code !== 'not_found') throw unavailable(); }
         }
     } else personal = getHeader(event, OPENAI_KEY_HEADER)?.trim() || undefined;
-    if (personal || (cloud && requiresPersonalAiCredentials())) return { apiKey: personal, source: 'personal' };
+    if (personal || (event.context as Partial<H3Event['context']> | undefined)?.remoteWorkspace === true || (cloud && requiresPersonalAiCredentials())) return { apiKey: personal, source: 'personal' };
     const apiKey = config.openaiApiKey || undefined;
     if (apiKey && !cloud) {
         requireCloudMutation(event);
@@ -39,7 +39,7 @@ export async function resolveOpenAiCredential(event: H3Event, knownSession?: Ses
 }
 
 /** Metadata and write operations only; a saved key is never read back to the browser. */
-export async function openAiCredentialOperation(session: SessionContext, body: unknown) {
+export async function openAiCredentialOperation(session: SessionContext, body: unknown, personalOnly = false) {
     requireAccount(session, 'OpenAI');
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 });
     const input = body as Record<string, unknown>;
@@ -48,7 +48,7 @@ export async function openAiCredentialOperation(session: SessionContext, body: u
         || (input.operation === 'save'
             ? typeof input.key !== 'string' || !/^sk-[A-Za-z0-9_-]{20,512}$/.test(input.key.trim())
             : input.key !== undefined)) throw createError({ statusCode: 400, statusMessage: 'Invalid OpenAI connection request.' });
-    const instance = Boolean(useRuntimeConfig().openaiApiKey) && !requiresPersonalAiCredentials();
+    const instance = !personalOnly && Boolean(useRuntimeConfig().openaiApiKey) && !requiresPersonalAiCredentials();
     if (input.operation === 'status' && useRuntimeConfig().secrets.provider === '')
         return { connected: false, available: false, instance };
     const { store, scope, context } = accountStore(session, CONSUMER, unavailable);

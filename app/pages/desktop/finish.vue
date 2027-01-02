@@ -1,6 +1,6 @@
 <template>
-    <PlainCard :icon="failed ? warningIcon : loadingIcon" :busy="!failed">
-        <p role="status" aria-live="polite" class="text-base leading-6 text-balance">
+    <PlainCard :busy="!failed">
+        <p role="status" aria-live="polite" class="font-medium text-lg leading-snug">
             {{ failed ? 'Signing in didn’t finish.' : 'Signing in.' }}
         </p>
         <template v-if="failed">
@@ -18,8 +18,6 @@ import { findThisMac } from '../../../packages/agent-link/src/providers/this-mac
 
 definePageMeta({ layout: false });
 
-const loadingIcon = useIcon('ui.loading');
-const warningIcon = useIcon('ui.warning');
 const config = useRuntimeConfig();
 const failed = ref(false);
 

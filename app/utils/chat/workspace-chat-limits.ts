@@ -1,7 +1,19 @@
 import { ChatLimitsSchema, type ChatLimits } from '~~/shared/chat/chat-limits';
 import { workspaceSettingCache } from '~/utils/workspace-setting-cache';
+import { isRemoteAccess, workspaceFetch } from '~/utils/remote-access';
 
 const cache = workspaceSettingCache<ChatLimits>('chat-limits');
+
+export function loadWorkspaceChatLimits(workspaceId: string, signal?: AbortSignal) {
+    return resolveWorkspaceChatLimits(workspaceId, async shared => {
+        if (!isRemoteAccess()) {
+            return $fetch<unknown, '/api/chat/limits'>('/api/chat/limits', { query: { workspaceId }, signal: shared });
+        }
+        const response = await workspaceFetch('/api/chat/limits?workspaceId=' + encodeURIComponent(workspaceId), { signal: shared });
+        if (!response.ok) throw Object.assign(new Error('Could not load chat limits from the Mac.'), { response });
+        return response.json();
+    }, signal);
+}
 
 /**
  * Workspace limits bound the client-driven tool loop and saved images. A short

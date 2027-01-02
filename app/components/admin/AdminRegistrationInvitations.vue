@@ -46,7 +46,7 @@
             <p v-else-if="message" role="alert" class="mt-3 text-sm">{{ message }}</p>
             <div v-if="created" class="mt-4 space-y-3">
                 <p class="text-sm">If needed, share privately with <strong class="break-all">{{ created.email }}</strong>. It only works with that email address and expires {{ formatDateTime(created.expiresAt) }}. Copy it now. It cannot be shown again.</p>
-                <div class="flex flex-wrap items-end gap-3">
+                <div v-if="created.code" class="flex flex-wrap items-end gap-3">
                     <div>
                         <label for="signup-code" class="mb-1 block text-sm">Invite code</label>
                         <UInput id="signup-code" :model-value="created.code" readonly class="w-40" :ui="{ base: 'font-mono text-lg tracking-widest' }" />
@@ -178,12 +178,13 @@ async function createInvite() {
         const result = await $fetch<{ invite: { id: string; email: string; expires_at: number; token: string; inviteUrl: string } }, '/api/admin/signup-invites/create'>('/api/admin/signup-invites/create', {
             method: 'POST', headers: ADMIN_HEADERS, body: { email: form.email.trim(), expiresInSeconds: Number(form.hours) * 3600 },
         });
+        const link = new URL(result.invite.inviteUrl, window.location.origin);
         created.value = {
             id: result.invite.id,
             email: result.invite.email,
             expiresAt: result.invite.expires_at,
-            link: new URL(result.invite.inviteUrl, window.location.origin).href,
-            code: result.invite.token.replace(/^(.{4})(.{4})$/, '$1-$2'),
+            link: link.href,
+            code: link.hash.startsWith('#invite=') ? '' : result.invite.token.replace(/^(.{4})(.{4})$/, '$1-$2'),
         };
         form.email = '';
         await load();

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { createLinkedAccess } from '../src/secure/linked-access.ts';
 import type { MessagePipe } from '../src/contract/index.ts';
 import { answer, dialHost, dialLink } from '../src/secure/channel.ts';
 import { makeKeys, publicSendingKey, signWith } from '../src/secure/device-keys.ts';
@@ -58,6 +59,27 @@ test('a handshake with the wrong host, provider, address or no answer fails and 
     for (const strange of ['http://or3.example', 'https://or3.example/path', 'null'])
         assert.equal((await run((pipe) => dialLink(pipe, { provider, key: device, origin: strange, timeoutMs })))[1], 'rejected', strange);
     assert.deepEqual(await run(async (pipe) => { await new Promise((resolve) => setTimeout(resolve, 150)); await pipe.send(new Uint8Array([1])); }), bad);
+});
+
+test('a workspace link verifies the directory pin before sending the pairing hello', async () => {
+    const { near, far } = await line();
+    const records = new Map<string, unknown>();
+    const store = {
+        get: async (name: string) => records.get(name),
+        put: async (name: string, value: unknown) => { records.set(name, value); },
+        delete: async (name: string) => { records.delete(name); },
+    } as DeviceStore;
+    const access = createLinkedAccess({
+        provider: { id: 'workspace-iroh', connect: async () => near }, origin, store,
+        account: () => 'owner', expectedHostKey: 'wrong-key',
+    });
+    const attempt = access.link({
+        offerId: 'A'.repeat(22), route: { provider: 'iroh', version: 1, data: 'test' }, endsAt: Date.now() + 1000,
+    }, 'Phone');
+    const other = await answer(far, { key: await newStaticKey(), provider: 'workspace-iroh', now: Date.now });
+    assert.equal((await other.pipe.messages[Symbol.asyncIterator]().next()).done, true);
+    assert.deepEqual(await attempt.outcome, { allowed: false, reason: 'code_mismatch' });
+    assert.equal(await access.saved(), undefined);
 });
 
 test('a browser that can’t make or keep an Ed25519 key signs with P-256', async (t) => {

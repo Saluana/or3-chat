@@ -1,3 +1,4 @@
+import { isRemoteAccess } from '~/utils/remote-access';
 import { vueCard } from '@or3/plugin-sdk/cards/vue';
 import { defineAsyncComponent } from 'vue';
 import { registerDashboardPlugin } from '~/composables/dashboard/useDashboardPlugins';
@@ -7,6 +8,7 @@ import { CONNECTOR_TOOL_PREFIX } from '~/utils/connectors/connector-result';
 const ConnectorReplyCard = defineAsyncComponent(() => import('~/components/connectors/ConnectorReplyCard.vue'));
 
 export default defineNuxtPlugin((nuxtApp) => {
+    if (isRemoteAccess()) return;
     // One OR3-owned binding handles saved sources, calendar times and invitations.
     const card = registerToolCardBinding({
         tool: CONNECTOR_TOOL_PREFIX,

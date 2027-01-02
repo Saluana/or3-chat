@@ -14,6 +14,7 @@
 @property NSAlert *sheet;
 @property NSArray<NSString *> *values;
 @property NSInteger copied;
+@property BOOL invites;
 @end
 
 @implementation LocalAccess
@@ -133,7 +134,8 @@
             [self close];
             return;
         }
-        NSURL *url = [NSURL URLWithString:[self.origin stringByAppendingString:@"/admin"]];
+        NSString *path = self.invites ? @"/admin/registration?tab=invitations" : @"/admin";
+        NSURL *url = [NSURL URLWithString:[self.origin stringByAppendingString:path]];
         [self.web loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                           timeoutInterval:20]];
     }];
@@ -144,6 +146,7 @@
     request.HTTPMethod = @"POST";
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:_origin forHTTPHeaderField:@"Origin"];
+    [request setValue:@"admin" forHTTPHeaderField:@"X-OR3-Admin-Intent"];
     [request setValue:[_origin stringByAppendingString:@"/admin/login"] forHTTPHeaderField:@"Referer"];
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{
         @"username" : credentials[@"adminUsername"], @"password" : credentials[@"adminPassword"]
@@ -163,7 +166,7 @@
             if (header.length) {
                 NSDictionary *fields = @{@"Set-Cookie" : [header stringByAppendingString:@"; Secure"]};
                 for (NSHTTPCookie *cookie in [NSHTTPCookie cookiesWithResponseHeaderFields:fields forURL:url])
-                    if ([cookie.name isEqual:@"or3_admin"] && cookie.value.length && cookie.secure && cookie.HTTPOnly &&
+                    if ([cookie.name isEqual:@"__Host-or3_admin"] && cookie.value.length && cookie.secure && cookie.HTTPOnly &&
                         [cookie.path isEqual:@"/"] && [cookie.domain isEqual:url.host]) {
                         [self openDashboard:cookie];
                         return;
@@ -280,6 +283,7 @@ dispatch_block_t beginLocalAccess(LocalServer *server, NSString *action, NSWindo
     access.server = server;
     access.origin = server.origin;
     access.then = then;
-    [access start:[action isEqual:@"admin"] read:read];
+    access.invites = [action isEqual:@"invite"];
+    [access start:access.invites || [action isEqual:@"admin"] read:read];
     return ^{ [access close]; };
 }

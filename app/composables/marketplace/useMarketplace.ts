@@ -1,3 +1,4 @@
+import { isRemoteAccess } from '~/utils/remote-access';
 /**
  * @module app/composables/marketplace/useMarketplace
  *
@@ -220,6 +221,11 @@ export function useMarketplaceAccount() {
 
     const load = async ({ refresh = false } = {}): Promise<void> => {
         if (checked.value && !refresh) return;
+        if (isRemoteAccess()) {
+            canInstall.value = false;
+            checked.value = true;
+            return;
+        }
         const request = ++generation;
         try {
             const access = await apiGet<{ canInstall: boolean }>('/api/admin/auth/marketplace');

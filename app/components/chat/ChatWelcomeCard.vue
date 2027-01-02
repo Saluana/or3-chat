@@ -153,7 +153,10 @@
                 </UButton>
             </div>
             <div v-if="showKeyDetails" id="chat-welcome-key-details" class="welcome-card-key-details">
-                <p v-if="cloudMode">
+                <p v-if="runtimeConfig.public.authProvider === 'mac-remote'">
+                    The Mac hosting this workspace saves your key for your account. Only connect if you trust the host.
+                </p>
+                <p v-else-if="cloudMode">
                     Your key is stored encrypted on this {{ siteName }} server for your account and used only for your AI requests to OpenRouter.
                 </p>
                 <p v-else-if="onMac">

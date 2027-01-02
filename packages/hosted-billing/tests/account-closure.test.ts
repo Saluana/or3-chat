@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Stripe from 'stripe';
+import { RemoteDirectory } from '../../../server/remote-access/directory';
 import { BillingService } from '../runtime/server/service';
 import { BillingStore } from '../runtime/server/store';
 import { requiresHostedAccess } from '../runtime/server/access';
@@ -66,6 +67,16 @@ describe('account deletion and hosted billing', () => {
         expect(sessions[1]!.status).toBe('open');
         expect(subscriptions[2]!.cancel_at_period_end).toBe(false);
         expect(store.account('alice')).toMatchObject({ subscription_id: 'sub_1', paid_until: 123456, checkout_session_id: null, cancel_at_period_end: 1 });
+    });
+
+    it('retires the reserved Mac address even when the directory is disabled at closure', async () => {
+        const directory = new RemoteDirectory(store.db, 'https://or3.chat', false, () => 0);
+        const slug = 'm-0123456789ab';
+        store.db.prepare('INSERT INTO remote_mac_bindings (slug, owner, revision, installationId) VALUES (?, ?, 1, ?)').run(slug, 'alice', 'mac');
+        await service.closeAccount('alice');
+        expect(directory.resolveHost(slug + '.or3.net', Date.now())).toBeUndefined();
+        expect(store.db.prepare('SELECT owner, installationId FROM remote_mac_bindings WHERE slug=?').get(slug))
+            .toEqual({ owner: null, installationId: null });
     });
 
     it('preserves terminal Stripe status without fabricating a future cancellation', async () => {

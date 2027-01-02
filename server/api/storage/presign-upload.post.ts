@@ -159,10 +159,13 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 409, statusMessage: 'Generation restore unavailable' });
     }
 
-    // Optional per-workspace storage quota enforcement
-    const workspaceQuotaBytes = toPositiveFiniteNumber(
+    // Shared Mac members always have a file budget. Respect a smaller operator limit.
+    const configuredQuota = toPositiveFiniteNumber(
         storageConfig?.workspaceQuotaBytes
     );
+    const workspaceQuotaBytes = event.context.remoteMember
+        ? Math.min(configuredQuota ?? Infinity, 1024 ** 3)
+        : configuredQuota;
     if (workspaceQuotaBytes !== undefined && adapter.atomicUploadQuota !== 'retained-v1') {
         const usage = await getWorkspaceStorageUsageSnapshot(
             event,

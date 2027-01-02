@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThemePlugin } from '~/theme/_shared/types';
 
 const state = vi.hoisted(() => ({
+    remote: false,
     db: { name: 'a' }, generation: 0, owner: 'user', disabled: [] as string[],
     // undefined: the signed-in session derived from owner and db below.
     session: undefined as null | { session: null; appAccessAllowed: boolean } | undefined,
@@ -28,7 +29,7 @@ vi.mock('#imports', () => ({
     useHead: vi.fn(),
     useAppConfig: () => state.config,
     useRuntimeConfig: () => ({
-        public: { branding: { disabledThemes: state.disabled } }, app: { buildId: 'test' },
+        public: { branding: { disabledThemes: state.disabled }, authProvider: state.remote ? 'mac-remote' : undefined }, app: { buildId: 'test' },
     }),
     useColorMode: () => ({ unknown: false }),
     onNuxtReady: (fn: typeof state.ready) => { state.ready = fn; },
@@ -124,6 +125,7 @@ beforeEach(() => {
     state.owner = 'user';
     state.session = undefined;
     state.disabled = [];
+    state.remote = false;
     state.config = {};
     state.selectedTheme.value = null;
     localStorage.clear();
@@ -138,6 +140,12 @@ afterEach(() => {
     state.cleanup = () => {};
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+});
+
+it.each([['', 'carbon'], ['blank', 'blank']])('starts remote chat with the saved theme unless markup already specifies %s', async (rendered, expected) => {
+    state.remote = true;
+    document.cookie = 'or3_active_theme=carbon; path=/';
+    expect((await boot(rendered)).activeTheme.value).toBe(expected);
 });
 
 describe('following how another page looks', () => {

@@ -264,7 +264,7 @@ async function provisionManagedCredentialsOnce(
 
   const adminSignIn = await verificationFetch(new URL('/api/admin/auth/login', baseUrl), {
     method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json', origin: baseUrl.origin },
+    headers: { 'x-or3-admin-intent': 'admin', accept: 'application/json', 'content-type': 'application/json', origin: baseUrl.origin },
     body: JSON.stringify({ username: adminUsername, password: adminPassword }),
   });
   if (adminSignIn.status !== 200) throw new Error(`Managed admin provisioning returned HTTP ${adminSignIn.status}.`);

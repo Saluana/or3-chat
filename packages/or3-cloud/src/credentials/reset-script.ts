@@ -126,7 +126,13 @@ export const CREDENTIALS_VERIFY_SCRIPT = `
 const request = async (path, body) => {
   const response = await fetch('http://127.0.0.1:3000' + path, {
     method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    headers: {
+      accept: 'application/json', 'content-type': 'application/json',
+      ...(path.startsWith('/api/admin/') && {
+        origin: 'http://127.0.0.1:3000', 'x-or3-admin-intent': 'admin',
+        'x-forwarded-host': '127.0.0.1:3000', 'x-forwarded-proto': 'http',
+      }),
+    },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30000),
   });

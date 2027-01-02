@@ -1,3 +1,4 @@
+import { pluginApi } from '~/utils/remote-plugin-api';
 import { computed } from 'vue';
 import { useState } from '#imports';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
@@ -92,7 +93,7 @@ export function useShopRecommendations() {
         try {
             while (current.value === request) {
                 const previous = request.result;
-                const result = await $fetch<Recommendations, '/api/shop/recommended'>('/api/shop/recommended', { cache: 'no-store' });
+                const result = await pluginApi($fetch)<Recommendations, '/api/shop/recommended'>('/api/shop/recommended', { cache: 'no-store' });
                 if (current.value !== request) return;
                 // An optional plugin action can finish while this request is in flight.
                 if (request.result !== previous) continue;

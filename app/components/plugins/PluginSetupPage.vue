@@ -7,6 +7,8 @@
  * settings, connections and first action.
  */
 import { computed, inject, onMounted, ref } from 'vue';
+import { pluginApi } from '~/utils/remote-plugin-api';
+import { isRemoteAccess } from '~/utils/remote-access';
 import PluginSetupPanel from './PluginSetupPanel.vue';
 import type { SetupPlan } from '~~/shared/plugins/setup/plan';
 import { usePaneApps } from '~/composables/core/usePaneApps';
@@ -52,7 +54,7 @@ const props = defineProps<{
 }>();
 const route = useRoute();
 const setupQuery = computed(() => {
-    if (props.shopSetup) return '?slot=current';
+    if (props.shopSetup || isRemoteAccess()) return '?slot=current';
     const params = new URLSearchParams();
     if (typeof route.query.version === 'string') params.set('version', route.query.version);
     if (typeof route.query.acquisition === 'string') params.set('operationId', route.query.acquisition);
@@ -74,7 +76,7 @@ const selectedContext = computed(() => {
 
 const { data, error, refresh, status } = useFetch<SetupPlanResponse>(
     () => `/api/plugins/${encodeURIComponent(props.pluginId)}/setup-plan${setupQuery.value}`,
-    { key: () => `plugin-setup-${props.pluginId}${setupQuery.value}` }
+    { ...(isRemoteAccess() ? { $fetch: pluginApi($fetch) } : {}), key: () => `plugin-setup-${props.pluginId}${setupQuery.value}` }
 );
 
 const currentSetupRevision = computed(() => data.value?.setupRevision ?? 0);
@@ -116,7 +118,7 @@ function captureFieldErrors(payload: unknown): void {
 
 async function refreshConnections(): Promise<void> {
     try {
-        const result = await $fetch<{ connections: readonly unknown[] }, '/api/plugins/connections'>(
+        const result = await pluginApi($fetch)<{ connections: readonly unknown[] }, '/api/plugins/connections'>(
             '/api/plugins/connections'
         );
         storedConnections.value = result.connections.length;
@@ -131,7 +133,7 @@ async function saveSettings(
     saveState.value = 'saving';
     fieldErrors.value = {};
     try {
-        await $fetch<void, `/api/plugins/${string}/setup-values${string}`>(`/api/plugins/${encodeURIComponent(props.pluginId)}/setup-values${currentSlotQuery.value}`, {
+        await pluginApi($fetch)<void, `/api/plugins/${string}/setup-values${string}`>(`/api/plugins/${encodeURIComponent(props.pluginId)}/setup-values${currentSlotQuery.value}`, {
             method: 'POST',
             headers: mutationHeaders(),
             body: {
@@ -158,7 +160,7 @@ async function testConnection(connection: {
     if (!connection.connectionRef) return;
     busy.value = true;
     try {
-        const result = await $fetch<{
+        const result = await pluginApi($fetch)<{
             status?: string;
             code?: string;
             message?: string;
@@ -193,7 +195,7 @@ async function connectConnection(input: {
 }): Promise<void> {
     busy.value = true;
     try {
-        await $fetch<void, '/api/plugins/connections'>('/api/plugins/connections', {
+        await pluginApi($fetch)<void, '/api/plugins/connections'>('/api/plugins/connections', {
             method: 'POST',
             headers: mutationHeaders(),
             body: {
@@ -224,7 +226,7 @@ async function runFirstAction(): Promise<void> {
             if (await openInstalledPluginPane(props.pluginId)) closeDashboard();
             return;
         }
-        const result = await $fetch<{
+        const result = await pluginApi($fetch)<{
             status: string;
             handoff?: { label: string; contextKind: string };
             reason?: string;

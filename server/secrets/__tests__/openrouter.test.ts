@@ -68,6 +68,13 @@ describe('OpenRouter credential policy', () => {
         expect(fixture.resolve.mock.calls[2]![0].scope.ownerUserId).toBe('account-b');
         expect(fixture.authorize).toHaveBeenCalled();
     });
+    it('never spends Mac instance keys for remotely connected workspaces', async () => {
+        fixture.resolve.mockRejectedValue({ code: 'not_found' });
+        const remote = { ...event, context: { remoteWorkspace: true } } as unknown as H3Event;
+        for (const resolve of [resolveOpenRouterCredential, resolveOpenAiCredential]) {
+            expect(await resolve(remote)).toEqual({ apiKey: undefined, source: 'personal' });
+        }
+    });
     it('fails closed on vault outage and disabled BYOK without instance-key fallback', async () => {
         fixture.resolve.mockRejectedValue(new Error('synthetic private detail'));
         await expect(resolveOpenRouterCredential(event)).rejects.toMatchObject({ statusCode: 503 });

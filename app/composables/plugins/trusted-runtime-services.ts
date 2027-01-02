@@ -1,5 +1,6 @@
 import { createServerSecretStore } from './trusted-secret-store';
 import { pluginRpcError } from '@or3/plugin-sdk/host';
+import { pluginFetch } from '~/utils/remote-plugin-api';
 import { CAPABILITY_LIFECYCLE_CODES, createHttpCapabilityTransport, type RemoteCapabilityMethod } from '~~/shared/plugins/isolation/capability-bridge';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { buildPluginSettingDefaults } from '~~/server/admin/config/plugin-setting-defaults';
@@ -42,7 +43,7 @@ export function createTrustedRuntimeServices(input: {
     const owner = session.data.value?.session?.user?.id;
     const workspace = session.data.value?.session?.workspace?.id;
     const secrets = runtime.public.ssrAuthEnabled === true ? createServerSecretStore({
-        pluginId: input.pluginId, activationId: input.activationId,
+        pluginId: input.pluginId, activationId: input.activationId, fetch: pluginFetch,
         current: () => input.current() && !!owner && !!workspace && session.data.value?.session?.authenticated === true &&
             session.data.value.session.user?.id === owner && session.data.value.session.workspace?.id === workspace,
     }) : undefined;
@@ -76,7 +77,7 @@ export function createTrustedRuntimeServices(input: {
     async function invokeAi<T>(method: RemoteCapabilityMethod, params: object): Promise<T> {
         if (runtime.public.ssrAuthEnabled !== true) throw Object.assign(new Error('Provider operations require an authenticated server.'), { code: 'unsupported' });
         if (!input.activationId || !input.current()) throw Object.assign(new Error('Plugin activation ended'), { code: 'stale-context' });
-        const response = await createHttpCapabilityTransport()({
+        const response = await createHttpCapabilityTransport({ fetchImpl: pluginFetch })({
             method, params: { ...params }, requestId: createRuntimeUuid(), signal,
             session: { activationId: input.activationId }, deadlineMs: 0,
         });

@@ -9,6 +9,161 @@ import { MemoryNetwork } from '../../../agent-link/test-kit/memory.ts';
 import { AgentApi, createRemoteHost, type AgentApiOptions } from '../../src/index.ts';
 import { fixture } from './fixture.ts';
 import { memoryStore, until } from './linked-fixture.ts';
+import { WorkspaceHost, type HostOptions } from '../../src/remote/workspace-host.ts';
+import { join } from 'node:path';
+import { JournalStore } from '../../src/storage/index.ts';
+
+async function macFixture(t: TestContext, sharedAvailable = false, directory = 'https://or3.chat') {
+    const { dataDir } = fixture(t);
+    const network = new MemoryNetwork();
+    const remote = 'https://m-0123456789ab.' + new URL(directory).hostname.replace(/\.chat$/, '.net');
+    const calls: string[] = [];
+    let publish!: () => void, resume!: (lease: Response) => void;
+    const first = new Promise<void>(resolve => { publish = resolve; });
+    const unavailable = new Promise<Response>(resolve => { resume = resolve; });
+    const now = Date.now();
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now });
+    const options: HostOptions = {
+        directory, key: new Uint8Array(32), dataDir: join(dataDir, 'remote'), restored: false,
+        configureRemoteAdmin() {}, async serve() { assert.fail('Unexpected client'); },
+        async startHost(_, admit) {
+            await admit('endpoint');
+            return network.host().start();
+        },
+    };
+    const lease = { expiresAt: now + 300_000, revision: 1, origin: remote, sharedAvailable, addressName: undefined as string | undefined };
+    const credential = 'a'.repeat(43);
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+        const action = url.split('/').at(-1)!;
+        calls.push(action);
+        if (action === 'start') return Response.json({
+            requestId: 'r'.repeat(43), authorizeUrl: directory + '/remote-access/authorize#request=' + 'r'.repeat(43), expiresAt: lease.expiresAt,
+        });
+        if (action === 'exchange') return Response.json({ ...lease, pending: false, credential });
+        assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + credential);
+        if (action === 'admit') return Response.json({ relayUrl: 'https://relay.example/' });
+        if (action === 'renew') {
+            if (!sharedAvailable && calls.length > 4) return unavailable;
+            publish();
+        }
+        return Response.json(lease);
+    });
+    const host = new WorkspaceHost(options);
+    t.after(() => host.close());
+    assert.equal((await host.request('status')).mode, 'off');
+    assert.equal((await host.request('enable')).origin, undefined);
+    t.mock.timers.tick(3_000);
+    await first;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['start', 'exchange', 'admit', 'renew']);
+    const ready = await host.request('status');
+    assert.equal(ready.mode, 'private');
+    assert.equal(ready.origin, remote);
+    assert.ok(!JSON.stringify(ready).includes(credential));
+    return { host, options, calls, resume, lease };
+}
+
+test('a missing renewal route retries the same Mac binding, but a refused renewal disconnects', async t => {
+    const { host, calls, resume } = await macFixture(t);
+    t.mock.timers.tick(120_000);
+    resume(new Response(null, { status: 404 }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('status')).mode, 'private');
+    assert.ok(!calls.includes('disconnect'));
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+        calls.push(url.split('/').at(-1)!);
+        return new Response(null, { status: 403 });
+    });
+    t.mock.timers.tick(10_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.slice(-2), ['renew', 'disconnect']);
+    assert.equal((await host.request('status')).state, 'expired');
+});
+
+test('a failed host startup write retries the listener before advertising pairing', async t => {
+    const { host } = await macFixture(t, true);
+    await host.request('sleep');
+    t.mock.method(JournalStore.prototype, 'setToggles', () => { throw Error('Disk full'); }, { times: 1 });
+    await host.request('wake');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('status')).origin, undefined);
+    t.mock.timers.tick(10_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('pair')).pairing, true);
+});
+
+test('copy and QR follow the paid name on renewal without changing the enrolled origin', async t => {
+    const { host, resume, lease } = await macFixture(t, false, 'https://staging.or3.chat');
+    t.mock.timers.tick(120_000);
+    resume(Response.json({ ...lease, addressName: 'my-mac' }));
+    await new Promise(resolve => setImmediate(resolve));
+    const ready = await host.request('copy');
+    assert.equal(ready.origin, 'https://my-mac.staging.or3.net');
+    assert.equal(ready.manageUrl, 'https://staging.or3.chat/remote-access/manage');
+});
+
+test('Mac never publishes before admission, ends a stale lease, and cannot restore a previous binding', async t => {
+    const { host, options, calls, resume, lease } = await macFixture(t);
+    t.mock.timers.tick(297_000);
+    assert.equal((await host.request('status')).origin, undefined);
+    host.close();
+    const restored = new WorkspaceHost({ ...options, restored: true });
+    t.after(() => restored.close());
+    resume(Response.json({ ...lease, expiresAt: Date.now() + 300_000 }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await restored.request('status')).mode, 'off');
+    assert.equal(calls.at(-1), 'disconnect');
+});
+
+test('Shared resumes only after registration recovers and stays private when switched offline', async t => {
+    const { host, options, lease } = await macFixture(t, true);
+    const native = globalThis.WebSocket;
+    t.after(() => { globalThis.WebSocket = native; });
+    let sockets = 0;
+    globalThis.WebSocket = class {
+        static OPEN = 1;
+        readyState = 1;
+        onmessage?: (event: { data: string }) => void;
+        constructor() {
+            sockets++;
+            queueMicrotask(() => this.onmessage?.({ data: '{"type":"ready"}' }));
+        }
+        close() { if (this.readyState === 1) sockets--; this.readyState = 3; }
+    } as unknown as typeof WebSocket;
+    let full = false, configured = false;
+    let inviteOrigin!: () => Promise<string>;
+    options.configureRemoteAdmin = state => {
+        if (state && full) throw Error('No space');
+        if (state) inviteOrigin = state.inviteOrigin;
+        configured = !!state;
+    };
+    assert.equal((await host.request('shared')).mode, 'shared');
+    const currentInvite = inviteOrigin;
+    assert.equal(await currentInvite(), lease.origin);
+    lease.addressName = 'studio';
+    await host.request('pair');
+    assert.equal(await currentInvite(), 'https://studio.or3.net');
+    lease.addressName = undefined;
+    assert.equal(await currentInvite(), lease.origin);
+    await host.request('sleep');
+    full = true;
+    await host.request('wake');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sockets, 0);
+    assert.equal((await host.request('status')).origin, undefined);
+    full = false;
+    t.mock.timers.tick(10_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(configured);
+    assert.equal((await host.request('status')).state, 'ready');
+    await host.request('sleep');
+    assert.equal((await host.request('private')).mode, 'private');
+    await host.request('wake');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('status')).state, 'ready');
+    assert.equal(configured, false);
+    assert.equal(sockets, 0);
+});
 
 type Link = ReturnType<NonNullable<AgentApiOptions['link']>>;
 const site = 'https://chat.example.com';

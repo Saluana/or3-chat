@@ -1,5 +1,7 @@
 # @or3/agent-connector
 
+The managed Mac server can load `dist/remote/workspace-host.js` from the app bundle for optional workspace access. It supplies its own Keychain-derived key and a dedicated directory outside the server backup. Its device records, transport identity, lease and workspace dispatch are separate from the agent connector. The connector CLI never starts a workspace host. Pairing requires a successful local state write. When a custom address is active, the host refreshes the lease before generating an invitation.
+
 OR3 Agent Chat's local preview runs a foreground Node process on your computer. It serves an API on an IPv4 loopback port chosen on first launch and owns the local transcript, agent subprocesses and approvals. The UI lives in OR3 Chat. The connector never starts a public listener. Linked devices reach it through a relay, only after a person allows them at this computer. See [the security design](../agent-link/SECURITY-DESIGN.md).
 
 ## Agent appearance

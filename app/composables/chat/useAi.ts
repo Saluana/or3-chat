@@ -19,7 +19,7 @@ import { reportError, err } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
 import { DEFAULT_CHAT_LIMITS, configuredToolRoundLimit } from '~~/shared/chat/chat-limits';
-import { resolveWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
+import { loadWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES } from '~~/shared/chat/tool-limits';
 import { ChatContextAdmissionError, contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { redactDiagnosticDetails } from '~~/shared/logging/sensitive-metadata';
@@ -114,9 +114,7 @@ export function useChat(
     const runtimeConfig = useRuntimeConfig();
     const publicChatConfig: { chatToolIterations?: number; chatGeneratedImages?: number } = runtimeConfig.public;
     const resolveChatLimits = async (workspaceId: string, signal?: AbortSignal) => runtimeConfig.public.ssrAuthEnabled === true && runtimeConfig.public.sync.enabled && workspaceId !== 'local'
-        ? await resolveWorkspaceChatLimits(workspaceId,
-            // Keep Nitro's inference scoped to this route before validating the result.
-            loadSignal => $fetch<unknown, '/api/chat/limits'>('/api/chat/limits', { query: { workspaceId }, signal: loadSignal }), signal)
+        ? await loadWorkspaceChatLimits(workspaceId, signal)
         : { toolIterations: configuredToolRoundLimit(publicChatConfig.chatToolIterations),
             generatedImages: publicChatConfig.chatGeneratedImages ?? DEFAULT_CHAT_LIMITS.generatedImages };
     // Nuxt UI resolves its toast service through Vue injection. Capture it

@@ -75,13 +75,15 @@ describe('V1 client tool registry profile', () => {
         expect(sideEffects).toBe(1); if(mode==="chat toggle off" || mode==="re-registered") expect(out.error).toContain("withheld"); else expect(out.result).toContain("TICKET-1");
     });
 
-    it('requires chat opt-in unless a tool explicitly defaults on', () => {
+    it('honors tool selections locally and preserves them during remote chat', async () => {
         registry.registerTool(definition('portable_file', 'client'), () => '', { ownerPluginId: 'third-party', requiresChatOptIn: true });
         registry.registerTool(definition('paint_picture', 'client'), () => '', { requiresChatOptIn: true, defaultForNewChats: true });
         const tools = defaultToolSelections([], {});
         const enabled = () => registry.getEnabledDefinitions(undefined, { enabled: true, tools }).map(tool => tool.function.name);
         expect(enabled()).toEqual(['paint_picture']);
         tools.portable_file = true;
+        const remote = vi.spyOn(await import('~/utils/remote-access'), 'isRemoteAccess').mockReturnValue(true);
+        try { expect(enabled()).toEqual([]); } finally { remote.mockRestore(); }
         expect(enabled()).toContain('portable_file');
     });
 

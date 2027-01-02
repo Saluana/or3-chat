@@ -24,6 +24,8 @@ test.each(['source-stop', 'target-start', 'none'] as const)('adoption handles co
   await mkdir(source);
   const app = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path === '/api/admin/auth/login' && (request.headers.get('x-or3-admin-intent') !== 'admin' ||
+      request.headers.get('origin') !== new URL(request.url).origin)) return new Response(null, { status: 403 });
     if (path === '/api/basic-auth/sign-in' || path === '/api/admin/auth/login') return Response.json({}, { headers: { 'set-cookie': 'fixture=session; Path=/' } });
     if (path === '/api/auth/session') return Response.json({ session: { user: { email: 'owner@example.test' }, workspace: { id: 'fixture-workspace' } } });
     return Response.json({});

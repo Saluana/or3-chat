@@ -4,7 +4,8 @@ import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { checkRateLimit } from '../../utils/rate-limit';
-import { openRouterCredentialOperation } from '../../secrets/openrouter';
+import { admitOpenRouterOAuth, exchangeAndSaveOpenRouter } from '../../secrets/openrouter-oauth';
+import { openRouterCredentialOperation, requireAccount } from '../../secrets/openrouter';
 
 export default defineEventHandler(async event => {
     setResponseHeader(event, 'Cache-Control', 'no-store');
@@ -18,5 +19,18 @@ export default defineEventHandler(async event => {
     if (!await checkRateLimit(`openrouter-credentials:${session.user.id}`, { max: 30, window: 60 })) {
         setResponseHeader(event, 'Retry-After', 60); throw createError({ statusCode: 429 });
     }
-    return openRouterCredentialOperation(session, await readLimitedJsonBody(event, 2048));
+    // The paired browser owns the PKCE transaction. Only the verified Mac channel
+    // can submit its result here, never a normal Cloud browser or localhost tab.
+    const remote = event.context.remoteWorkspace === true;
+    const body = await readLimitedJsonBody<Record<string, unknown> | null>(event, remote ? 4096 : 2048);
+    if (body?.operation === 'exchange') {
+        if (!remote || Object.keys(body).some(key => !['operation', 'code', 'verifier'].includes(key))
+            || typeof body.code !== 'string' || !body.code.trim() || body.code.length > 2048
+            || typeof body.verifier !== 'string' || !/^[a-f0-9]{128}$/.test(body.verifier))
+            throw createError({ statusCode: 400, statusMessage: 'Invalid OpenRouter connection request.' });
+        requireAccount(session);
+        await admitOpenRouterOAuth(session.user.id);
+        return exchangeAndSaveOpenRouter(session, body.code, body.verifier);
+    }
+    return openRouterCredentialOperation(session, body);
 });

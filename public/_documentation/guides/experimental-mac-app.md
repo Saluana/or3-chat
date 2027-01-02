@@ -71,6 +71,62 @@ Expand **Server and backups** to see the controls directly below the server. Pre
 
 Let changes sync before restoring. OR3 checks the replacement and keeps the previous server folder. Once the restore succeeds, OR3 clears the local workspace cache, including unsynced changes. If prompted, sign in with the password you used when you made the backup. After an interruption, OR3 rolls back an unfinished replacement or finishes clearing the cache for a completed restore before reopening the workspace.
 
+### Reach your Mac from another device
+
+Remote access is an opt-in preview. It appears in builds connected to an OR3 remote access service. You need a paid OR3 account to host a Mac. Keep the local server running and the Mac awake.
+
+1. Open **Settings → Remote access**. Choose **Enable remote access**, confirm with macOS and approve the connection in your OR3 account.
+2. Wait for **Private**. Scan the QR code on your phone and sign in with the same OR3 account. For a browser on the same Mac, choose **Pair a device** and leave the QR code open. The browser checks automatically. If the code expires, choose **Pair a device** again. Finish sign-in in the same tab. Keep existing devices unless the browser reports that its pairing is invalid or blocked.
+3. Check that the digits match on both screens before choosing **Allow** on the Mac. Create a passkey or choose a six-digit PIN on your device. Before saving a PIN, you can still choose **Create passkey** on a supported device.
+
+OR3 generates your address automatically. To choose a name, open **Settings → Account → Remote access** on the web, or choose **Custom address** in the Mac’s remote access settings. Sign in with the paid account you’ll use on the Mac. You can reserve a name from your phone before connecting the Mac.
+
+Enter 3–32 letters or digits, with optional single hyphens between them. Check the full address and choose **Claim address**. Each account gets one name. Use **Copy link** for the active custom address or the copy button beside the original address. Both addresses open the same workspace. **Use automatic address** turns the custom link off and keeps the name reserved for you. You can turn it back on later. Staging and production have separate names.
+
+Workspace links use **or3.net**. Sign in and manage your account on **or3.chat**. If you used the earlier preview, reconnect your Mac in **Settings → Remote access** and pair your devices again using the new link.
+
+The custom address stays in the browser while you work. Each address has its own sign-in and device pairing. Turning off the custom address leaves the original address and its pairings in place. Once connected, you can copy the new link immediately on the web. The Mac’s QR code, **Copy remote link** and new invitation links update within two minutes while connected.
+
+If two devices have the same name, **Your devices** shows the address under each name. Check the address before removing a pairing. Removing one pairing leaves the other in place.
+
+After **Allow**, the Mac shows pairing progress until your device appears under **Your devices**. On refresh, OR3 reconnects to your Mac in the background before showing your chats. A thin progress bar appears if it takes a moment. If the first page takes a while after unlocking, choose **Reload workspace** when it appears. You can keep the pairing.
+
+In the remote browser, choose **Connect with OpenRouter** and authorize in the same tab. Unlock the workspace again if asked. The Mac saves the key for your account. Only connect to a Mac you trust.
+
+Remote chat uses the chat limits set on your Mac. To use a plugin tool in a model reply, open the chat on the Mac. Your tool selections stay saved. Members’ uploads and downloads share a speed limit to leave room for chat.
+
+Use the Mac app itself to open local agents. Changes to unrelated AI preferences leave the Mac’s Agents setting alone.
+
+Both copy actions show **Copied** when the clipboard is ready. **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. Wake the Mac and reopen OR3 before retrying. A sleeping Mac alone doesn’t require pairing again. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
+
+You can use **My plugins** and change workspace model settings remotely. Portable plugins run in isolation with the permissions granted on your Mac. On an **or3.net** workspace, trusted V2 plugins are available to the Mac owner by default. They can read chats and act as the signed-in person. Everyone requires closed or invite-only registration. Open **Admin → Plugins → Whole site → Remote access** on your Mac to change who can use them. Installation and grant review stay on the Mac.
+
+Remote access opens your original personal workspace. If another workspace is active or someone else belongs to that workspace, remote access is unavailable. Return to your original personal workspace on the Mac and choose **Try again** on your device once you’re its only member. Preferences and plugin permissions stay on each device.
+
+If your OR3 sign-in expires, sign in again with the same account. Your device stays paired. If the Mac asks you to pair again after an owner password change, choose **Forget this device** to clear its saved link, then pair it again.
+
+#### Invite someone
+
+When sharing is available, choose **Invite people** and confirm **Enable sharing**. The sign-in page becomes public. Enter an email address in the invitation form and send that person the invitation link. New invitations expire after 72 hours by default.
+
+Members use a password on your server. Each gets a separate workspace and supplies their own model keys. They don’t need a paid plan or an OR3 Cloud account. Only join a Mac you trust with your chats, files and keys. Remote access does not provide the Mac’s agent controls or admin dashboard.
+
+The preview supports up to 32 member accounts and 1 GiB of files per member. Keep more than 2 GiB free on the Mac to enable sharing and let members save changes.
+
+**Admin dashboard → Registration** starts in **Invite only** each time you enable sharing. **Registration closed** blocks new accounts. Choosing **Open registration** and confirming lets anyone with the link create an account. Existing members can still sign in with registration closed.
+
+If a shared link opens **Private workspace**, the Mac may be asleep. Once the host wakes it and turns on sharing, choose **Check for member access**. OR3 also checks when you return to the tab or come back online.
+
+If the connection drops while you create an account or change your password, try **Sign in instead** with your current password. This works if the Mac finished setting up access. If it saved your password but access is incomplete, ask the host for a new invitation and open it with your current password. If the original invitation is still valid, **Use invitation** returns to that form.
+
+Choose **Make private** to disconnect members and invalidate outstanding remote invitations. You can do this while the Mac is offline. Members’ accounts and files stay on the Mac.
+
+After restoring a backup, enable remote access again, pair your devices and issue new invitations. Returning members open the new invitation, enter their password from the time of the backup and choose a different password. This signs them out of their other sessions.
+
+#### Disconnect a device
+
+Choose **Remove** next to a device in **Remote access**, or **Turn off remote access** to disconnect everyone. If you lose the Mac, open **Account → Remote access** on the official OR3 site and choose **Disconnect Mac**. An existing connection may take up to five minutes to close. Your local files stay on the Mac.
+
 ### Connect to an existing server
 
 If your server appears under **On this Mac**, select its address to sign in. If you just started it, use **Refresh local servers**. You can also type an address such as `chat.example.com` and choose **Continue**. The app checks that OR3 answers at the address you chose, then opens it in your browser to sign in.
@@ -127,7 +183,7 @@ Servers created by OR3 for Mac enable workspace Agents by default. Open **Agents
 With it on and signed in:
 
 1. Choose **Agents** in the sidebar. Before anything is linked, the Mac app shows the agents it found on this Mac, on its own screen that your server can't read. If your server also offers hosted agents, you can choose the Mac's agents there.
-2. If asked, choose **Turn on Agents**. Connect an agent or click the row of one you already connected. The first time, macOS asks whether your server may use the agents on this Mac. It names the server's address.
+2. If asked, choose **Turn on Agents**. Connect an agent or click the row of one you already connected. The first time you use the server started by OR3, choose **Connect agents** to give your local workspace access. For other servers, check the address in the prompt before choosing **Allow**.
 3. The chat opens in the workspace you were in. With workspace tabs on, your document and other tabs stay open. Opening the same chat again goes back to its tab.
 
 Saying yes covers **all connected agents** on this Mac, not only the one you opened. The pages from that server, including their plugins, can then read your chats with those agents and send to them while unlocked. Approvals are still asked by the Mac app, never by the web page. Only say yes to a server you trust.
@@ -168,7 +224,7 @@ Drag files onto the message box to attach them. In local agent chats in the bund
 
 Press **⌘,**. Without an account you can also open the dashboard and choose **Mac app**. Signed in, the gear at the top of the **Agents** panel opens them too.
 
-- **New agent chat from anywhere** enables **⌘⌥⇧A** while OR3 runs, even with the window closed.
+- **New agent chat from anywhere** works while OR3 runs, even with the window closed. Choose **⌥ Space**, **⌃⇧ Space** or **⌘⌥⇧A**. New setups start with **⌥ Space**. If another app uses that shortcut, choose a different one.
 - **Agent notifications** is off by default. Turn it on for questions and approval requests. Muted chats stay quiet.
 - **Notify me about replies** offers **Every reply**, **After 2 minutes** (the default) or **Never**. You can also include agent and chat names in notifications.
 - **Start OR3 when you log in.** It starts in the menu bar, without opening its window.

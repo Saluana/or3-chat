@@ -5,8 +5,70 @@ import test from 'node:test';
 import { connectorApi } from '../../../../shared/agents/connector-api.ts';
 import { createLinkedAccess } from '../../../agent-link/src/secure/linked-access.ts';
 import { allowInTerminal } from '../../src/index.ts';
-import { owner } from './fixture.ts';
+import { owner, fixture } from './fixture.ts';
+import { MemoryNetwork } from '../../../agent-link/test-kit/memory.ts';
+import { WorkspaceLinks } from '../../src/remote/workspace-links.ts';
+import { channelKey } from '../../src/remote/host-keys.ts';
+import { DeviceLock } from '../../src/remote/device-lock.ts';
 import { connect, linkedSetup, memoryStore, origin, TestPasskey, until } from './linked-fixture.ts';
+
+for (const custom of [false, true]) test('workspace pairing, unlock and revocation on the ' + (custom ? 'custom' : 'original') + ' address', async t => {
+    const binding = 'https://m-123456789abc.or3.net';
+    const site = custom ? 'https://brendon.or3.net' : binding;
+    const f = fixture(t);
+    f.advance(Date.now() - f.store.now());
+    const network = new MemoryNetwork();
+    const host = await network.host().start();
+    const key = await channelKey(f.store);
+    const active: AbortSignal[] = [];
+    const links = new WorkspaceLinks({
+        key, store: f.store, lock: new DeviceLock(f.store, () => {}), origin: binding, active: () => true,
+        async validate(grant) {
+            assert.equal(grant, 'g'.repeat(43));
+            return { origin: site, session: 's'.repeat(43), expiresAt: Date.now() + 60_000 };
+        },
+        async serve(pipe, { signal }) {
+            active.push(signal);
+            await pipe.closed;
+        },
+    });
+    t.after(async () => { links.close(); await host.stop(); });
+    void (async () => {
+        for await (const pipe of host.pipes) void links.receive(pipe).catch(() => pipe.close());
+    })();
+    const client = (expectedHostKey: string) => createLinkedAccess({
+        provider: { ...network.device, id: 'workspace-iroh' }, origin: site, expectedHostKey,
+        workspaceGrant: () => 'g'.repeat(43),
+        store: memoryStore(), account: () => 'owner',
+    });
+    links.offer(host.route);
+    const offer = links.pending!;
+    const access = client(Buffer.from(key.publicKey).toString('base64url'));
+    const attempt = access.link(offer, 'Phone');
+    const code = await attempt.code;
+    await until(() => links.approval);
+    assert.equal(links.approval!.code, code);
+    links.decide(links.approval!.id, true);
+    const outcome = await attempt.outcome;
+    assert.ok(outcome.allowed);
+    const tab = await connect(access);
+    assert.equal(active.length, 0);
+    const passkey = new TestPasskey();
+    passkey.origin = site;
+    assert.equal((await tab.passkey(passkey, 'setup')).ok, true);
+    await until(() => active.length === 1);
+    assert.deepEqual(links.sessions, ['s'.repeat(43)]);
+    links.expire(links.sessions);
+    assert.ok(active[0]!.aborted);
+    const next = await connect(access);
+    assert.equal(next.welcome.lock.state, 'locked');
+    assert.equal((await next.passkey(passkey)).ok, true);
+    await until(() => active.length === 2);
+    links.revoke(outcome.link.deviceId);
+    assert.ok(active[1]!.aborted);
+    await next.pipe.closed;
+    assert.equal(f.store.linkedDevices().length, 0);
+});
 
 test('link, choose a PIN, send, lock, unlock', async (t) => {
     const f = await linkedSetup(t);

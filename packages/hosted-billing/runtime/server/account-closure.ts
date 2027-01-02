@@ -1,3 +1,4 @@
+import { reconcileMacBilling } from '../../../../server/remote-access/runtime';
 import { createHash } from 'node:crypto';
 import type Stripe from 'stripe';
 import type { BillingAccount, BillingStore } from './store';
@@ -170,6 +171,7 @@ export async function closeBillingLocked(store: BillingStore, stripe: Stripe, li
             if (!Number.isSafeInteger(Number(end.value)) || Date.now() < Number(end.value)) throw pending();
             store.db.prepare('DELETE FROM billing_private_settings WHERE name=?').run(attempt);
         }
+        reconcileMacBilling(store.db, userId, 'retire');
         store.db.prepare('DELETE FROM billing_trial_decisions WHERE user_id = ?').run(userId);
         store.db.prepare('DELETE FROM billing_support WHERE user_id = ?').run(userId);
         if (tracked) store.update(userId, token, {

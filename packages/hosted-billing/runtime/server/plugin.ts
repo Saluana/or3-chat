@@ -15,6 +15,10 @@ import { AccountStorageQuota } from './quota';
 import { registerStorageGatewayDecorator } from '~~/server/storage/gateway/registry';
 import { registerCloudAccessPolicy } from '~~/server/cloud/access';
 import { ensureTrial } from './trial';
+import { useRuntimeConfig } from '#imports';
+import { installGateway } from '~~/server/remote-access/websocket';
+import { RemoteDirectory } from '~~/server/remote-access/directory';
+import { installRemoteDirectory } from '~~/server/remote-access/runtime';
 import { pauseActive } from './entitlement';
 import { requireStorageWorkspaceAccess } from '~~/server/utils/storage/workspace-access';
 import type { CloudAccess } from '~~/shared/cloud/access';
@@ -27,6 +31,22 @@ export default defineNitroPlugin(app => {
     const quota = new AccountStorageQuota(config.syncDatabasePath, store);
     const service = new BillingService(store, new Stripe(config.secretKey, { timeout: 15_000, maxNetworkRetries: 1 }), config, userId => quota.usedBytes(userId));
     const uninstall = installBillingService(service);
+    const configRuntime = useRuntimeConfig();
+    const remoteOrigin = String(configRuntime.public.remoteAccessOrigin ?? '');
+    if (remoteOrigin && (remoteOrigin !== config.baseUrl || !remoteOrigin.startsWith('https://') || new URL(remoteOrigin).port)) {
+        throw new Error('Set the remote access origin to the billing HTTPS origin without a port or trailing slash.');
+    }
+    const remote = remoteOrigin ? new RemoteDirectory(
+        store.db, remoteOrigin,
+        import.meta._websocket === true && process.env.OR3_REMOTE_ACCESS_SHARED_STAGING === 'true',
+        (userId, now) => store.remotePlanEnd(userId, now),
+    ) : undefined;
+    const releaseDirectory = remote && installRemoteDirectory(remote);
+    if (remote?.shared) installGateway(app, remote, configRuntime.security.proxy);
+    else if (import.meta._websocket) {
+        // A staging artifact with its runtime gate off must reject upgrades.
+        app.h3App.websocket.hooks = { upgrade: () => new Response(null, { status: 404 }) };
+    }
     const identity = store.db.prepare("SELECT value FROM billing_private_settings WHERE name='trial_hash_key'").get() as { value: string };
     // Pin the exact Stripe authority too. Key rotation during a closure
     // requires operator review instead of treating a new account as empty.
@@ -99,6 +119,7 @@ export default defineNitroPlugin(app => {
         undecorate();
         quota.close();
         unregister();
+        if (releaseDirectory) releaseDirectory();
         uninstall();
         uninstallQuota();
         store.close();

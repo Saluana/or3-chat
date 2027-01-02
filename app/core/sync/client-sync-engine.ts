@@ -1,4 +1,6 @@
 import { isHistoryProtocolBoundary, protocolPauseId } from './history-incarnation';
+import { isRemoteAccess } from '~/utils/remote-access';
+import { remoteSyncTables } from '~~/shared/remote-access/workspace';
 import { retryLiveQuery } from '~/utils/db/live-query-retry';
 /**
  * Sync Engine Plugin
@@ -179,7 +181,10 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
             // one; this watch only starts the database rebind sooner.
             if (generation === lifecycleGeneration) console.warn('[sync-engine] History watch failed:', error);
         } });
-        const subscriptionManager = createSubscriptionManager(db, provider, scope, { snapshotAuthorization });
+        const subscriptionManager = createSubscriptionManager(db, provider, scope, {
+            snapshotAuthorization,
+            ...(isRemoteAccess() && { tables: [...remoteSyncTables] }),
+        });
         const cancel = () => subscriptionManager.stop();
         cancelStartup = cancel;
         let stopSubscription = cancel;

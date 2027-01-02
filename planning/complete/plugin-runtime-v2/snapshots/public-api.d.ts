@@ -3539,10 +3539,9 @@ export declare function tryGetHooks(): TypedHookEngine | null;
 export declare function useHooks(): TypedHookEngine;
 
 // ---- app/utils/chat/tool-registry.ts ----
-import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
+import type { ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
 import { isChatToolSelected, type LegacyToolHandler, type ContextualToolHandler, type ToolHandler, type ExtendedToolDefinition, type TypedToolDefinition, type RegisteredTool, type ToolAvailabilityContext, type ToolRegistryState } from './tool-registry-store';
 export { isChatToolSelected, type LegacyToolHandler, type ContextualToolHandler, type ToolHandler, type ExtendedToolDefinition, type TypedToolDefinition, type RegisteredTool, type ToolAvailabilityContext, type ToolRegistryState, };
-import type { ChatToolPreferences } from './tool-preferences';
 import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-tool-policy';
 export interface RegisterOptions {
     widgetRevision?: string;
@@ -3581,7 +3580,7 @@ export declare function useToolRegistry(): {
     ownerOf: (name: string) => string | undefined;
     setEnabled: (name: string, enabled: boolean) => void;
     hydrate: (states: Record<string, boolean>) => void;
-    getEnabledDefinitions: (context?: ToolAvailabilityContext, preferences?: ChatToolPreferences) => ToolDefinition[];
+    getEnabledDefinitions: (context?: ToolAvailabilityContext, preferences?: import("./tool-preferences").ChatToolPreferences) => import("./types").ToolDefinition[];
     executeTool: (toolName: string, argumentsJson: string, context?: ToolExecutionContext, admission?: ToolExecutionAdmission) => Promise<{
         result: string | null;
         toolName: string;

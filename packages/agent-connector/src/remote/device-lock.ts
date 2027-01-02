@@ -79,8 +79,8 @@ export class DeviceLock {
         if (this.#sends.delete(deviceId)) this.#changed(deviceId);
     }
     /** For one connection. Its challenges and approvals are worth nothing on another one. */
-    challenges(deviceId: string, askUpgrade: AskUpgrade) {
-        return new Challenges(this.#store, this, deviceId, this.#ticks, () => this.#changed(deviceId), this.#askMac, askUpgrade);
+    challenges(deviceId: string, askUpgrade: AskUpgrade, passkeyName?: string) {
+        return new Challenges(this.#store, this, deviceId, this.#ticks, () => this.#changed(deviceId), this.#askMac, askUpgrade, passkeyName);
     }
 }
 
@@ -99,7 +99,9 @@ export class Challenges {
     #asking = false;
     #open = new Map<string, Open>();
     #approved = new Map<string, { request: string; endsAt: number }>();
-    constructor(store: JournalStore, lock: DeviceLock, deviceId: string, ticks: () => number, changed: () => void, askMac: AskMac, askUpgrade: AskUpgrade) {
+    #passkeyName?: string;
+    constructor(store: JournalStore, lock: DeviceLock, deviceId: string, ticks: () => number, changed: () => void, askMac: AskMac, askUpgrade: AskUpgrade, passkeyName?: string) {
+        this.#passkeyName = passkeyName;
         this.#askUpgrade = askUpgrade;
         this.#askMac = askMac;
         this.#store = store;
@@ -133,8 +135,9 @@ export class Challenges {
         if (purpose === 'setup') {
             const { generateRegistrationOptions } = await import('@simplewebauthn/server');
             const { hostName } = this.#store.getHostState();
+            const userName = this.#passkeyName ?? `Agents on ${hostName}`;
             return generateRegistrationOptions({
-                ...common, rpName: 'OR3', userName: `Agents on ${hostName}`, userDisplayName: `Agents on ${hostName}`, attestationType: 'none',
+                ...common, rpName: 'OR3', userName, userDisplayName: userName, attestationType: 'none',
                 authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
             });
         }

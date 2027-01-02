@@ -19,6 +19,8 @@ test-kit       stand-ins and the provider test set
 
 ## The four layers
 
+Mac workspace links reuse the iroh carrier, with mandatory directory admission and a separate secure channel identifier (`workspace-iroh`). The browser pins the approved host key and scopes saved links to the signed-in owner. On every connect the Mac redeems a single-use cloud session grant sent inside the secure channel before pairing or unlocking. Shared members use `workspace-wss` over an outbound gateway pair. Neither channel accepts agent sessions. The only serialized iroh route remains `iroh`.
+
 | Layer | Owns | Interface |
 | --- | --- | --- |
 | 1 Provider | Carries encrypted messages. Knows nothing else | `DeviceProvider`, `HostProvider`, `MessagePipe` |

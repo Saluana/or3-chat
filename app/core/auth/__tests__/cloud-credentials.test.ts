@@ -58,6 +58,40 @@ it('shares the callback status read when Nuxt mounts after the callback page', a
     }
 });
 
+it('refreshes only OpenRouter metadata after the Mac reconnects with a completed save', async () => {
+    vi.stubGlobal('defineNuxtPlugin', (setup: unknown) => setup);
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: true, authProvider: 'mac-remote', openRouter: {} } }));
+    vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+    const plugin = (await import('~/plugins/12.openrouter-connection.client')).default;
+    const hooks: Record<string, () => void> = {};
+    const scope = effectScope();
+    const listeners = vi.spyOn(window, 'addEventListener').mockImplementation(() => {});
+    const visible = vi.spyOn(document, 'addEventListener').mockImplementation(() => {});
+    fixture.rows = [];
+    try {
+        plugin({
+            hook: (name: string, callback: () => void) => { hooks[name] = callback; return () => {}; },
+            vueApp: { onUnmount: (callback: () => void) => { hooks.unmount = callback; } },
+        } as never);
+        scope.run(hooks['app:mounted']!);
+        const { connectionStatus } = auth.useUserApiKey();
+        await vi.waitFor(() => expect(connectionStatus.value).toBe('disconnected'));
+        // The Mac stored a key but its response was lost. The browser stayed online.
+        fixture.status = { connected: true, persisted: true };
+        const onReconnect = listeners.mock.calls.find(([name]) => String(name) === 'or3:remote-workspace-reconnected')?.[1];
+        expect(onReconnect).toBeTypeOf('function');
+        if (typeof onReconnect === 'function') Reflect.apply(onReconnect, window, [new Event('or3:remote-workspace-reconnected')]);
+        await vi.waitFor(() => expect(connectionStatus.value).toBe('connected'));
+        expect(fixture.requests).toEqual([{ operation: 'status' }, { operation: 'status' }]);
+    } finally {
+        hooks.unmount?.();
+        scope.stop();
+        listeners.mockRestore();
+        visible.mockRestore();
+        vi.unstubAllGlobals();
+    }
+});
+
 it('does not reuse a pending status read after clearing the same account', async () => {
     fixture.status = { connected: true, persisted: true };
     const stale = expect(auth.refreshOpenRouterConnection()).rejects.toThrow('account changed');

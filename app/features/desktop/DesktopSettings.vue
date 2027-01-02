@@ -7,6 +7,8 @@ import { refocus } from '~/components/agents/link/refocus';
 import { useIcon } from '~/composables/useIcon';
 import { desktopBridge, screenRoute } from './shell';
 import { useServer } from './useServer';
+import { useRemoteServer } from './useRemoteServer';
+import DesktopRemoteAccess from './DesktopRemoteAccess.vue';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 
 const emit = defineEmits<{ forgotten: [] }>();
@@ -19,12 +21,35 @@ const server = useServer();
 const { host, inUse, doing, problem, status } = server;
 const managed = computed(() => inUse.value && status.value?.managedLocal && !!bridge?.manageLocalServer);
 const running = computed(() => !status.value?.localStopped && !status.value?.problem);
+const remote = useRemoteServer(computed(() => !!managed.value && running.value));
+const { open: remoteOpen, supported: remoteSupported, summary: remoteSummary, ready: remoteReady,
+    pending: remotePending } = remote;
 const copyIcon = useIcon('ui.copy');
 const checkIcon = useIcon('ui.check');
 const externalIcon = useIcon('ui.open-external');
-const copied = ref(false);
+const copied = ref<'local' | 'remote'>();
+const copyFailure = ref('');
+const remoteCopied = computed(() => copied.value === 'remote');
+const localCopied = computed(() => copied.value === 'local');
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => clearTimeout(copyTimer));
+function clearCopy() {
+    clearTimeout(copyTimer);
+    copied.value = undefined;
+    copyFailure.value = '';
+    remote.clearCopyFailure();
+}
+function confirmCopy(address: 'local' | 'remote') {
+    copied.value = address;
+    copyTimer = setTimeout(clearCopy, 2000);
+}
+async function copyRemote() {
+    if (busy.value) return;
+    clearCopy();
+    const next = await remote.act('copy');
+    if (next && !next.problem && remoteReady.value) confirmCopy('remote');
+}
+onBeforeUnmount(clearCopy);
+watch(remoteSupported, clearCopy);
 const disclosureIcon = useIcon('ui.chevron.right');
 const expanded = ref(false);
 function collapse(event: KeyboardEvent) {
@@ -45,31 +70,29 @@ const localActions = [
 const visibleActions = computed(() => running.value ? localActions
     : localActions.filter(item => item.action === 'backup' || item.action === 'restore'));
 const pending = ref<LocalServerAction>();
-const busy = computed(() => !!pending.value || !!doing.value);
+const busy = computed(() => !!pending.value || !!doing.value || !!remotePending.value);
 const notice = ref('');
 const failure = ref('');
 async function manage(action: LocalServerAction) {
     if (!managed.value || !bridge?.manageLocalServer || busy.value) return;
-    clearTimeout(copyTimer);
-    copied.value = false;
+    clearCopy();
     pending.value = action;
-    notice.value = failure.value = '';
+    const report = action === 'copy' ? copyFailure : failure;
+    if (action !== 'copy') notice.value = failure.value = '';
     try {
         const result = await bridge.manageLocalServer(action);
         if (result === 'cancelled') return;
-        if (result === 'rolled-back') failure.value = 'Restore failed. Your previous server data is back in place.';
-        else if (result === 'restore-restart') failure.value = 'Backup restored. Restart OR3 to finish opening your workspace.';
-        else if (result !== 'ok') failure.value = action === 'backup' ? 'Couldn’t save the backup. Choose a new filename and try again.'
+        if (result === 'rolled-back') report.value = 'Restore failed. Your previous server data is back in place.';
+        else if (result === 'restore-restart') report.value = 'Backup restored. Restart OR3 to finish opening your workspace.';
+        else if (result !== 'ok') report.value = action === 'backup' ? 'Couldn’t save the backup. Choose a new filename and try again.'
             : action === 'restore' ? 'Couldn’t restore this backup. Check that it belongs to this installation.'
+            : action === 'copy' ? 'Couldn’t copy the local URL. Try again.'
             : 'Couldn’t complete that action. Try again.';
-        else if (action === 'copy') {
-            copied.value = true;
-            copyTimer = setTimeout(() => { copied.value = false; }, 2000);
-        }
+        else if (action === 'copy') confirmCopy('local');
         else if (action === 'backup') notice.value = 'Backup saved.';
         else if (action === 'restore') notice.value = 'Backup restored.';
     } catch {
-        failure.value = 'Couldn’t reach the Mac app. Try again.';
+        report.value = 'Couldn’t reach the Mac app. Try again.';
     } finally {
         if (action !== 'copy') await server.refresh();
         pending.value = undefined;
@@ -80,6 +103,11 @@ async function forget() {
     if (!inUse.value) emit('forgotten');
 }
 const section = ref<HTMLElement>();
+function backToActions() {
+    remote.close();
+    void refocus(section.value, '[data-remote-access]');
+}
+watch(remoteOpen, open => { if (open) void refocus(section.value, '[data-remote-back]'); });
 /** Sign in turns into Cancel, and then into what can be done with the server. */
 watch(doing, now => {
     if (now === 'signing-in') void refocus(section.value, '[data-cancel-sign-in]');
@@ -88,10 +116,22 @@ watch(doing, now => {
 const switchServer = () => router.push(screenRoute('server'));
 
 const requestingNotifications = ref(false);
+const shortcutProblem = ref(false);
+const shortcuts = [
+    { key: 'option-space', label: '⌥ Space' },
+    { key: 'control-shift-space', label: '⌃ ⇧ Space' },
+    { key: 'command-option-shift-a', label: '⌘ ⌥ ⇧ A' },
+] as const;
+function chooseShortcut(event: Event) {
+    const value = (event.target as HTMLSelectElement).value;
+    const next = shortcuts.find(item => item.key === value);
+    if (next) void apply({ quickChatKey: next.key });
+}
 let asked = 0;
 async function apply(change?: DesktopSettingsChange) {
     if (!bridge || requestingNotifications.value) return false;
     requestingNotifications.value = change?.agentNotifications === true;
+    if (change?.quickChat !== undefined || change?.quickChatKey) shortcutProblem.value = false;
     error.value = '';
     const mine = ++asked;
     const before = settings.value;
@@ -105,8 +145,8 @@ async function apply(change?: DesktopSettingsChange) {
         const restored = change && await bridge.settings().catch(() => before);
         if (asked === mine) {
             settings.value = restored;
-            error.value = change?.quickChat ? 'Couldn’t register ⌘⌥⇧A. Check whether another app uses it.'
-                : change?.agentNotifications ? 'Allow OR3 in System Settings → Notifications, then try again.'
+            if (change?.quickChat || change?.quickChatKey) shortcutProblem.value = true;
+            else error.value = change?.agentNotifications ? 'Allow OR3 in System Settings → Notifications, then try again.'
                 : change ? 'Couldn’t change that. Try again.' : 'Couldn’t read the settings.';
         }
         return false;
@@ -123,7 +163,8 @@ function chooseNotifications(event: Event) {
 const switches = computed(() => [
     { key: 'startAtLogin' as const, icon: 'ui.login' as const, label: 'Start OR3 when you log in' },
     ...(settings.value && settings.value.quickChat === undefined ? [] : [
-        { key: 'quickChat' as const, icon: 'sidebar.new_chat' as const, label: 'New agent chat from anywhere', hint: 'Press ⌘⌥⇧A in any app' },
+        { key: 'quickChat' as const, icon: 'sidebar.new_chat' as const, label: 'New agent chat from anywhere',
+            hint: settings.value?.quickChatKey ? undefined : 'Press ⌘⌥⇧A in any app' },
     ]),
     { key: 'keepAwake' as const, icon: 'shell.theme.light' as const, label: 'Stay awake while an agent works' },
     {
@@ -146,8 +187,12 @@ const switches = computed(() => [
             <UButton v-if="!settings" color="neutral" variant="link" class="px-1" @click="apply()">Try again</UButton>
         </p>
         <template v-if="settings || !error">
-            <section ref="section" class="dashboard-list-group" aria-label="Server" :aria-busy="busy">
-                <div class="dashboard-list">
+            <section ref="section" class="dashboard-list-group" :aria-label="remoteOpen ? 'Remote access' : 'Server'" :aria-busy="busy">
+                <DesktopRemoteAccess v-if="remoteOpen && remoteSupported" :remote="remote" :busy="busy"
+                    :local-copying="pending === 'copy'" :local-copied="localCopied" :remote-copied="remoteCopied"
+                    :local-copy-error="copyFailure"
+                    @back="backToActions" @copy-local="manage('copy')" @copy-remote="copyRemote" />
+                <div v-else class="dashboard-list">
                     <DashboardListRow static class="desktop-settings__server"
                         :icon-token="managed ? 'glyph.laptop' : inUse ? 'external-agent.server' : 'sidebar.user'"
                         :label="managed ? 'Local server' : inUse ? host : 'No account'"
@@ -156,9 +201,13 @@ const switches = computed(() => [
                             <div class="desktop-settings__actions">
                                 <UButton v-if="doing === 'signing-in'" color="neutral" variant="ghost" data-cancel-sign-in @click="server.cancel()">Cancel</UButton>
                                 <template v-else-if="inUse">
-                                    <UButton v-if="managed" color="neutral" variant="ghost" :icon="copied ? checkIcon : copyIcon"
-                                        data-local="copy" :disabled="busy" aria-label="Copy URL" @click="manage('copy')">
-                                        {{ copied ? 'Copied' : 'Copy URL' }}
+                                    <UButton v-if="managed && remoteReady" color="neutral" variant="ghost" :icon="remoteCopied ? checkIcon : copyIcon"
+                                        data-copy-remote :loading="remotePending === 'copy'" :disabled="busy" aria-label="Copy remote link" @click="copyRemote">
+                                        {{ remotePending === 'copy' ? 'Copying…' : remoteCopied ? 'Copied' : 'Copy remote link' }}
+                                    </UButton>
+                                    <UButton v-else-if="managed" color="neutral" variant="ghost" :icon="localCopied ? checkIcon : copyIcon"
+                                        data-local="copy" :loading="pending === 'copy'" :disabled="busy" aria-label="Copy URL" @click="manage('copy')">
+                                        {{ pending === 'copy' ? 'Copying…' : localCopied ? 'Copied' : 'Copy URL' }}
                                     </UButton>
                                     <UButton v-else color="neutral" variant="ghost" data-forget-server :disabled="busy" @click="forget">Remove</UButton>
                                     <UButton color="neutral" variant="outline" data-switch-server :disabled="busy" @click="switchServer">Switch server</UButton>
@@ -171,8 +220,10 @@ const switches = computed(() => [
                         </template>
                     </DashboardListRow>
                     <DashboardListRow v-if="managed && !running" icon-token="glyph.power" label="Start server" description="Start the server and reopen your workspace." data-local="start" :disabled="busy" @click="manage('start')">
-                        <template #trailing><span /></template>
+                        <template #trailing><span v-if="pending === 'start'" class="dashboard-list-value" role="status">Starting…</span></template>
                     </DashboardListRow>
+                    <DashboardListRow v-if="remoteSupported" data-remote-access icon-token="glyph.smartphone"
+                        label="Remote access" :description="remoteSummary" :disabled="busy" @click="remote.show" />
                     <DashboardListRow v-if="managed" icon-token="external-agent.server" label="Server and backups"
                         :description="expanded ? undefined : running ? 'Dashboard, credentials and maintenance' : 'Back up, restore or remove this server'"
                         @keydown.esc="collapse"
@@ -200,17 +251,27 @@ const switches = computed(() => [
                         </DashboardListRow>
                     </div>
                 </div>
-                <span class="sr-only" role="status">{{ copied ? 'Server address copied.' : '' }}</span>
+                <span class="sr-only" role="status">{{ remoteCopied ? 'Remote link copied.' : localCopied ? 'Server address copied.' : '' }}</span>
                 <p v-if="doing === 'signing-in'" class="dashboard-list-footnote" role="status">Continue in your browser.</p>
-                <p v-if="problem || failure" role="alert" class="dashboard-list-footnote text-error">{{ problem || failure }}</p>
-                <p v-else-if="notice" class="dashboard-list-footnote" role="status">{{ notice }}</p>
+                <p v-if="!remoteOpen && (problem || copyFailure || failure)" role="alert" class="dashboard-list-footnote text-error">{{ problem || copyFailure || failure }}</p>
+                <p v-else-if="!remoteOpen && notice" class="dashboard-list-footnote" role="status">{{ notice }}</p>
             </section>
 
-            <section class="dashboard-list-group" :aria-labelledby="`${ids}-preferences`">
+            <section v-if="!remoteOpen" class="dashboard-list-group" :aria-labelledby="`${ids}-preferences`">
                 <h3 class="dashboard-list-heading" :id="`${ids}-preferences`">Preferences</h3>
                 <div class="dashboard-list">
                     <DashboardListRow v-for="item in switches" :key="item.key" static :icon-token="item.icon"
                         :label="item.label" :description="'hint' in item ? item.hint : undefined">
+                        <template v-if="item.key === 'quickChat'">
+                            <select v-if="settings?.quickChatKey" aria-label="New agent chat shortcut"
+                                class="relative z-10 w-fit max-w-full cursor-pointer self-start bg-transparent text-sm text-muted"
+                                :value="settings.quickChatKey" :disabled="requestingNotifications" @change="chooseShortcut">
+                                <option v-for="itemKey in shortcuts" :key="itemKey.key" :value="itemKey.key">{{ itemKey.label }}</option>
+                            </select>
+                            <span v-if="shortcutProblem || settings?.quickChatUnavailable" class="text-sm text-error" role="alert">
+                                That shortcut is unavailable. Choose another or free it in the other app.
+                            </span>
+                        </template>
                         <template #trailing>
                             <label :for="`${ids}-${item.key}-switch`" class="absolute inset-0 cursor-pointer">
                                 <span class="sr-only">{{ item.label }}</span>

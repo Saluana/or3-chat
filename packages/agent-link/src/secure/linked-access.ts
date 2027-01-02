@@ -12,6 +12,10 @@ import { connectBytes, proofBytes, statedGenerations } from './proof.ts';
 
 export interface LinkedAccessOptions {
     provider: DeviceProvider;
+    /** The remote workspace directory pins this installation's public key. */
+    expectedHostKey?: string;
+    /** A single-use directory grant for this connection, only sent over a pinned secure channel. */
+    workspaceGrant?(): string | undefined;
     store?: DeviceStore;
     /** This page's own address. Passkeys made while linked only ever work here. */
     origin?: string;
@@ -21,13 +25,28 @@ export interface LinkedAccessOptions {
     now?: () => number;
 }
 
-export function createLinkedAccess({ provider, store = browserStore(), origin = (globalThis as { location?: Location }).location?.origin as string, account = () => undefined, now = Date.now }: LinkedAccessOptions): LinkedAccess {
+export function createLinkedAccess({ provider, expectedHostKey, workspaceGrant, store = browserStore(), origin = (globalThis as { location?: Location }).location?.origin as string, account = () => undefined, now = Date.now }: LinkedAccessOptions): LinkedAccess {
     /** How far this device's clock is behind the host's. The host says its time in every handshake. */
     let behind = 0;
 
+    function trusted(hostKey: Uint8Array) {
+        if (provider.id === 'workspace-iroh' && (!expectedHostKey || !account())) return false;
+        return expectedHostKey === undefined || expectedHostKey === toBase64Url(hostKey);
+    }
+
+    async function authorize(pipe: MessagePipe) {
+        if (provider.id !== 'workspace-iroh') return;
+        const grant = workspaceGrant?.();
+        if (!grant || !/^[\w-]{43}$/.test(grant)) {
+            pipe.close();
+            throw new LinkError('removed');
+        }
+        await pipe.send(new TextEncoder().encode(grant));
+    }
+
     async function own(link: SavedLink) {
         const stored = await store.get('link');
-        if (!stored || stored.link.deviceId !== link.deviceId || !belongsTo(stored, account())) throw new LinkError('removed');
+        if (!stored || !trusted(stored.hostKey) || stored.link.deviceId !== link.deviceId || !belongsTo(stored, account())) throw new LinkError('removed');
         return stored;
     }
 
@@ -45,6 +64,8 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
                 key.privateKey.fill(0);
             }
             pipe = line.pipe;
+            if (!trusted(line.hostKey)) return { allowed: false, reason: 'code_mismatch' };
+            await authorize(pipe);
             const send = (message: LinkFromDevice) => pipe!.send(encodeLinkMessage(message));
             let reader = pipe.messages[Symbol.asyncIterator]();
             const stopped = new Promise<never>((_resolve, reject) => {
@@ -102,6 +123,7 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
                             account() !== asker) throw new LinkError('removed');
                         reader = pipe.messages[Symbol.asyncIterator]();
                         try {
+                            await authorize(pipe);
                             await send({ type: 'link.resume', offerId: offer.offerId, handshake: toBase64Url(line.hash) });
                             break;
                         } catch {
@@ -166,6 +188,7 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
                     provider: provider.id, key, signal, hostKey: stored.hostKey, sign: (hash) => signWith(stored.keys, connectBytes(hash)),
                 });
                 behind = line.hostNow - now();
+                await authorize(line.pipe);
                 return line.pipe;
             } finally {
                 key.privateKey.fill(0);

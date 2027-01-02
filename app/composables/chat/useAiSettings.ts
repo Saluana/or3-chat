@@ -203,16 +203,17 @@ export function sanitizeAiSettings(
     };
 }
 
-// This is a default for the app's own window only. Never sync it as a user's choice.
-function managedAgentDefault(input: unknown) {
-    if (typeof window === 'undefined' || location.protocol !== 'https:' || location.hostname !== '127.0.0.1') return false;
-    if (input !== undefined && (!isObj(input) || 'experimentalAgents' in input)) return false;
-    const mac = findThisMac(window);
-    return mac?.managedLocal === true && typeof mac.openPipe === 'function';
+// Leave the choice unset in sync. Otherwise editing an unrelated preference
+// in a browser writes its own default (off) into the Mac's workspace.
+function usesAgentDefault(input: unknown) {
+    return input === undefined || (isObj(input) && !('experimentalAgents' in input));
 }
 
 function forWindow(settings: AiSettingsV1, useDefault: boolean): AiSettingsV1 {
-    return useDefault ? { ...settings, experimentalAgents: true } : settings;
+    if (!useDefault || typeof window === 'undefined' || location.protocol !== 'https:' || location.hostname !== '127.0.0.1') return settings;
+    const mac = findThisMac(window);
+    return mac?.managedLocal === true && typeof mac.openPipe === 'function'
+        ? { ...settings, experimentalAgents: true } : settings;
 }
 
 let stopWorkspace: (() => void) | undefined;
@@ -256,7 +257,7 @@ async function loadSettings(): Promise<void> {
                     }
                     catch { /* Invalid legacy data cannot supply preferences. */ }
                     if (next) {
-                        const stored = managedAgentDefault(raw) ? { ...next, experimentalAgents: undefined } : next;
+                        const stored = usesAgentDefault(raw) ? { ...next, experimentalAgents: undefined } : next;
                         await setKvByName(AI_SETTINGS_KV_KEY, JSON.stringify(stored), targetDb, { isValid: current, ifClock: null });
                         // Keep the only durable copy on write failure, navigation,
                         // or when another tab changed the legacy value meanwhile.
@@ -265,7 +266,7 @@ async function loadSettings(): Promise<void> {
                 }
             }
             if (!current()) return;
-            const loaded = forWindow(next ?? DEFAULT_AI_SETTINGS, managedAgentDefault(raw));
+            const loaded = forWindow(next ?? DEFAULT_AI_SETTINGS, usesAgentDefault(raw));
             // Missing-row retries must not invalidate context preview when the
             // effective preferences are unchanged (otherwise it reloads forever).
             // Compare the nested tool overrides against their raw default, not Vue's proxy.
@@ -345,7 +346,7 @@ function persistSettings(patch: Partial<AiSettingsV1> | null, toolChanges?: Reco
         }
         const next = patch === null ? { ...DEFAULT_AI_SETTINGS } : sanitizeAiSettings({ ...base, ...patch });
         if (toolChanges) next.defaultToolOverrides = { ...base.defaultToolOverrides, ...sanitizeToolOverrides(toolChanges) };
-        const useDefault = patch?.experimentalAgents === undefined && managedAgentDefault(patch === null ? undefined : raw);
+        const useDefault = patch?.experimentalAgents === undefined && usesAgentDefault(patch === null ? undefined : raw);
         const stored = useDefault ? { ...next, experimentalAgents: undefined } : next;
         await setKvByName(AI_SETTINGS_KV_KEY, JSON.stringify(stored), targetDb,
             { isValid: current, ifClock: existing?.clock ?? null });

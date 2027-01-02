@@ -8,6 +8,7 @@ export interface OpenRouterPkceAttempt {
     state: string;
     method: 'S256' | 'plain';
     consumed?: boolean;
+    remote?: { owner: string; expires: number; member?: boolean };
     callback?: { code: string; state: string };
 }
 
@@ -24,6 +25,8 @@ function readAttempt(storage: Storage): OpenRouterPkceAttempt | null {
             const callback = record.callback;
             return { version: 1, verifier: record.verifier, state: record.state, method: record.method,
                 consumed: record.consumed === true,
+                ...(record.remote && typeof record.remote.owner === 'string' && Number.isFinite(record.remote.expires)
+                    ? { remote: record.remote } : {}),
                 ...(callback && typeof callback.code === 'string' && callback.code && callback.state === record.state
                     ? { callback: { code: callback.code, state: callback.state } } : {}),
             };

@@ -1,15 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearWorkspaceChatLimitsCache, invalidateWorkspaceChatLimits, resolveWorkspaceChatLimits } from '../workspace-chat-limits';
+import { clearWorkspaceChatLimitsCache, invalidateWorkspaceChatLimits, loadWorkspaceChatLimits, resolveWorkspaceChatLimits } from '../workspace-chat-limits';
+import * as remote from '~/utils/remote-access';
 import { evictWorkspaceDb, setActiveWorkspaceDb } from '~/db/client';
 
 const limits = { toolIterations: 4, generatedImages: 2 };
 
 afterEach(() => {
     clearWorkspaceChatLimitsCache();
+    vi.restoreAllMocks();
     vi.useRealTimers();
 });
 
 describe('workspace chat limits', () => {
+    it('loads remote send limits through the paired Mac and surfaces a denied workspace', async () => {
+        vi.spyOn(remote, 'isRemoteAccess').mockReturnValue(true);
+        const request = vi.spyOn(remote, 'workspaceFetch')
+            .mockResolvedValueOnce(Response.json(limits))
+            .mockResolvedValueOnce(new Response(null, { status: 403 }));
+        await expect(loadWorkspaceChatLimits('mac/a')).resolves.toEqual(limits);
+        expect(request).toHaveBeenCalledWith('/api/chat/limits?workspaceId=mac%2Fa', { signal: expect.anything() });
+        await expect(loadWorkspaceChatLimits('mac/b')).rejects.toMatchObject({ response: { status: 403 } });
+    });
+
     it('reuses fresh limits instead of adding a lookup to every send', async () => {
         const load = vi.fn(async () => limits);
         expect(await resolveWorkspaceChatLimits('ws-1', load)).toEqual(limits);

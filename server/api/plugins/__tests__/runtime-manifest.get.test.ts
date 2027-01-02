@@ -381,6 +381,14 @@ describe('GET /api/plugins/runtime-manifest', () => {
         ]);
         getEnabledPluginsMock.mockResolvedValue(['host-plugin']);
 
+        const remote = makeEvent({ scope: 'enabled' });
+        remote.context.remoteWorkspace = true;
+        expect((await handler(remote)).runtime['host-plugin']).toMatchObject({
+            descriptorStatus: 'blocked', blockCode: 'package-policy-denied',
+        });
+        remote.context.remoteTrustedPlugins = true;
+        expect((await handler(remote)).runtime['host-plugin']?.descriptorStatus).toBe('ready');
+
         const result = await handler(makeEvent());
         expect(result.runtime['host-plugin']).toMatchObject({
             descriptorStatus: 'ready',

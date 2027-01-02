@@ -1,0 +1,54 @@
+# Private staging only. Tailscale forwards HTTPS to the loopback listener.
+# The apex, www, mail and all non-staging names stay on their existing origins.
+{
+    admin off
+    auto_https disable_redirects
+    servers {
+        protocols h1 h2
+    }
+}
+
+(app_backend) {
+    reverse_proxy app:3000 {
+        header_up Host {host}
+        header_up X-Forwarded-Host {host}
+        header_up X-Forwarded-Proto https
+        header_up X-Forwarded-For {remote_host}
+        header_up -Forwarded
+    }
+}
+
+(tenant) {
+    header Strict-Transport-Security "max-age=86400"
+    @normal not path /or3/portable-frame
+    header @normal X-Frame-Options DENY
+    @unsupported {
+        header Upgrade *
+        not path /remote-access/guest
+    }
+    respond @unsupported 404
+    import app_backend
+}
+
+https://staging.or3.chat:8444 {
+    bind 127.0.0.1
+    tls /etc/or3-stage-tls/fullchain.pem /etc/or3-stage-tls/privkey.pem
+    @unsupported {
+        header Upgrade *
+        not path /remote-access/control /remote-access/data
+    }
+    respond @unsupported 404
+    import app_backend
+}
+
+https://relay.staging.or3.chat:8444 {
+    bind 127.0.0.1
+    tls /etc/or3-stage-tls/remote-fullchain.pem /etc/or3-stage-tls/remote-privkey.pem
+    reverse_proxy agent-relay:8082
+}
+
+https://*.staging.or3.net:8444 {
+    bind 127.0.0.1
+    tls /etc/or3-net-tls/fullchain.pem /etc/or3-net-tls/privkey.pem
+    import tenant
+}

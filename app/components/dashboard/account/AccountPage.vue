@@ -26,7 +26,14 @@
                     <p v-if="name && email && name !== email" class="text-muted"><bdi>{{ email }}</bdi></p>
                 </div>
             </div>
-            <div v-if="billing || backup" class="dashboard-list">
+            <div v-if="billing || backup || canManageMac" class="dashboard-list">
+                <DashboardListRow
+                    v-if="canManageMac"
+                    icon-token="glyph.laptop"
+                    label="Remote access"
+                    description="Manage your Mac and its web address"
+                    @click="manageMac"
+                />
                 <DashboardListRow
                     v-if="billing"
                     id="dashboard-account-billing-row"
@@ -72,6 +79,10 @@ import DashboardListRow from '../DashboardListRow.vue';
 import AccountDeletion from './AccountDeletion.vue';
 
 const config = useRuntimeConfig().public;
+const canManageMac = !!config.remoteAccessOrigin && config.authProvider !== 'mac-remote';
+function manageMac() {
+    if (location.origin === config.remoteAccessOrigin) location.assign('/remote-access/manage');
+}
 const session = useSessionContext();
 const offline = useOfflineWorkspace();
 const { notifyOtherTabsAuthSessionChanged } = useWorkspaceManagerSession(session);
@@ -125,7 +136,7 @@ watch(step, current => {
 watch(accountId, async (id, _previous, onCleanup) => {
     step.value = null;
     available.value = false;
-    if (!id || typeof window === 'undefined') return;
+    if (!id || config.authProvider === 'mac-remote' || typeof window === 'undefined') return;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
     try {

@@ -18,5 +18,5 @@ export default defineEventHandler(async event => {
     if (!await checkRateLimit(`openai-credentials:${session.user.id}`, { max: 30, window: 60 })) {
         setResponseHeader(event, 'Retry-After', 60); throw createError({ statusCode: 429 });
     }
-    return openAiCredentialOperation(session, await readLimitedJsonBody(event, 2048));
+    return openAiCredentialOperation(session, await readLimitedJsonBody(event, 2048), event.context.remoteWorkspace === true);
 });

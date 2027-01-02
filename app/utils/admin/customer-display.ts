@@ -44,6 +44,8 @@ export const actionLabels: Record<string, string> = {
     revoke_grant: 'Complimentary access revoked',
     extend_trial: 'Trial extended',
     storage_bonus: 'Additional storage set',
+    pause_remote: 'Mac remote access suspended',
+    resume_remote: 'Mac remote access restored',
     pause_account: 'Hosted access paused',
     resume_account: 'Hosted access resumed',
 };

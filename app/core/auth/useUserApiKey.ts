@@ -1,3 +1,4 @@
+import { workspaceFetch } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { err } from '~/utils/errors';
 /** Cloud exposes connection metadata; static deployments retain device-local BYOK. */
@@ -18,16 +19,16 @@ const cleanedOwners = new Set<string>();
 const cloudMode = () => useRuntimeConfig().public.ssrAuthEnabled === true;
 let pendingConnection: { owner: string; generation: number; promise: Promise<void> } | null = null;
 
-async function credentialRequest(operation: string, key?: string) {
+async function credentialRequest(operation: string, key?: string, exchange?: { code: string; verifier: string }) {
     const owner = currentKeyOwner();
     if (owner === 'guest' || owner === 'local') throw new Error('Sign in to connect OpenRouter.');
     // A mutation fences status reads both before it starts and while it runs.
     const generation = operation === 'status' ? kvHydrationGeneration : ++kvHydrationGeneration;
-    const response = await fetch('/api/openrouter/credentials', {
+    const response = await workspaceFetch('/api/openrouter/credentials', {
         ...(operation === 'status' ? { signal: AbortSignal.timeout(15_000) } : {}),
         method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'x-or3-account': owner },
-        body: JSON.stringify({ operation, ...(key === undefined ? {} : { key }) }),
+        body: JSON.stringify({ operation, ...(key === undefined ? {} : { key }), ...exchange }),
     });
     if (!response.ok) throw new Error(response.status === 409 ? 'The server connection changed. Refresh and try again.' : 'OpenRouter credential storage is unavailable. Try again or contact the administrator.');
     const result = await response.json() as { connected?: unknown; persisted?: unknown; available?: unknown };
@@ -190,6 +191,15 @@ export function isValidOpenRouterKeyFormat(key: string): boolean {
         trimmed.startsWith(OPENROUTER_KEY_PREFIX) &&
         trimmed.length > OPENROUTER_KEY_PREFIX.length + 8
     );
+}
+
+export async function finishRemoteOpenRouter(owner: string, code: string, verifier: string) {
+    if (owner !== currentKeyOwner() || useRuntimeConfig().public.authProvider !== 'mac-remote')
+        throw new Error('The signed-in account changed.');
+    const result = await credentialRequest('exchange', undefined, { code, verifier });
+    if (!result.connected || !result.persisted) throw new Error('Connection not confirmed');
+    await discardLegacyKeys(owner);
+    window.dispatchEvent(new CustomEvent('openrouter:connected'));
 }
 
 /** Save in the account vault on Cloud, or device-local KV on static deployments. */

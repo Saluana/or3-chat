@@ -47,6 +47,9 @@ typedef void (^TrustAnswer)(NSURLSessionAuthChallengeDisposition, NSURLCredentia
 @property(readonly) NSString *origin;
 @property(readonly) NSString *status;
 @property(readonly) BOOL manualSignIn;
+@property(readonly) NSString *remoteDirectory;
+- (void)remote:(NSString *)action device:(NSString *)device then:(void (^)(NSDictionary *))then;
+- (BOOL)resetRemote;
 @property(copy) dispatch_block_t lost;
 - (void)startCreating:(BOOL)create resume:(BOOL)resume then:(void (^)(NSDictionary *))then;
 - (void)access:(NSString *)action window:(NSWindow *)window then:(void (^)(BOOL))then;

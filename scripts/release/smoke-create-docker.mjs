@@ -225,6 +225,7 @@ async function verifyAdminDashboard() {
     const signIn = await fetch(new URL('/api/admin/auth/login', baseUrl), {
         method: 'POST',
         headers: {
+            'x-or3-admin-intent': 'admin',
             accept: 'application/json',
             'content-type': 'application/json',
             origin: baseUrl,

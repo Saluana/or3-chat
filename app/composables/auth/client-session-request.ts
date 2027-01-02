@@ -1,3 +1,4 @@
+import { isRemoteAccess, remoteRequest } from '~/utils/remote-access';
 import { $fetch } from 'ofetch';
 import { normalizeError } from '~~/shared/errors';
 import type { SessionPayload } from './useSessionContext';
@@ -26,6 +27,11 @@ export async function fetchClientSession(
     bootSession?: SessionPayload | null,
     signal?: AbortSignal
 ): Promise<SessionPayload> {
+    if (isRemoteAccess()) {
+        const response = await remoteRequest('session.read', {}, signal);
+        if (!response.ok) throw Object.assign(new Error('The Mac session is unavailable.'), { status: response.status });
+        return await response.json() as SessionPayload;
+    }
     const fetchSession = async () => {
         signal?.throwIfAborted();
         if (backoff && Date.now() < backoff.until) throw backoff.error;

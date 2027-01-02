@@ -88,6 +88,9 @@ export default defineEventHandler(async (event) => {
             statusMessage: 'The selected plugin package is unreadable.',
         });
     }
+    if (manifest.trust === 'trusted-host' && event.context.remoteWorkspace === true && event.context.remoteTrustedPlugins !== true) {
+        throw createError({ statusCode: 403, statusMessage: 'Trusted plugins are unavailable for this connection.' });
+    }
     const runtimeRefusal = checkPluginRuntimePolicy({
         workspaceId,
         packageDigest: selected.digest,

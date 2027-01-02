@@ -72,9 +72,9 @@ Off by default (`workspaceAgents`) until somebody outside the project has review
 When it is on, the page is a linked device like any other. It uses the same handshake, signed sends, allow-list and limits. What differs:
 
 - **The pipe** goes through the shell and the connector's private socket instead of a relay. The shell takes messages only from the top frame at exactly the chosen address, and it tells the connector that address. A page that claims another origin in the handshake is refused.
-- **Linking** has no code, because both ends are this Mac. macOS asks **Let example.com use the agents on this Mac?** A new yes for the same address replaces the one before it.
+- **Linking** has no code, because both ends are this Mac. The shell asks **Connect your local agents?** only when the foreground workspace matches the active, pinned server the app manages. For other servers, including manually entered loopback addresses, the prompt names the server. A new yes for the same address replaces the one before it.
 - **Unlocking and approving** ask macOS for Touch ID or the Mac's password. On a Mac without a password it is a plain dialog. An approval first shows the whole action. One longer than 3,000 characters has to be answered on the app's own screens.
-- The connector writes every word that is asked. A question appears only while that page is in front, one at a time, and three refusals in a row mean a minute of silence. A page can start a question but not answer it.
+- The connector and native shell supply the prompt text. A question appears only while that page is in front, one at a time, and three refusals in a row mean a minute of silence. A page can start a question but not answer it.
 
 Signing in uses `ASWebAuthenticationSession` with PKCE (S256) and a random state. The one-minute code works once, only at the address where the person agreed, and not after a new password if the sign-in provider reports one (`appSessionVersion`), and the page's own session is separate from the browser's.
 

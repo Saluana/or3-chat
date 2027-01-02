@@ -1,15 +1,16 @@
 <template>
-    <PlainCard :icon="state === 'ready' ? checkIcon : state === 'sending' ? loadingIcon : notWrong ? computerIcon : warningIcon" :busy="state === 'sending'">
-        <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
+    <PlainCard :busy="state === 'sending'">
+        <h1 v-if="state === 'ask'">{{ sentence }}</h1>
+        <p v-else role="status" class="font-medium text-lg leading-snug">{{ sentence }}</p>
         <template v-if="pairPage">
-            <img class="size-44" :src="pairPage.image" :alt="`QR code for ${pairPage.address}`" />
+            <img class="size-44 self-center" :src="pairPage.image" :alt="`QR code for ${pairPage.address}`" />
             <p class="text-sm text-balance">Scan with your phone and sign in with the same account. Or open the address below.</p>
         </template>
         <p v-if="state === 'ready'" data-address class="text-lg font-medium leading-7 break-all select-all">{{ address }}</p>
         <p v-if="state === 'ask'" class="text-sm leading-5 text-balance text-[var(--md-on-surface-variant)]">
             Go on only if you just chose Link your device on your own computer.
         </p>
-        <UButton v-if="action" block size="touch" :color="state === 'ask' ? 'primary' : 'neutral'"
+        <UButton v-if="action" class="access-action" block size="touch" :color="state === 'ask' ? 'primary' : 'neutral'"
             :variant="state === 'ask' ? 'solid' : 'outline'" @click="action.run">
             {{ action.label }}
         </UButton>
@@ -45,14 +46,8 @@ const SENTENCES = {
 } as const;
 type State = keyof typeof SENTENCES;
 
-const checkIcon = useIcon('ui.check');
-const computerIcon = 'pixelarticons:device-laptop';
-const loadingIcon = useIcon('ui.loading');
-const warningIcon = useIcon('ui.warning');
 const config = useRuntimeConfig();
 const state = ref<State>('sending');
-/** Something to do, rather than something that went wrong. */
-const notWrong = computed(() => state.value === 'ask' || state.value === 'missing' || state.value === 'signedOut');
 const sentence = computed(() => SENTENCES[state.value]);
 /** This site, as someone would type it on their other device. Only shown in the browser, after mounting. */
 const pairPage = computed(() => state.value === 'ready' ? agentPairPage(window.location.origin) : undefined);

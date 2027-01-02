@@ -1,8 +1,9 @@
 import Database from 'better-sqlite3';
+import { reconcileMacBilling } from '../../../../server/remote-access/runtime';
 import { isAccountClosed } from '../../../../server/utils/account-deletion/registry';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { BillingInterval, BillingStatus, BillingSettings } from '../types';
-import { evaluateAccess, type SupportPause, type SupportState } from './entitlement';
+import { evaluateAccess, pauseActive, type SupportPause, type SupportState } from './entitlement';
 
 
 export interface BillingAccount {
@@ -54,7 +55,7 @@ export interface AdminActionRecord {
 
 /** Fields whose change alters an administrator's decision context. */
 const REVISIONED_FIELDS = ['subscription_id', 'subscription_status', 'paid_until', 'renewal_grace_until', 'cancel_at_period_end', 'review_required', 'matched_offer_id', 'matched_interval'] as const;
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 export const UNRECORDED_LEGACY_REVIEW = 'legacy-unrecorded';
 
 /** Concrete support commands. There is no arbitrary field patching. */
@@ -63,8 +64,8 @@ export type SupportCommand =
     | { kind: 'revoke_grant' }
     | { kind: 'extend_trial'; expiresAt: number }
     | { kind: 'storage_bonus'; bytes: number; expiresAt: number | null }
-    | { kind: 'pause_account' | 'pause_uploads' | 'pause_jobs'; expiresAt: number | null }
-    | { kind: 'resume_account' | 'resume_uploads' | 'resume_jobs' };
+    | { kind: 'pause_account' | 'pause_uploads' | 'pause_jobs' | 'pause_remote'; expiresAt: number | null }
+    | { kind: 'resume_account' | 'resume_uploads' | 'resume_jobs' | 'resume_remote' };
 
 export interface BillingOffer {
     monthlyPriceId: string | null;
@@ -216,6 +217,14 @@ export class BillingStore {
                 `);
             }
             this.migrateLegacyReviews();
+            if (version < 6) {
+                this.db.exec(`
+                    ALTER TABLE billing_support ADD COLUMN remote_paused INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE billing_support ADD COLUMN remote_pause_started INTEGER;
+                    ALTER TABLE billing_support ADD COLUMN remote_pause_until INTEGER;
+                    ALTER TABLE billing_support ADD COLUMN remote_pause_action TEXT;
+                `);
+            }
             this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
         }).immediate();
     }
@@ -236,14 +245,14 @@ export class BillingStore {
     support(userId: string): SupportState | null {
         const row = this.db.prepare('SELECT * FROM billing_support WHERE user_id = ?').get(userId) as Record<string, number | string | null> | undefined;
         if (!row) return null;
-        const pause = (prefix: 'hosted' | 'upload' | 'job'): SupportPause | null => row[`${prefix}_paused`]
+        const pause = (prefix: 'hosted' | 'upload' | 'job' | 'remote'): SupportPause | null => row[`${prefix}_paused`]
             ? { startedAt: Number(row[`${prefix}_pause_started`] ?? 0), expiresAt: row[`${prefix}_pause_until`] === null ? null : Number(row[`${prefix}_pause_until`]), actionId: String(row[`${prefix}_pause_action`] ?? '') }
             : null;
         return {
             revision: Number(row.revision), grantUntil: Number(row.grant_until), grantStorageBytes: Number(row.grant_storage_bytes),
             trialExtensionUntil: Number(row.trial_extension_until), bonusBytes: Number(row.bonus_bytes),
             bonusUntil: row.bonus_until === null ? null : Number(row.bonus_until),
-            hostedPause: pause('hosted'), uploadPause: pause('upload'), jobPause: pause('job'),
+            hostedPause: pause('hosted'), uploadPause: pause('upload'), jobPause: pause('job'), remotePause: pause('remote'),
         };
     }
 
@@ -293,7 +302,10 @@ export class BillingStore {
             this.assertLease(userId, token);
             const inserted = this.db.prepare('INSERT OR IGNORE INTO billing_reviews (id, user_id, kind, source, opened_at) VALUES (?, ?, ?, ?, ?)')
                 .run(randomUUID(), userId, kind, source, now).changes > 0;
-            if (inserted) this.db.prepare('UPDATE billing_accounts SET review_required = 1, admin_revision = admin_revision + 1 WHERE user_id = ?').run(userId);
+            if (inserted) {
+                this.db.prepare('UPDATE billing_accounts SET review_required = 1, admin_revision = admin_revision + 1 WHERE user_id = ?').run(userId);
+                reconcileMacBilling(this.db, userId, 'withdraw');
+            }
             return inserted;
         }).immediate();
     }
@@ -331,7 +343,7 @@ export class BillingStore {
             }
             this.db.prepare('INSERT OR IGNORE INTO billing_support (user_id) VALUES (?)').run(userId);
             const before = this.db.prepare('SELECT * FROM billing_support WHERE user_id = ?').get(userId) as Record<string, number | string | null>;
-            const pause = (prefix: 'hosted' | 'upload' | 'job', active: boolean, until: number | null = null) => active
+            const pause = (prefix: 'hosted' | 'upload' | 'job' | 'remote', active: boolean, until: number | null = null) => active
                 ? { [`${prefix}_paused`]: 1, [`${prefix}_pause_started`]: now, [`${prefix}_pause_until`]: until, [`${prefix}_pause_action`]: input.operationId }
                 : { [`${prefix}_paused`]: 0, [`${prefix}_pause_started`]: null, [`${prefix}_pause_until`]: null, [`${prefix}_pause_action`]: null };
             const changes: Record<string, number | string | null> = command.kind === 'grant' ? { grant_until: command.expiresAt, grant_storage_bytes: command.storageBytes, grant_action: input.operationId }
@@ -342,10 +354,13 @@ export class BillingStore {
                 : command.kind === 'resume_account' ? pause('hosted', false)
                 : command.kind === 'pause_uploads' ? pause('upload', true, command.expiresAt)
                 : command.kind === 'resume_uploads' ? pause('upload', false)
+                : command.kind === 'pause_remote' ? pause('remote', true, command.expiresAt)
+                : command.kind === 'resume_remote' ? pause('remote', false)
                 : command.kind === 'pause_jobs' ? pause('job', true, command.expiresAt)
                 : pause('job', false);
             const keys = Object.keys(changes);
             this.db.prepare(`UPDATE billing_support SET ${keys.map(key => `${key} = @${key}`).join(', ')}, revision = revision + 1 WHERE user_id = @user`).run({ ...changes, user: userId });
+            if (command.kind === 'pause_account' || command.kind === 'pause_remote') reconcileMacBilling(this.db, userId, 'withdraw');
             if (command.kind === 'extend_trial' && !account.trial_offer_id) {
                 this.db.prepare('UPDATE billing_accounts SET trial_offer_id = ? WHERE user_id = ?').run(this.currentOffer()?.id ?? null, userId);
             }
@@ -452,6 +467,18 @@ export class BillingStore {
 
     byCustomer(customerId: string): BillingAccount | undefined {
         return this.db.prepare('SELECT * FROM billing_accounts WHERE customer_id = ?').get(customerId) as BillingAccount | undefined;
+    }
+
+    remotePlanEnd(userId: string, now: number): number | null {
+        if (isAccountClosed(userId)) return 0;
+        const account = this.findAccount(userId);
+        if (!account) return 0;
+        const support = this.support(userId);
+        // null distinguishes an operator suspension from a missing paid plan.
+        if (pauseActive(support?.remotePause, now)) return null;
+        const { access } = evaluateAccess(account, this.accountSettings(account), now, support);
+        return access.allowed && (access.source === 'paid' || access.source === 'renewal_grace')
+            ? access.expiresAt ?? 0 : 0;
     }
 
     status(userId: string, now = Date.now()): BillingStatus {
@@ -617,7 +644,7 @@ export class BillingStore {
         finally { this.db.prepare('UPDATE billing_accounts SET lock_token = NULL, lock_until = 0 WHERE user_id = ? AND lock_token = ?').run(userId, token); }
     }
 
-    update(userId: string, token: string, values: Partial<Omit<BillingAccount, 'user_id' | 'trial_ends_at'>>) {
+    update(userId: string, token: string, values: Partial<Omit<BillingAccount, 'user_id' | 'trial_ends_at'>>, coveredFrom?: number) {
         // Field names come exclusively from this fixed server-side list.
         const fields = ['customer_id', 'subscription_id', 'subscription_status', 'paid_until', 'renewal_grace_until', 'cancel_at_period_end', 'review_required', 'checkout_attempt', 'checkout_session_id', 'matched_offer_id', 'checkout_offer_id', 'checkout_interval', 'checkout_managed', 'matched_interval'] as const;
         const entries = fields.filter(key => values[key] !== undefined).map(key => [key, values[key]] as const);
@@ -628,6 +655,13 @@ export class BillingStore {
             const result = this.db.prepare(`UPDATE billing_accounts SET ${entries.map(([key]) => `${key} = ?`).join(', ')}${changed ? ', admin_revision = admin_revision + 1' : ''} WHERE user_id = ? AND lock_token = ? AND lock_until > ?`)
                 .run(...entries.map(([, value]) => value), userId, token, Date.now());
             if (!result.changes) throw new BillingBusyError();
+            if (changed) {
+                const now = Date.now();
+                const replaced = values.subscription_id !== undefined && values.subscription_id !== current?.subscription_id;
+                reconcileMacBilling(this.db, userId, replaced ? 'withdraw' : {
+                    now, coveredFrom: coveredFrom ?? now, paidUntil: () => this.remotePlanEnd(userId, now) ?? 0,
+                });
+            }
         }).immediate();
     }
 

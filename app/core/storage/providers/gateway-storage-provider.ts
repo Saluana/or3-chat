@@ -1,3 +1,4 @@
+import { workspaceFetch } from '~/utils/remote-access';
 import { PROVIDER_PACKAGE_CONTRACTS } from '~~/shared/cloud/provider-compatibility';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { normalizeError, presentError, parseRetryAfter } from '~~/shared/errors';
@@ -55,7 +56,7 @@ async function requestJson<T>(
     const sameOrigin = !baseUrl || (origin && new URL(endpoint, origin).origin === origin);
     const bound = expectedUserId && sameOrigin;
     return withStorageDeadline(async requestSignal => {
-        const res = await fetch(endpoint, {
+        const res = await workspaceFetch(endpoint, {
             method: 'POST',
             credentials: 'include',
             ...(bound && { redirect: 'error' }),

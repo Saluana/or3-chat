@@ -175,3 +175,76 @@ describe('cloud mutation guard', () => {
         expect(() => requireCloudMutation(cloudEvent({ authorization: 'Bearer api-token', cookie: 'session=victim' }))).toThrow(expect.objectContaining({ statusCode: 403 }));
     });
 });
+
+// The behavioral tests above exercise the guard itself. This inventory also
+// fails CI when a new write handler has no declared origin-checking boundary.
+it('classifies API writes by their mutation guard or non-cookie authority', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const { default: ts } = await import('typescript');
+    const exceptions = new Set([
+        // Capability, device code, service credential or signed webhook.
+        'agents/relay/admit.post', 'connect/device/start.post', 'connect/device/token.post',
+        'connect/environments/revoke.post', 'shared-file.post', 'mcp', 'mcp-issuer/[...path]',
+        'mcp/attachments/[token]', 'billing/webhook',
+        // Read-only POST queries and explicitly GET-only billing registrations.
+        'storage/presign-download.post', 'plugins/marketplace/preflight.post', 'sync/pull.post',
+        'sync/snapshot.post', 'billing/status', 'billing/admin-account', 'billing/admin-accounts',
+        'billing/admin-activity', 'billing/admin-storage', 'billing/admin-quota-impact',
+    ]);
+    const guarded = new Set([
+        'requireMutationOrigin', 'requireSameOriginMutation', 'requireCloudMutation',
+        'requireAdminMutation', 'requirePluginMutation', 'requireAgentsAccount',
+        'ownerRoute', 'defineAdminUserMutation', 'defineRolloutMutation', 'runSyncHistoryGc',
+        'createWebhookDeleteHandler', 'createWebhookTestHandler', 'createWebhookToggleHandler',
+        'requireWebhookApiContext', 'accountRequest', 'shopChange',
+    ]);
+    const admin = new Set(['requireAdminApiContext', 'requireAdminApi', 'requireAdminWebhookApiContext', 'requireSupportAdmin']);
+    const mutations = new Map([
+        ['billingUser', ['checkout', 'refresh', 'portal']],
+        ['connectionRoute', ['connect', 'disconnect', 'poll']],
+        ['defineSyncDataHandler', ['push', 'cursor']],
+    ]);
+    const missing: string[] = [];
+    for (const [root, prefix] of [
+        ['server/api', ''], ['packages/hosted-billing/runtime/server/routes', 'billing/'],
+    ] as const) {
+        for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+            if (!file.endsWith('.ts') || /(?:^|\/)__tests__\/|\.(get|head|options)\.ts$/.test(file)) continue;
+            const route = prefix + file.slice(0, -3);
+            const source = ts.createSourceFile(file, readFileSync(root + '/' + file, 'utf8'), ts.ScriptTarget.Latest);
+            const handler = source.statements.find(ts.isExportAssignment);
+            if (!handler || exceptions.delete(route)) continue;
+            const visited = new Set<string>();
+            function checksOrigin(node: import('typescript').Node): boolean {
+                if (ts.isCallExpression(node)) {
+                    const name = node.expression.getText(source);
+                    const option = node.arguments[1];
+                    if (guarded.has(name)) return true;
+                    if (!visited.has(name)) {
+                        visited.add(name);
+                        const local = source.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === name);
+                        if (local && checksOrigin(local)) return true;
+                    }
+                    if (admin.has(name) && option && ts.isObjectLiteralExpression(option)) {
+                        return option.properties.some(property => {
+                            if (!ts.isPropertyAssignment(property) || property.name.getText(source) !== 'mutation') return false;
+                            const value = property.initializer;
+                            return value.kind === ts.SyntaxKind.TrueKeyword || (ts.isBinaryExpression(value)
+                                && value.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+                                && value.left.getText(source) === 'event.method'
+                                && ts.isStringLiteral(value.right) && value.right.text === 'POST');
+                        });
+                    }
+                    if (name === 'requireSignupInviteStore' && option?.kind === ts.SyntaxKind.TrueKeyword) return true;
+                    const action = name === 'defineSyncDataHandler' ? node.arguments[0] : option;
+                    if (action && ts.isStringLiteral(action) && mutations.get(name)?.includes(action.text)) return true;
+                    if (route === 'admin/pro/acquire.post' && name === 'defineEventHandler' && node.arguments[0]?.getText(source) === 'acquire') return true;
+                }
+                return ts.forEachChild(node, child => checksOrigin(child) || undefined) === true;
+            }
+            if (!checksOrigin(handler)) missing.push(route);
+        }
+    }
+    expect(missing, 'Classify new write handlers by their mutation guard or non-cookie authority').toEqual([]);
+    expect([...exceptions], 'Remove stale route classifications').toEqual([]);
+});

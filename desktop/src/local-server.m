@@ -1,5 +1,6 @@
 #import "shell.h"
 #import <Security/Security.h>
+#import <IOKit/ps/IOPowerSources.h>
 #import <sys/stat.h>
 
 // The server's database is not part of the agent connector's journal or rollback snapshots.
@@ -144,13 +145,21 @@ static NSDictionary *readHandshake(NSFileHandle *output, BOOL resume) {
     BOOL _archiving;
     NSTask *_task;
     NSFileHandle *_input;
+    NSFileHandle *_output;
+    NSMutableData *_buffer;
+    NSMutableDictionary<NSString *, void (^)(NSDictionary *)> *_requests;
+    id _awake;
+    NSTimer *_checkPower;
     NSData *_certificate;
     void (^_ready)(NSDictionary *);
     NSMutableArray<dispatch_block_t> *_stopped;
 }
 - (instancetype)initWithResources:(NSString *)resources {
-    if ((self = [super init]))
+    if ((self = [super init])) {
         _resources = resources;
+        _remoteDirectory = [NSString stringWithContentsOfFile:[resources stringByAppendingPathComponent:@"remote-origin.txt"]
+                                                     encoding:NSUTF8StringEncoding error:nil];
+    }
     return self;
 }
 - (NSString *)status {
@@ -243,12 +252,127 @@ static NSDictionary *readHandshake(NSFileHandle *output, BOOL resume) {
             void (^ready)(NSDictionary *) = self->_ready;
             self->_ready = nil;
             self->_manualSignIn = message[@"manualSignIn"] != nil;
+            if (self.remoteDirectory && [message[@"remote"] isEqual:@YES])
+                [self listen:output.fileHandleForReading];
             ready(resume || self->_manualSignIn ? @{} : @{@"code" : message[@"code"], @"verifier" : message[@"verifier"]});
         });
     });
 }
+// The child returns complete lines to this private pipe. Bind callbacks to the
+// exact instance so an old reply cannot open a URL after a restart or switch.
+- (void)listen:(NSFileHandle *)output {
+    _output = output;
+    _requests = [NSMutableDictionary new];
+    _buffer = [NSMutableData new];
+    __weak LocalServer *weak = self;
+    output.readabilityHandler = ^(NSFileHandle *file) {
+        NSData *chunk = file.availableData;
+        if (!chunk.length)
+            file.readabilityHandler = nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weak receive:chunk from:file];
+        });
+    };
+    [self remote:@"status" device:nil then:nil];
+}
+- (void)receive:(NSData *)chunk from:(NSFileHandle *)output {
+    if (output != _output || !self.origin)
+        return;
+    [_buffer appendData:chunk];
+    while (_buffer.length) {
+        const char *start = _buffer.bytes;
+        const char *end = memchr(start, '\n', _buffer.length);
+        if (!end) {
+            if (_buffer.length > 65536)
+                [self stopRemote];
+            return;
+        }
+        NSRange line = NSMakeRange(0, end - start + 1);
+        NSDictionary *frame = [NSJSONSerialization JSONObjectWithData:[_buffer subdataWithRange:line] options:0 error:nil];
+        [_buffer replaceBytesInRange:line withBytes:NULL length:0];
+        if (![frame isKindOfClass:NSDictionary.class] || ![frame[@"id"] isKindOfClass:NSString.class])
+            continue;
+        NSString *key = frame[@"id"];
+        void (^finish)(NSDictionary *) = _requests[key];
+        if (finish) {
+            [_requests removeObjectForKey:key];
+            NSDictionary *result = [frame[@"result"] isKindOfClass:NSDictionary.class] ? frame[@"result"] : nil;
+            [self power:[result[@"keepAwake"] isEqual:@YES] && ![result[@"mode"] isEqual:@"off"]
+                  ready:[result[@"state"] isEqual:@"ready"]];
+            finish(result);
+        }
+    }
+}
+- (void)power:(BOOL)enabled ready:(BOOL)ready {
+    if (enabled && !_checkPower) {
+        __weak LocalServer *weak = self;
+        _checkPower = [NSTimer scheduledTimerWithTimeInterval:15 repeats:YES block:^(NSTimer *timer) {
+            [weak remote:@"status" device:nil then:nil];
+        }];
+    } else if (!enabled) {
+        [_checkPower invalidate];
+        _checkPower = nil;
+    }
+    BOOL plugged = NO;
+    if (enabled && ready) {
+        CFTypeRef info = IOPSCopyPowerSourcesInfo();
+        if (info) {
+            CFStringRef source = IOPSGetProvidingPowerSourceType(info);
+            plugged = source && CFEqual(source, CFSTR(kIOPMACPowerKey));
+            CFRelease(info);
+        }
+    }
+    if (plugged && !_awake)
+        _awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleSystemSleepDisabled
+                                                             reason:@"Keep the OR3 workspace available while plugged in"];
+    if (!plugged && _awake) {
+        [NSProcessInfo.processInfo endActivity:_awake];
+        _awake = nil;
+    }
+}
+- (void)remote:(NSString *)action device:(NSString *)device then:(void (^)(NSDictionary *))then {
+    if (!then)
+        then = ^(NSDictionary *unused) {};
+    if (!_output || !self.origin || _requests.count >= 8) {
+        then(nil);
+        return;
+    }
+    NSString *key = NSUUID.UUID.UUIDString;
+    NSDictionary *body = @{ @"id" : key, @"action" : action, @"deviceId" : device ?: @"" };
+    NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:body options:0 error:nil] mutableCopy];
+    [line appendBytes:"\n" length:1];
+    if (![_input writeData:line error:nil]) {
+        then(nil);
+        return;
+    }
+    _requests[key] = [then copy];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        void (^finish)(NSDictionary *) = self->_requests[key];
+        if (finish) {
+            [self->_requests removeObjectForKey:key];
+            finish(nil);
+        }
+    });
+}
+- (void)stopRemote {
+    _output.readabilityHandler = nil;
+    _output = nil;
+    _buffer = nil;
+    [self power:NO ready:NO];
+    NSArray *pending = _requests.allValues;
+    _requests = nil;
+    for (void (^finish)(NSDictionary *) in pending)
+        finish(nil);
+}
+- (BOOL)resetRemote {
+    NSString *path = [serverDirectory() stringByAppendingString:@".remote"];
+    if (![NSFileManager.defaultManager fileExistsAtPath:path])
+        return YES;
+    return [@"reset" writeToFile:[path stringByAppendingString:@"-reset"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
 - (void)stop:(dispatch_block_t)finished {
     _origin = nil;
+    [self stopRemote];
     _certificate = nil;
     if (_closeAccess) {
         _closeAccess();
@@ -329,7 +453,8 @@ static NSDictionary *readHandshake(NSFileHandle *output, BOOL resume) {
     });
 }
 - (void)access:(NSString *)action window:(NSWindow *)window then:(void (^)(BOOL))then {
-    if (!self.origin || _archiving || !([action isEqual:@"admin"] || [action isEqual:@"credentials"])) {
+    BOOL admin = [action isEqual:@"admin"] || [action isEqual:@"invite"];
+    if (!self.origin || _archiving || !(admin || [action isEqual:@"credentials"])) {
         then(NO);
         return;
     }
@@ -337,13 +462,13 @@ static NSDictionary *readHandshake(NSFileHandle *output, BOOL resume) {
         _closeAccess();
     NSString *resources = _resources;
     _closeAccess = beginLocalAccess(self, action, window, ^NSDictionary *{
-        NSData *output = runHelper(resources, @"local-server-access.mjs", @{@"action" : action}, YES);
+        NSData *output = runHelper(resources, @"local-server-access.mjs", @{@"action" : admin ? @"admin" : action}, YES);
         if (!output.length || output.length > 4096)
             return nil;
         NSDictionary *values = [NSJSONSerialization JSONObjectWithData:output options:0 error:nil];
         if (![values isKindOfClass:NSDictionary.class])
             return nil;
-        NSArray *required = [action isEqual:@"admin"] ? @[ @"adminUsername", @"adminPassword" ] :
+        NSArray *required = admin ? @[ @"adminUsername", @"adminPassword" ] :
             @[ @"email", @"password", @"adminUsername", @"adminPassword" ];
         if (values.count != required.count)
             return nil;

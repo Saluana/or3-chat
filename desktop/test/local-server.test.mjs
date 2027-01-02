@@ -116,13 +116,23 @@ test('packaged Mac server starts offline, signs in, resumes and refuses lost sta
     assert.deepEqual(readAccess('admin'), admin);
     assert.equal((await call(server, '/api/basic-auth/sign-in', { email, password })).status, 200);
     assert.equal((await call(server, '/api/admin/auth/session', undefined, { cookie })).status, 401);
-    const login = await call(server, '/api/admin/auth/login', { username: admin.adminUsername, password: admin.adminPassword });
+    const login = await call(server, '/api/admin/auth/login', { username: admin.adminUsername, password: admin.adminPassword }, { 'x-or3-admin-intent': 'admin' });
     assert.equal(login.status, 200);
-    const session = login.cookies.find(line => line.startsWith('or3_admin='));
+    const session = login.cookies.find(line => line.startsWith('__Host-or3_admin='));
     assert.ok(session && /HttpOnly/i.test(session) && /Path=\/(;|$)/i.test(session));
     const headers = { cookie: session.split(';')[0] };
     for (const path of ['/admin', '/api/admin/auth/session', '/api/admin/workspaces'])
         assert.equal((await call(server, path, undefined, headers)).status, 200, path);
+    const remotePlugins = async () => {
+        const page = await call(server, '/api/admin/plugins-page', undefined, headers);
+        assert.equal(page.status, 200);
+        return JSON.parse(page.data).remotePlugins;
+    };
+    assert.deepEqual(await remotePlugins(), { mode: 'owner', selected: [], users: [] });
+    const savedPolicy = await call(server, '/api/admin/plugins/remote-access',
+        { mode: 'disabled', selected: [] }, { ...headers, 'x-or3-admin-intent': 'admin' });
+    assert.equal(savedPolicy.status, 200);
+    assert.equal((await remotePlugins()).mode, 'disabled');
     const policy = await call(server, '/api/admin/agents-policy', undefined, headers);
     assert.equal(policy.status, 200);
     assert.equal(JSON.parse(policy.data).experimentalAgentsEnabled, true);
@@ -185,6 +195,13 @@ test('packaged Mac server starts offline, signs in, resumes and refuses lost sta
     const archive = action => execFileSync(existsSync(binary) ? binary : process.execPath, [join(resources, 'local-server-backup.mjs')], {
         input: JSON.stringify({ ...input, action, path }) + '\n', timeout: 15_000,
     });
+    const { DatabaseSync } = await import('node:sqlite');
+    function history() {
+        const db = new DatabaseSync(join(directory, 'sync.sqlite'), { readOnly: true });
+        try { return db.prepare('SELECT incarnation FROM sync_history WHERE id = 1').get().incarnation; }
+        finally { db.close(); }
+    }
+    const originalHistory = history();
     archive('backup');
     const secrets = join(directory, 'secrets.sqlite');
     renameSync(secrets, secrets + '.backup');
@@ -194,6 +211,7 @@ test('packaged Mac server starts offline, signs in, resumes and refuses lost sta
     const restored = await run(t, resources, input);
     assert.equal(restored.manualSignIn, true);
     assert.equal(restored.origin, server.origin);
+    assert.notEqual(history(), originalHistory);
     archive('commit');
     assert.equal(readFileSync(join(directory, '.reset-workspace'), 'utf8'), server.origin);
     assert.equal((await call(restored, '/api/basic-auth/sign-in', { email, password: newPassword })).status, 200);

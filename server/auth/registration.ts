@@ -1,3 +1,4 @@
+import { remoteAdmin } from '../admin/remote-registration';
 import { deleteCookie, getCookie, getHeader, getQuery, setResponseHeader, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import type { AuthWorkspaceStore } from './store/types';
@@ -36,6 +37,8 @@ export type RegistrationDecision =
       };
 
 export function resolveRegistrationMode(config: ReturnType<typeof useRuntimeConfig>): RegistrationMode {
+    const remote = remoteAdmin();
+    if (remote) return remote.mode;
     const configured = (config.auth as { registrationMode?: unknown } | undefined)
         ?.registrationMode;
     if (configured === 'open' || configured === 'invite_only' || configured === 'disabled') {

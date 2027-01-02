@@ -124,10 +124,10 @@ describe('/agents/link', () => {
         vi.stubGlobal('location', { origin: 'https://or3.example' });
         keepLinkOffer(fragment(offer()));
         const page = await open(false);
-        expect(page.find('img').exists()).toBe(false);
+        expect(page.find('img[alt^="QR code"]').exists()).toBe(false);
         await page.find('button').trigger('click');
         await flushPromises();
-        expect(page.get('img').attributes('alt')).toContain('or3.example/agents/pair');
+        expect(page.get('img[alt^="QR code"]').attributes('alt')).toContain('or3.example/agents/pair');
         expect(page.get('[data-address]').text()).toBe('or3.example/agents/pair');
     });
 

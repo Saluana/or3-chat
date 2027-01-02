@@ -192,7 +192,8 @@ import { documentationMarkdownPrefixes, StreamMarkdown, streamMarkdownComponents
 import { openRouterStream } from '~/utils/chat/openrouterStream';
 import type { ToolDefinition } from '~/utils/chat/types';
 import { getActiveWorkspaceId } from '~/db/client';
-import { configuredToolRoundLimit, type ChatLimits } from '~~/shared/chat/chat-limits';
+import { configuredToolRoundLimit } from '~~/shared/chat/chat-limits';
+import { loadWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
 import { useThrottleFn } from '@vueuse/core';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
@@ -511,7 +512,7 @@ async function sendMessage() {
     try {
         const workspaceId = getActiveWorkspaceId();
         const toolIterationLimit = runtimeConfig.public.ssrAuthEnabled && runtimeConfig.public.sync.enabled && workspaceId && workspaceId !== 'local'
-            ? (await $fetch<ChatLimits, '/api/chat/limits'>('/api/chat/limits', { query: { workspaceId } })).toolIterations
+            ? (await loadWorkspaceChatLimits(workspaceId)).toolIterations
             : configuredToolRoundLimit(runtimeConfig.public.chatToolIterations);
         // Fetch docmap for tool context
         let docmapJson = '';

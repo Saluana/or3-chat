@@ -1,6 +1,14 @@
 <template>
     <div class="space-y-6">
         <UAlert
+            v-if="accessReason === 'invite-required'"
+            color="warning"
+            variant="soft"
+            title="Invitation required"
+            description="New accounts need an invitation to this server. Open the invite link for this email address, ask the administrator for one, or switch to an existing account."
+        />
+
+        <UAlert
             v-if="accessReason === 'session-error'"
             color="error"
             variant="soft"
@@ -62,7 +70,7 @@
 
         <!-- Redirect hint -->
         <p
-            v-if="requestedPath && accessReason !== 'forbidden'"
+            v-if="requestedPath && accessReason !== 'forbidden' && accessReason !== 'invite-required'"
             class="text-xs text-(--md-on-surface-variant)/60 break-all"
         >
             Redirecting to <span class="font-mono">{{ requestedPath }}</span> after sign-in

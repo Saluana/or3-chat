@@ -35,10 +35,11 @@
                                 <p class="text-sm font-medium">Current mode: {{ modeLabel(settings.currentMode) }}</p>
                                 <URadioGroup v-model="form.mode" legend="Registration mode" :items="modes" :disabled="saving || restarting" color="neutral" variant="card" />
                                 <p class="text-sm opacity-70">Existing users can still sign in in every mode.</p>
+                                <UCheckbox v-if="openingRemote" v-model="confirmOpen" label="Allow anyone with the link to create an account on this Mac." />
                                 <UAlert v-if="saveError" role="alert" color="error" variant="soft" title="Unable to save registration settings" :description="saveError" />
                                 <p v-if="needsInviteSetup" class="text-sm">Set up invitations before choosing Invite only.</p>
                                 <div class="flex flex-wrap items-center gap-3">
-                                    <UButton type="submit" :loading="saving" :disabled="saving || restarting || !hasChanges || needsInviteSetup || settings.application === 'unsupported'">Save settings</UButton>
+                                    <UButton type="submit" :loading="saving" :disabled="saving || restarting || !hasChanges || needsInviteSetup || (openingRemote && !confirmOpen) || settings.application === 'unsupported'">Save settings</UButton>
                                     <span v-if="hasChanges" class="text-sm opacity-70">Unsaved changes</span>
                                     <span v-else-if="saved && !settings.restartRequired" role="status" class="text-sm">Settings saved.</span>
                                 </div>
@@ -96,9 +97,12 @@ const saved = ref(false);
 const loadError = ref('');
 const saveError = ref('');
 const hasChanges = computed(() => settings.value !== null && form.mode !== settings.value.savedMode);
+const confirmOpen = ref(false);
+const openingRemote = computed(() => settings.value?.application === 'live' && hasChanges.value && form.mode === 'open');
 const needsInviteSetup = computed(() => form.mode === 'invite_only' && settings.value?.inviteSigningConfigured === false);
 const draftKey = 'or3:admin:registration-draft';
 watch(() => form.mode, mode => {
+    confirmOpen.value = false;
     if (loading.value || typeof sessionStorage === 'undefined') return;
     try {
         if (hasChanges.value) sessionStorage.setItem(draftKey, JSON.stringify({ mode, expiresAt: Date.now() + 30 * 60_000 }));
@@ -123,13 +127,13 @@ async function loadSettings() {
     finally { if (request === settingsRevision) loading.value = false; }
 }
 async function saveSettings() {
-    if (loading.value || saving.value || restarting.value || !hasChanges.value || needsInviteSetup.value) return;
+    if (loading.value || saving.value || restarting.value || !hasChanges.value || needsInviteSetup.value || (openingRemote.value && !confirmOpen.value)) return;
     saving.value = true;
     saved.value = false;
     saveError.value = '';
     const request = ++settingsRevision;
     try {
-        const response = await $fetch<RegistrationSettings, '/api/admin/registration'>('/api/admin/registration', { method: 'POST', headers: ADMIN_HEADERS, body: { mode: form.mode, expectedRevision: settings.value?.savedRevision } });
+        const response = await $fetch<RegistrationSettings, '/api/admin/registration'>('/api/admin/registration', { method: 'POST', headers: ADMIN_HEADERS, body: { mode: form.mode, ...(openingRemote.value ? { confirmOpen: confirmOpen.value } : {}), expectedRevision: settings.value?.savedRevision } });
         if (request !== settingsRevision) return;
         settings.value = response;
         saved.value = true;

@@ -1,3 +1,4 @@
+import { workspaceFetch } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /** Cloud keeps the OpenAI key in the account vault; static/local deployments keep it in this device's local-only KV. */
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue';
@@ -65,7 +66,7 @@ export async function readLocalOpenAiKey(): Promise<string | null> {
 async function requestCloudConnection(session: SessionPayload['session'] | undefined,
     operation: 'status' | 'save' | 'delete', key?: string, signal?: AbortSignal) {
     if (!session?.authenticated || !session.user?.id) throw new Error('Sign in to connect OpenAI.');
-    const response = await fetch('/api/openai/credentials', {
+    const response = await workspaceFetch('/api/openai/credentials', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
         headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
             'x-or3-account': JSON.stringify([session.provider, session.user.id]) },

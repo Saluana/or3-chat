@@ -1,3 +1,4 @@
+import { isRemoteAccess } from '~/utils/remote-access';
 import type { WidgetToolPolicy } from '~~/shared/workspace-chat-home/tools';
 import { computed, shallowReactive, type Ref } from 'vue';
 import { toolExecutionErrorMessage } from '~~/shared/errors';
@@ -117,6 +118,8 @@ export function useToolRegistryRead() {
         context: ToolAvailabilityContext = { workspaceId: null, threadId: null },
         preferences?: ChatToolPreferences
     ): ToolDefinition[] {
+        // Remote chat does not dispatch tool calls. Keep the saved selections for local chats.
+        if (isRemoteAccess()) return [];
         return Array.from(toolRegistryState.tools.values())
             .filter((tool) => {
                 const selected = tool.chatOptInKey

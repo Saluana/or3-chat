@@ -57,7 +57,7 @@
             </template>
         </Teleport>
         <!-- Sign-in callbacks must run even while the warning popover is closed. -->
-        <ConnectorReadRecovery v-if="!agentMode && props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
+        <ConnectorReadRecovery v-if="!remoteWorkspace && !agentMode && props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
             ref="recovery" :target="recoveryTarget" :thread-id="props.threadId" :loading="loading"
             :flush-draft="flushConnectorRecoveryDraft" @recovered="emit('connector-read-recovered', $event)" />
         <Teleport v-if="agentMode" :to="noticesTarget" :disabled="!noticesTarget">
@@ -917,6 +917,7 @@ const iconUpload = useIcon('chat.upload');
 const iconClose = useIcon('ui.close');
 
 const runtimeConfig = useRuntimeConfig();
+const remoteWorkspace = runtimeConfig.public.authProvider === 'mac-remote';
 // Resolve injected dependencies while setup is active. Event handlers can run
 // after the component's setup context has gone away, especially after a slow
 // network response or a plugin hook, and must not call inject-backed composables.
@@ -2366,7 +2367,7 @@ const stopContextWorkspace = subscribeActiveWorkspaceDb(() => {
     sendBlock.value = undefined; lossyPreview.value = undefined;
 });
 const chatQueue = useChatQueue({
-    thread: () => composerMounted.value ? ordinaryThreadId() : undefined,
+    thread: () => !remoteWorkspace && composerMounted.value ? ordinaryThreadId() : undefined,
     scope: () => {
         void draftAccountId.value;
         void queueWorkspace.value;
@@ -2377,7 +2378,7 @@ const chatQueue = useChatQueue({
     warn: title => toast.add({ title, color: 'warning' }),
 });
 const { items: queuedItems, editing: queueEditor } = chatQueue;
-const canQueue = computed(() => !!props.queueAfter && !!streaming.value && !agentMode.value && !chatQueue.steering.value);
+const canQueue = computed(() => !remoteWorkspace && !!props.queueAfter && !!streaming.value && !agentMode.value && !chatQueue.steering.value);
 function sendQueuedMessage(id: string) {
     if (!streaming.value) return chatQueue.send(id);
     if (canQueue.value && chatQueue.prioritize(id)) emit('stop-stream');

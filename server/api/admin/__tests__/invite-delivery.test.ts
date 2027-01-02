@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createHooks } from 'hookable';
 import type { NitroRuntimeHooks } from 'nitropack';
+import { configureRemoteAdmin } from '../../../admin/remote-registration';
 import createSignup from '../signup-invites/create.post';
 import createWorkspace from '../workspace/invites/create.post';
 
@@ -35,6 +36,24 @@ beforeEach(() => {
     vi.stubEnv('OR3_PUBLIC_DOMAIN', '');
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetAllMocks(); });
+
+it('uses the Mac’s current address for new invitations while keeping the original binding', async () => {
+    vi.stubEnv('OR3_MAC_MANAGED_LOCAL', 'true');
+    vi.stubEnv('OR3_STORAGE_FS_ROOT', process.cwd());
+    const origin = 'https://m-0123456789ab.or3.net';
+    let address = 'https://studio.or3.net';
+    try {
+        const inviteOrigin = vi.fn(async () => address).mockRejectedValueOnce(new Error('offline'));
+        configureRemoteAdmin({ origin, inviteOrigin, sharedSince: 1, mode: 'invite_only' });
+        await expect(createSignup({} as never)).rejects.toMatchObject({ statusCode: 503 });
+        expect(fixture.saveSignup).not.toHaveBeenCalled();
+        for (const target of [address, origin]) {
+            address = target;
+            const { invite } = await createSignup({} as never);
+            expect(invite.inviteUrl).toBe(target + '/#invite=' + invite.token);
+        }
+    } finally { configureRemoteAdmin(null); }
+});
 
 it.each(['signup', 'workspace'] as const)('delivers a redeemable %s link only after persistence', async kind => {
     const hooks = createHooks<NitroRuntimeHooks>();

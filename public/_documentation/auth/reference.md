@@ -9,6 +9,8 @@ a new credential store.
 
 ## Connect and disconnect from a component
 
+In a remote Mac workspace, the browser starts S256 PKCE with a ten-minute, account-bound attempt in this tab. The generated workspace origin serves `/openrouter-callback`. After unlock the browser checks the state and account, consumes the attempt and sends the code and verifier through the existing `router.credentials` operation. Only the hosting Mac exchanges the code and stores the key. The browser receives connection metadata.
+
 Create `useOpenRouterAuth()` during component setup so its Nuxt runtime configuration and toast dependencies are available. Call its methods from user actions.
 
 ```vue

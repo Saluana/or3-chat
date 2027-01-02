@@ -32,6 +32,8 @@ export interface DesktopSettings {
     automaticUpdates: boolean;
     /** Optional for older Mac shells. */
     quickChat?: boolean;
+    quickChatKey?: 'option-space' | 'control-shift-space' | 'command-option-shift-a';
+    readonly quickChatUnavailable?: boolean;
     agentNotifications?: boolean;
     notificationDetails?: boolean;
     replyNotifications?: 'never' | 'long' | 'always';
@@ -44,7 +46,7 @@ export interface DesktopSettings {
     updateReady?: string;
 }
 export type DesktopSettingsChange =
-    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'provider' | 'quickChat' | 'agentNotifications' | 'notificationDetails' | 'replyNotifications'>>;
+    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'provider' | 'quickChat' | 'quickChatKey' | 'agentNotifications' | 'notificationDetails' | 'replyNotifications'>>;
 
 /** Why a server can't be used, or why signing in stopped. */
 export const SERVER_PROBLEMS = ['address', 'unreachable', 'insecure', 'not_or3', 'moved', 'cancelled', 'sign_in'] as const;
@@ -97,6 +99,24 @@ export const isWorkspaceLook = (value: unknown): value is WorkspaceLook =>
         theme: (name): name is string => typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(name),
     });
 
+export type RemoteAccessAction =
+    | 'status' | 'enable' | 'disable' | 'private' | 'shared' | 'revoke' | 'pair'
+    | 'copy' | 'keepAwake' | 'allowSleep' | 'approve' | 'decline' | 'invite';
+
+/** Only display-safe state is available to the bundled settings window. */
+export interface RemoteAccessStatus {
+    manageUrl?: string;
+    mode: 'off' | 'private' | 'shared';
+    state: 'off' | 'authorizing' | 'connecting' | 'ready' | 'unavailable' | 'expired';
+    origin?: string;
+    devices: { id: string; name: string; hostname?: string }[];
+    sharedAvailable: boolean;
+    keepAwake: boolean;
+    pairing: boolean;
+    approval?: { id: string; code: string; name: string };
+    problem?: string;
+}
+
 export interface DesktopBridge {
     readonly version: typeof DESKTOP_BRIDGE_VERSION;
     /** 1. Call the connector. Rejects only when no answer arrived, so the outcome is unknown. */
@@ -124,6 +144,7 @@ export interface DesktopBridge {
     localServer?(): Promise<'absent' | 'stopped' | 'running' | 'unavailable'>;
     startLocalServer?(): Promise<ServerStatus>;
     manageLocalServer?(action: LocalServerAction): Promise<'ok' | 'cancelled' | 'failed' | 'rolled-back' | 'restore-restart'>;
+    remoteAccess?(action?: RemoteAccessAction, deviceId?: string): Promise<RemoteAccessStatus>;
     /**
      * 7. Connect OpenRouter in the normal browser. The page keeps the PKCE secret. Resolves with the code to
      * exchange, or nothing when the person gave up or started again.
@@ -252,6 +273,7 @@ export const isDesktopSettingsChange = (value: unknown): value is DesktopSetting
     hasShape(value, {}, {
         startAtLogin: isBoolean, keepAwake: isBoolean, automaticUpdates: isBoolean,
         quickChat: isBoolean, agentNotifications: isBoolean, notificationDetails: isBoolean,
+        quickChatKey: isOneOf('option-space', 'control-shift-space', 'command-option-shift-a'),
         replyNotifications: isOneOf('never', 'long', 'always'),
         provider: isOneOf('iroh'),
     });
