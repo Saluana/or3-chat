@@ -37,10 +37,10 @@ function validateSupportCommand(command: SupportCommand, now: number) {
             if (!Number.isSafeInteger(command.bytes) || command.bytes < 0 || command.bytes > MAX_BYTES) throw invalid('Enter a non-negative number of bytes.');
             if (command.expiresAt !== null) requireFuture(command.expiresAt);
             return;
-        case 'pause_account': case 'pause_uploads': case 'pause_jobs':
+        case 'pause_account': case 'pause_uploads': case 'pause_jobs': case 'pause_remote':
             if (command.expiresAt !== null) requireFuture(command.expiresAt);
             return;
-        case 'revoke_grant': case 'resume_account': case 'resume_uploads': case 'resume_jobs':
+        case 'revoke_grant': case 'resume_account': case 'resume_uploads': case 'resume_jobs': case 'resume_remote':
             return;
         default:
             throw invalid('Unknown support command.');

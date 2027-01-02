@@ -146,6 +146,7 @@
     request.HTTPMethod = @"POST";
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:_origin forHTTPHeaderField:@"Origin"];
+    [request setValue:@"admin" forHTTPHeaderField:@"X-OR3-Admin-Intent"];
     [request setValue:[_origin stringByAppendingString:@"/admin/login"] forHTTPHeaderField:@"Referer"];
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{
         @"username" : credentials[@"adminUsername"], @"password" : credentials[@"adminPassword"]
@@ -165,7 +166,7 @@
             if (header.length) {
                 NSDictionary *fields = @{@"Set-Cookie" : [header stringByAppendingString:@"; Secure"]};
                 for (NSHTTPCookie *cookie in [NSHTTPCookie cookiesWithResponseHeaderFields:fields forURL:url])
-                    if ([cookie.name isEqual:@"or3_admin"] && cookie.value.length && cookie.secure && cookie.HTTPOnly &&
+                    if ([cookie.name isEqual:@"__Host-or3_admin"] && cookie.value.length && cookie.secure && cookie.HTTPOnly &&
                         [cookie.path isEqual:@"/"] && [cookie.domain isEqual:url.host]) {
                         [self openDashboard:cookie];
                         return;

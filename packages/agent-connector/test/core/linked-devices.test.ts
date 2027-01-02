@@ -13,8 +13,8 @@ import { DeviceLock } from '../../src/remote/device-lock.ts';
 import { connect, linkedSetup, memoryStore, origin, TestPasskey, until } from './linked-fixture.ts';
 
 for (const custom of [false, true]) test('workspace pairing, unlock and revocation on the ' + (custom ? 'custom' : 'original') + ' address', async t => {
-    const site = custom ? 'https://brendon.or3.example' : origin;
-    const binding = custom ? 'https://m-123456789abc.or3.example' : origin;
+    const binding = 'https://m-123456789abc.or3.net';
+    const site = custom ? 'https://brendon.or3.net' : binding;
     const f = fixture(t);
     f.advance(Date.now() - f.store.now());
     const network = new MemoryNetwork();
@@ -25,7 +25,7 @@ for (const custom of [false, true]) test('workspace pairing, unlock and revocati
         key, store: f.store, lock: new DeviceLock(f.store, () => {}), origin: binding, active: () => true,
         async validate(grant) {
             assert.equal(grant, 'g'.repeat(43));
-            return { ...(custom && { origin: site }), session: 's'.repeat(43), expiresAt: Date.now() + 60_000 };
+            return { origin: site, session: 's'.repeat(43), expiresAt: Date.now() + 60_000 };
         },
         async serve(pipe, { signal }) {
             active.push(signal);

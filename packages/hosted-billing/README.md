@@ -46,7 +46,7 @@ guide when deploying changes.
 
 ## Mac remote access staging
 
-The [private staging edge](../../deploy/remote-access/Caddyfile.staging) serves the workspace wildcards separately from the static site. Device sign-in requires a one-time approval in the return fragment and the verifier from the same browser tab.
+The [private staging edge](../../deploy/remote-access/Caddyfile.staging) serves the workspace wildcard separately from the static site. Device sign-in requires a one-time approval in the return fragment and the verifier from the same browser tab.
 
 Leave `NUXT_PUBLIC_REMOTE_ACCESS_ORIGIN` empty to disable the directory. For a
 staging host it must match the HTTPS origin in `OR3_BILLING_BASE_URL`, without
@@ -54,32 +54,32 @@ a port or trailing slash. Use a single Node process, authenticated OR3 relay
 and a trusted HTTPS edge. Preserve Host and overwrite forwarded host, protocol
 and client address. Serve generated and custom subdomains only through this edge. Route
 the relay and existing service names first and keep cloud cookies host-only.
-Use wildcard TLS and DNS. Reserve any new service names in `claimableRemoteName`
-before routing them. The directory rejects unknown names and resolves an enabled custom name to the
-same permanent binding as the generated address. Pairing, passkeys, browser
-sessions and guest connections stay specific to the requested origin. Older Macs
-that renew without `x-or3-custom-origin: 1` retain the page redirect until updated.
-The directory saves this capability with each binding so restarts keep the same
-routing. Existing registrations keep forwarding until the first renewal from an
-updated Mac.
+Use wildcard TLS and DNS only for the workspace site. Reserve new service names
+in `validRemoteName` before routing them. The directory rejects unknown names.
+The generated and custom addresses open the same workspace directly. Browser
+sessions, device approvals and guest connections are specific to each origin.
 
-For separate workspace hosting, keep the Cloud directory and billing on
-`https://staging.or3.chat` and set `NUXT_PUBLIC_REMOTE_WORKSPACE_ORIGIN` to
-`https://staging.or3.net` (build default `OR3_REMOTE_WORKSPACE_ORIGIN`).
-The production pair is `https://or3.chat` and `https://or3.net`. Only route
-the matching workspace wildcard to this service, with a certificate for
-that wildcard. Leave the static site, www, mail and other explicit hosts
-untouched. Keep the old workspace wildcard routed during the transition.
+| Cloud directory and account sign-in | Workspace hosts |
+| --- | --- |
+| `https://staging.or3.chat` | `*.staging.or3.net` |
+| `https://or3.chat` | `*.or3.net` |
 
-Macs that send both `x-or3-custom-origin: 1` and `x-or3-workspace-site: 1`
-on renewal advertise the new site. Older builds retain their existing
-addresses. The directory keeps the same binding and account name for both
-sites. Signing in on the new address requires a separate device pairing.
-For rollback, stop forwarding the workspace wildcard to the app first.
-Clear the workspace setting and restart the hosted process. After renewal
-the Mac advertises directory links again. Keep the host guard deployed and
-verify the static apex and existing links before removing the wildcard.
-Only the exact billing host serves Cloud, even with both settings cleared.
+The directory determines the workspace site. Other directory origins are rejected.
+Keep the static apex, www, mail and explicit service names on their existing
+origins. Route only the exact relay host to the relay. Do not forward a Cloud
+wildcard to the workspace service. To disable access, stop routing the workspace
+wildcard, clear `NUXT_PUBLIC_REMOTE_ACCESS_ORIGIN` and restart the hosted service.
+Keep the host guard enabled. Rebuild the Mac and browser together. Earlier
+preview registrations require reconnecting the Mac and pairing devices again.
+
+**Customers → Suspend Mac remote access** uses the audited support command
+with an optional expiry. It blocks enrollment and claiming or using either
+address without changing the plan. Withdrawal closes shared gateway connections
+and clears directory sessions and admissions. Direct connections can continue
+until the Mac's current lease expires (at most five minutes). Restoring access
+allows fresh enrollment. It never reactivates old credentials. Billing schema
+version 6 adds the remote pause fields. Before rolling back to an older binary,
+use a matching database backup.
 
 A paid account can reserve one name in Account settings, even before enrollment.
 The billing database stores it in `remote_mac_addresses` against the permanent
@@ -97,7 +97,7 @@ requires the owner to approve the Mac again. Local files stay on the Mac.
 
 Shared access also requires `OR3_REMOTE_ACCESS_SHARED_STAGING=true` at both
 build and runtime. Forward WebSocket upgrades only for the official origin's
-`/remote-access/control` and `/remote-access/data` paths and for the generated
+`/remote-access/control` and `/remote-access/data` paths and for generated and custom
 subdomains' `/remote-access/guest`. Keep this off until the admission limits,
 revocation, certificate handling and reconnect flows have been verified on staging.
 

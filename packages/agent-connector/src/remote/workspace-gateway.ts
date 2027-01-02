@@ -81,9 +81,9 @@ export class WorkspaceGateway {
                         clearTimeout(deadline);
                         this.#online = true;
                         resolve();
-                    } else if (message.type === 'open' && this.#online && 'handle' in message &&
+                    } else if (message.type === 'open' && this.#online && 'handle' in message && 'origin' in message &&
                         typeof message.handle === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(message.handle)) {
-                        const site = admittedOrigin(options.origin, 'origin' in message ? message.origin : undefined);
+                        const site = admittedOrigin(options.origin, message.origin);
                         if (site) void this.join(message.handle, site).catch(() => {});
                     } else this.close();
                 } catch { this.close(); }

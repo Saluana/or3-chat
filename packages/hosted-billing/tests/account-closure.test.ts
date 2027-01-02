@@ -70,11 +70,11 @@ describe('account deletion and hosted billing', () => {
     });
 
     it('retires the reserved Mac address even when the directory is disabled at closure', async () => {
-        const directory = new RemoteDirectory(store.db, config.baseUrl, false, () => 0);
+        const directory = new RemoteDirectory(store.db, 'https://or3.chat', false, () => 0);
         const slug = 'm-0123456789ab';
         store.db.prepare('INSERT INTO remote_mac_bindings (slug, owner, revision, installationId) VALUES (?, ?, 1, ?)').run(slug, 'alice', 'mac');
         await service.closeAccount('alice');
-        expect(directory.reserved(slug)).toBe(false);
+        expect(directory.resolveHost(slug + '.or3.net', Date.now())).toBeUndefined();
         expect(store.db.prepare('SELECT owner, installationId FROM remote_mac_bindings WHERE slug=?').get(slug))
             .toEqual({ owner: null, installationId: null });
     });

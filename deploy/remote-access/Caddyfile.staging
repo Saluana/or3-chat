@@ -41,16 +41,10 @@ https://staging.or3.chat:8444 {
     import app_backend
 }
 
-https://*.staging.or3.chat:8444 {
+https://relay.staging.or3.chat:8444 {
     bind 127.0.0.1
     tls /etc/or3-stage-tls/remote-fullchain.pem /etc/or3-stage-tls/remote-privkey.pem
-    @relay host relay.staging.or3.chat
-    handle @relay {
-        reverse_proxy agent-relay:8082
-    }
-    handle {
-        import tenant
-    }
+    reverse_proxy agent-relay:8082
 }
 
 https://*.staging.or3.net:8444 {

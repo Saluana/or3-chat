@@ -41,7 +41,6 @@ export default defineEventHandler(async event => {
     const target = remoteHost(event, directory);
     const slug = target?.slug;
     const alias = target?.alias;
-    const site = target?.site;
     const action = /^\/api\/remote-access\/([a-z/]+)$/.exec(event.path.split('?')[0] ?? '')?.[1];
     if (!action || !['GET', 'POST'].includes(event.method)) throw missing();
     const post = event.method === 'POST';
@@ -52,7 +51,7 @@ export default defineEventHandler(async event => {
     } else {
         requireSameOriginMutation(event, { intentHeader: 'x-or3-remote-intent', intentValue: 'approve', requireJson: true });
         const source = getHeader(event, 'origin');
-        if (source && source !== (slug ? directory.origin(alias ?? slug, site) : directory.cloudOrigin)) throw denied();
+        if (source && source !== (slug ? directory.origin(alias ?? slug) : directory.cloudOrigin)) throw denied();
     }
     const address = getClientIp(event, normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy))
         ?? event.node.req.socket.remoteAddress ?? 'unknown';
@@ -77,7 +76,6 @@ export default defineEventHandler(async event => {
         const cookie = String(event.context.remoteAccessCookie ?? '');
         switch (call) {
             case 'GET bootstrap': {
-                if (!directory.reserved(slug)) throw missing();
                 const origin = directory.cloudOrigin;
                 if (directory.shared) {
                     try {
@@ -89,30 +87,30 @@ export default defineEventHandler(async event => {
             }
             case 'POST device/start': {
                 const { verifierHash } = parse(z.object({ verifierHash: secret }).strict());
-                return directory.start({ verifierHash, slug, alias, site }, Date.now());
+                return directory.start({ verifierHash, slug, alias }, Date.now());
             }
             case 'POST device/exchange': {
                 const { requestId, verifier, approval } = parse(exchange.extend({ approval: secret }));
-                const result = directory.exchange(requestId, verifier, slug, Date.now(), alias, site, approval);
+                const result = directory.exchange(requestId, verifier, slug, Date.now(), alias, approval);
                 if (result.pending) return result;
                 if (!result.cookie) throw denied();
                 setCookie(event, cookieName, result.cookie, { ...cookieOptions, maxAge: SESSION / 1000 });
                 return { pending: false };
             }
             case 'POST device/logout':
-                directory.logout(cookie, slug, alias, site);
+                directory.logout(cookie, slug, alias);
                 deleteCookie(event, cookieName, cookieOptions);
                 return { ok: true };
             case 'GET device': {
                 if (!cookie) throw denied();
                 const relayUrl = await relay();
-                const { row, offer } = directory.device(cookie, slug, Date.now(), alias, site);
+                const { row, offer } = directory.device(cookie, slug, Date.now(), alias);
                 return { relayUrl, hostKey: row.hostKey, revision: row.revision,
                     route: makeRoute(row.endpoint!, relayUrl), offer, expiresAt: row.expiresAt, account: digest(row.slug + ':' + row.owner) };
             }
             case 'POST device/admit': {
                 const device = parse(z.object({ id }).strict());
-                const { row } = directory.device(cookie, slug, Date.now(), alias, site);
+                const { row } = directory.device(cookie, slug, Date.now(), alias);
                 return directory.admit(row, device.id, 'device', Date.now(), cookie);
             }
             default: throw missing();
@@ -154,8 +152,7 @@ export default defineEventHandler(async event => {
             return { relayUrl, ...directory.admit(row, input.id, 'host', now) };
         }
         const input = parse(renew);
-        return directory.renew(directory.host(token, input.revision, now), input, relayUrl, now,
-            getHeader(event, 'x-or3-custom-origin') === '1', getHeader(event, 'x-or3-workspace-site') === '1');
+        return directory.renew(directory.host(token, input.revision, now), input, relayUrl, now);
     }
 
     const owner = (await requireWorkspaceSession(event)).user?.id;

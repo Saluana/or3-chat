@@ -40,8 +40,8 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetAllMocks();
 it('uses the Mac’s current address for new invitations while keeping the original binding', async () => {
     vi.stubEnv('OR3_MAC_MANAGED_LOCAL', 'true');
     vi.stubEnv('OR3_STORAGE_FS_ROOT', process.cwd());
-    const origin = 'https://m-0123456789ab.or3.chat';
-    let address = 'https://studio.or3.chat';
+    const origin = 'https://m-0123456789ab.or3.net';
+    let address = 'https://studio.or3.net';
     try {
         configureRemoteAdmin({ origin, inviteOrigin: () => address, sharedSince: 1, mode: 'invite_only' });
         for (const target of [address, origin]) {

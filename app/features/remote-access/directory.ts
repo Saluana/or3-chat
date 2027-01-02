@@ -25,7 +25,7 @@ export async function directory<T>(path: string, body?: object, signal?: AbortSi
 
 const key = 'or3:remote:device-verifier';
 export async function authorizeOwner(cloudOrigin: string, signal: AbortSignal) {
-    if (!remoteLabel(location.hostname, cloudOrigin) && !remoteLabel(location.hostname, workspaceSite(cloudOrigin))) throw new DirectoryError(400);
+    if (!remoteLabel(location.hostname, workspaceSite(cloudOrigin))) throw new DirectoryError(400);
     const verifier = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
     const verifierHash = toBase64Url(await sha256Bytes(verifier));
     const pending = await directory<ApprovalRequest>('device/start', { verifierHash }, signal);

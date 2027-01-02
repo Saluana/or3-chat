@@ -40,7 +40,6 @@ export default defineNitroPlugin(app => {
         store.db, remoteOrigin,
         import.meta._websocket === true && process.env.OR3_REMOTE_ACCESS_SHARED_STAGING === 'true',
         (userId, now) => store.remotePlanEnd(userId, now),
-        undefined, String(configRuntime.public.remoteWorkspaceOrigin ?? ''),
     ) : undefined;
     const releaseDirectory = remote && installRemoteDirectory(remote);
     if (remote?.shared) installGateway(app, remote, configRuntime.security.proxy);

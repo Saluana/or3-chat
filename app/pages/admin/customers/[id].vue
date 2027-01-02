@@ -454,11 +454,12 @@ async function resolveReview() {
     }
 }
 
-type ActionKind = 'grant' | 'revoke_grant' | 'extend_trial' | 'storage_bonus' | 'pause_account' | 'resume_account' | 'pause_uploads' | 'resume_uploads' | 'pause_jobs' | 'resume_jobs';
+type ActionKind = 'grant' | 'revoke_grant' | 'extend_trial' | 'storage_bonus' | 'pause_account' | 'resume_account' | 'pause_uploads' | 'resume_uploads' | 'pause_jobs' | 'resume_jobs' | 'pause_remote' | 'resume_remote';
 const checkLabels: Record<string, string> = { owner_entitlement: "Owner's Cloud access", account_allowance: 'Account allowance', workspace_cap: 'Workspace cap' };
 const actionTitles: Record<ActionKind, string> = {
     grant: 'Grant temporary access', revoke_grant: 'Revoke temporary access', extend_trial: 'Extend trial', storage_bonus: 'Additional storage',
     pause_account: 'Pause hosted access', resume_account: 'Resume hosted access', pause_uploads: 'Pause new uploads for this account',
+    pause_remote: 'Suspend Mac remote access', resume_remote: 'Restore Mac remote access',
     resume_uploads: 'Resume uploads for this account', pause_jobs: 'Pause new background jobs for this account', resume_jobs: 'Resume background jobs for this account',
 };
 const actionOpen = ref(false);
@@ -473,7 +474,7 @@ const diagnoseWorkspace = ref('');
 const diagnoseMb = ref(0);
 const explanation = ref<null | { controlling: string | null; checks: Array<{ check: string; status: string; limitBytes?: number; projectedBytes?: number }> }>(null);
 
-const support = computed(() => (billing.value as (Billing & { support: null | { grantUntil: number; grantStorageBytes: number; trialExtensionUntil: number; bonusBytes: number; bonusUntil: number | null; hostedPause: null | { expiresAt: number | null }; uploadPause: null | { expiresAt: number | null }; jobPause: null | { expiresAt: number | null } } }) | null)?.support ?? null);
+const support = computed(() => (billing.value as (Billing & { support: null | { grantUntil: number; grantStorageBytes: number; trialExtensionUntil: number; bonusBytes: number; bonusUntil: number | null; hostedPause: null | { expiresAt: number | null }; uploadPause: null | { expiresAt: number | null }; jobPause: null | { expiresAt: number | null }; remotePause: null | { expiresAt: number | null } } }) | null)?.support ?? null);
 const pauseActive = (pause: null | { expiresAt: number | null } | undefined) => Boolean(pause && (pause.expiresAt === null || pause.expiresAt > Date.now()));
 const paidSubscription = computed(() => ['active', 'past_due', 'trialing', 'unpaid', 'paused'].includes(billing.value?.account?.subscriptionStatus ?? ''));
 const availableActions = computed(() => {
@@ -484,6 +485,7 @@ const availableActions = computed(() => {
     actions.push({ kind: 'storage_bonus', label: 'Additional storage' });
     actions.push(pauseActive(value?.hostedPause) ? { kind: 'resume_account', label: 'Resume hosted access' } : { kind: 'pause_account', label: 'Pause hosted access' });
     actions.push(pauseActive(value?.uploadPause) ? { kind: 'resume_uploads', label: 'Resume uploads' } : { kind: 'pause_uploads', label: 'Pause uploads' });
+    actions.push(pauseActive(value?.remotePause) ? { kind: 'resume_remote', label: 'Restore Mac remote access' } : { kind: 'pause_remote', label: 'Suspend Mac remote access' });
     actions.push(pauseActive(value?.jobPause) ? { kind: 'resume_jobs', label: 'Resume background jobs' } : { kind: 'pause_jobs', label: 'Pause background jobs' });
     return actions;
 });
@@ -498,12 +500,13 @@ const activeExceptions = computed(() => {
         value.bonusBytes > 0 && (value.bonusUntil === null || value.bonusUntil > now) && `Additional storage ${formatBytes(value.bonusBytes)}, ${until(value.bonusUntil)}`,
         pauseActive(value.hostedPause) && `Hosted access paused, ${until(value.hostedPause!.expiresAt)}`,
         pauseActive(value.uploadPause) && `New uploads paused, ${until(value.uploadPause!.expiresAt)}`,
+        pauseActive(value.remotePause) && 'Mac remote access suspended, ' + until(value.remotePause!.expiresAt),
         pauseActive(value.jobPause) && `New background jobs paused, ${until(value.jobPause!.expiresAt)}`,
     ].filter((item): item is string => Boolean(item));
 });
 const actionTitle = computed(() => actionTitles[actionKind.value]);
-const needsExpiry = computed(() => ['grant', 'extend_trial', 'storage_bonus', 'pause_account', 'pause_uploads', 'pause_jobs'].includes(actionKind.value));
-const expiryOptional = computed(() => ['storage_bonus', 'pause_account', 'pause_uploads', 'pause_jobs'].includes(actionKind.value));
+const needsExpiry = computed(() => ['grant', 'extend_trial', 'storage_bonus', 'pause_account', 'pause_uploads', 'pause_jobs', 'pause_remote'].includes(actionKind.value));
+const expiryOptional = computed(() => ['storage_bonus', 'pause_account', 'pause_uploads', 'pause_jobs', 'pause_remote'].includes(actionKind.value));
 const expiresAt = computed(() => {
     if (expiryOptional.value && actionIndefinite.value) return null;
     const time = actionExpires.value ? new Date(actionExpires.value).getTime() : NaN;
@@ -531,6 +534,8 @@ const actionEffect = computed(() => ({
     resume_account: 'The support pause is removed. Access is recomputed from payment, trial and grant facts.',
     pause_uploads: 'New uploads to workspaces this account owns are refused. Downloads and already issued upload links continue until they expire.',
     resume_uploads: 'New uploads are admitted again under the normal checks.',
+    pause_remote: 'Disconnect the Mac and block both addresses. Direct connections can take up to five minutes to close. The name stays reserved. The owner will need to pair again.',
+    resume_remote: 'The owner can reconnect their Mac and pair devices again. Previous sessions stay signed out.',
     pause_jobs: 'New background jobs for this account are refused. Running jobs continue.',
     resume_jobs: 'New background jobs are admitted again under the normal checks.',
 })[actionKind.value]);
@@ -557,7 +562,7 @@ function buildCommand() {
     if (kind === 'grant') return { kind, expiresAt: expiresAt.value, storageBytes: Math.round(actionGb.value * 1e9) };
     if (kind === 'extend_trial') return { kind, expiresAt: expiresAt.value };
     if (kind === 'storage_bonus') return { kind, bytes: Math.round(actionGb.value * 1e9), expiresAt: expiresAt.value };
-    if (kind === 'pause_account' || kind === 'pause_uploads' || kind === 'pause_jobs') return { kind, expiresAt: expiresAt.value };
+    if (kind === 'pause_account' || kind === 'pause_uploads' || kind === 'pause_jobs' || kind === 'pause_remote') return { kind, expiresAt: expiresAt.value };
     return { kind };
 }
 

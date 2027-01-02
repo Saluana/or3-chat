@@ -331,16 +331,14 @@ it('holds workspace traffic off a replacement pipe until the Mac session is veri
         const { gate, ready, wrapper } = await startGate();
         await vi.waitFor(() => expect(gate.page.value).toBe('workspace'));
         expect(transport.isRemoteWorkspacePaused()).toBe(false);
-        // A pre-limits Mac must not receive an unknown op and disconnect before the first send.
-        const limits = await transport.workspaceFetch('/api/chat/limits?workspaceId=w');
-        expect(await limits.json()).toEqual({ toolIterations: 1, generatedImages: 0 });
-        expect((await transport.workspaceFetch('/api/workspaces/models?workspaceId=w')).status).toBe(501);
+        await transport.workspaceFetch('/api/chat/limits?workspaceId=w');
+        await transport.workspaceFetch('/api/workspaces/models?workspaceId=w');
         const reconnect = gate.connect();
         await checking.promise;
         expect(transport.isRemoteWorkspacePaused()).toBe(true);
         const pull = () => transport.workspaceFetch('/api/sync/pull', { body: JSON.stringify({ scope: { workspaceId: 'w' } }) });
         await expect(pull()).rejects.toThrow(TypeError);
-        expect(calls).toEqual(['session.read', 'session.read']);
+        expect(calls).toEqual(['session.read', 'chat.limits', 'workspace.models', 'session.read']);
         expect(restored).not.toHaveBeenCalled();
         resume.resolve();
         await reconnect;

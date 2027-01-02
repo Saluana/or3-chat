@@ -63,6 +63,38 @@ describe('admin authentication HTTP security', () => {
         expect((await observe('')).status).toBe(401);
         expect(resolveSession).not.toHaveBeenCalled();
     });
+    it('requires same-origin admin intent and JSON before login', async () => {
+        const verify = vi.spyOn(passwordHash, 'verifyPassword');
+        const host = 'admin.example.test';
+        const loginWith = (headers: Record<string, string>) => request(new Request('http://' + host + '/api/admin/auth/login', {
+            method: 'POST', headers: { host, 'content-type': 'application/json', ...headers },
+            body: JSON.stringify({ username: 'admin', password }),
+        }));
+        const origin = 'http://' + host;
+        expect((await loginWith({ origin })).status).toBe(403);
+        expect((await loginWith({ origin: 'http://other.example.test', 'x-or3-admin-intent': 'admin' })).status).toBe(403);
+        expect((await loginWith({ origin, 'x-or3-admin-intent': 'admin', 'content-type': 'text/plain' })).status).toBe(415);
+        expect(verify).not.toHaveBeenCalled();
+    });
+    it('reads only the host-prefixed session in production and expires it on logout', async () => {
+        const local = await signIn();
+        expect(local).toMatch(/^or3_admin=/);
+        vi.stubEnv('NODE_ENV', 'production');
+        const observe = (cookie: string) => request(new Request('http://admin.example.test/api/admin/system/restart-status', {
+            headers: { host: 'admin.example.test', cookie },
+        }));
+        expect((await observe(local)).status).toBe(401);
+        const response = await post('login', { username: 'admin', password }, 'admin.example.test', local);
+        const cookies = response.headers.getSetCookie();
+        const issued = cookies.find(value => value.startsWith('__Host-or3_admin='))!;
+        expect(issued).toMatch(/Path=\/(?:;|$).*HttpOnly.*Secure.*SameSite=Strict/);
+        expect(issued).not.toContain('Domain=');
+        expect(cookies).toContainEqual(expect.stringContaining('or3_admin=; Max-Age=0; Path=/'));
+        const cookie = issued.split(';')[0]!;
+        expect((await observe(cookie)).status).toBe(200);
+        const cleared = await post('logout', {}, 'admin.example.test', cookie);
+        expect(cleared.headers.get('set-cookie')).toMatch(/^__Host-or3_admin=; Max-Age=0; Path=\/;.*Secure/);
+    });
     it('rejects oversized and malformed login bodies', async () => {
         expect((await post('login', { username: 'admin', password, padding: 'x'.repeat(9000) })).status).toBe(413);
         for (const body of [null, { username: 'admin', password: {} }]) expect((await post('login', body)).status).toBe(400);

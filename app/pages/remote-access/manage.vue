@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import PlainCard from '~/components/desktop/PlainCard.vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { directory, DirectoryError } from '~/features/remote-access/directory';
-import { availableForClaim, type RemoteSettings } from '~~/shared/remote-access/hosted';
+import { validRemoteName, workspaceSite, type RemoteSettings } from '~~/shared/remote-access/hosted';
 
 definePageMeta({ layout: false, lockPageProtected: true, lockPageSignInRequired: true });
 const session = useSessionContext({ autoLoad: false });
@@ -17,8 +17,8 @@ const binding = ref<RemoteSettings>();
 const owner = ref('');
 const email = ref('');
 const suffix = computed(() => {
-    const site = binding.value?.workspaceSite;
-    return site ? '.' + new URL(site).hostname : import.meta.client ? '.' + location.hostname : '';
+    const site = import.meta.client ? workspaceSite(location.origin) : '';
+    return site ? '.' + new URL(site).hostname : '';
 });
 const input = ref('');
 const name = computed(() => input.value.trim().toLowerCase());
@@ -57,6 +57,7 @@ function failure(error: unknown) {
     const code = error instanceof DirectoryError ? error.status : 0;
     if (code === 409) return 'That address is taken. Try another name.';
     if (code === 400) return 'Choose another name.';
+    if (code === 423) return 'Remote access is suspended. Contact OR3 support.';
     if (code === 402) return 'A paid OR3 plan is required.';
     if (code === 403 || code === 401) return 'Check your signed-in account and reload this page.';
     return 'Couldn’t confirm the address. Try again.';
@@ -65,7 +66,7 @@ watch([name, retry], ([value], _, cleanup) => {
     available.value = hint.value = '';
     canRetry.value = false;
     if (!value || address.value) return;
-    if (!availableForClaim(value)) {
+    if (!validRemoteName(value)) {
         hint.value = 'Use 3–32 letters or numbers with single hyphens between them. Some names are reserved.';
         return;
     }
@@ -115,7 +116,8 @@ async function copy(url: string) {
         </template>
         <template v-else-if="binding">
             <p v-if="email" class="access-account">{{ email }}</p>
-            <p v-if="!binding.paid">Remote access and custom addresses require a paid OR3 plan.</p>
+            <p v-if="binding.suspended">Remote access is suspended for this account. Contact OR3 support.</p>
+            <p v-else-if="!binding.paid">Remote access and custom addresses require a paid OR3 plan.</p>
             <div v-else-if="address" class="address-group">
                 <h2>Custom address</h2>
                 <span class="select-all font-medium">{{ customUrl }}</span>

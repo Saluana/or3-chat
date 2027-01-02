@@ -83,6 +83,7 @@
 </template>
 
 <script setup lang="ts">
+import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import PlainCard from '~/components/desktop/PlainCard.vue';
 
 definePageMeta({
@@ -160,6 +161,7 @@ async function handleLogin() {
         }
         await $fetch<void, '/api/admin/auth/login'>('/api/admin/auth/login', {
             method: 'POST',
+            headers: ADMIN_HEADERS,
             body: {
                 username: username.value,
                 password: password.value,

@@ -1,12 +1,12 @@
-import { claimableRemoteName, remoteSlug } from './hosted';
+import { validRemoteName, remoteSlug } from './hosted';
 
 // The directory authenticates the exact browser origin separately. Never run
-// customer code in the legacy site shared with the main OR3 application.
+// customer code in the Cloud application.
 export function trustedWorkspaceSite(origin?: string) {
     const match = /^https:\/\/([a-z0-9-]+)\.((?:staging\.)?or3\.net)$/.exec(origin ?? '');
     if (!match) return false;
     const [, name, site] = match;
-    return !!name && (claimableRemoteName(name) || !!remoteSlug(name + '.' + site, 'https://' + site));
+    return !!name && (validRemoteName(name) || !!remoteSlug(name + '.' + site, 'https://' + site));
 }
 
 export const remotePluginModes = ['disabled', 'owner', 'selected', 'everyone'] as const;

@@ -793,7 +793,7 @@ describe('Mac app settings', () => {
             if (action === 'invite') throw new Error('Dashboard did not open');
             const ready = state === 'ready';
             return { mode, state, devices: [...devices], approval, sharedAvailable: ready, pairing: ready && !devices.length, keepAwake: false,
-                origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined };
+                origin: ready ? 'https://m-0123456789ab.or3.net' : undefined };
         });
         Object.assign(bridge, { remoteAccess: remote });
         const wrapper = mountIn(DesktopSettings);
@@ -825,7 +825,7 @@ describe('Mac app settings', () => {
         state = 'ready';
         await vi.advanceTimersByTimeAsync(1500);
         expect(wrapper.get('[data-copy-remote]').text()).toContain('Copy remote link');
-        expect(wrapper.get('img').attributes('alt')).toContain('m-0123456789ab.or3.chat');
+        expect(wrapper.get('img').attributes('alt')).toContain('m-0123456789ab.or3.net');
         approval = { id: 'request', name: 'Safari on iPhone', code: '654321' };
         await vi.advanceTimersByTimeAsync(1500);
         await wrapper.findAll('button').find(item => item.text() === 'Allow')!.trigger('click');
@@ -833,15 +833,15 @@ describe('Mac app settings', () => {
         const list = wrapper.get('[aria-label="Your devices"]');
         expect(list.get('[role=status]').text()).toContain('Pairing Safari on iPhone');
         expect(list.text()).not.toContain('Pair a device');
-        devices.push({ id: 'paired', name: 'Safari on iPhone', hostname: 'm-0123456789ab.or3.chat' });
+        devices.push({ id: 'paired', name: 'Safari on iPhone', hostname: 'm-0123456789ab.or3.net' });
         await vi.advanceTimersByTimeAsync(500);
         expect(list.text()).not.toContain('Pairing');
         expect(list.get('[aria-label="Remove Safari on iPhone"]').isVisible()).toBe(true);
-        devices.push({ id: 'custom', name: 'Safari on iPhone', hostname: 'studio.or3.chat' });
+        devices.push({ id: 'custom', name: 'Safari on iPhone', hostname: 'studio.or3.net' });
         await vi.advanceTimersByTimeAsync(5000);
-        expect(list.text()).toContain('m-0123456789ab.or3.chat');
-        expect(list.text()).toContain('studio.or3.chat');
-        const remove = '[aria-label="Remove Safari on iPhone from studio.or3.chat"]';
+        expect(list.text()).toContain('m-0123456789ab.or3.net');
+        expect(list.text()).toContain('studio.or3.net');
+        const remove = '[aria-label="Remove Safari on iPhone from studio.or3.net"]';
         await list.get(remove).trigger('click');
         await list.get(remove).trigger('click');
         await flushPromises();
@@ -870,7 +870,7 @@ describe('Mac app settings', () => {
         bridge.manageLocalServer = local;
         const remote = vi.fn(async () => ({
             mode: 'private', state: 'ready', devices: [], pairing: true, keepAwake: false,
-            origin: 'https://m-0123456789ab.or3.chat',
+            origin: 'https://m-0123456789ab.or3.net',
         }));
         Object.assign(bridge, { remoteAccess: remote });
         const wrapper = mountIn(DesktopSettings);
@@ -944,7 +944,7 @@ describe('Mac app settings', () => {
         const remote = vi.fn(async (action: string) => {
             if (action === 'disable' || action === 'copy') throw new Error('No confirmation');
             return { mode: ready ? 'private' : 'off', state, devices: [], pairing: ready,
-                sharedAvailable: false, keepAwake: false, origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined };
+                sharedAvailable: false, keepAwake: false, origin: ready ? 'https://m-0123456789ab.or3.net' : undefined };
         });
         Object.assign(bridge, { remoteAccess: remote });
         const wrapper = mountIn(DesktopSettings);
@@ -971,7 +971,7 @@ describe('Mac app settings', () => {
         expect(wrapper.get('[role=alert]').text()).toBe(text);
         remote.mockResolvedValueOnce({ mode: ready ? 'private' : 'off', state: ready ? 'ready' : 'off',
             sharedAvailable: false, keepAwake: false, pairing: ready, devices: [],
-            origin: ready ? 'https://m-0123456789ab.or3.chat' : undefined });
+            origin: ready ? 'https://m-0123456789ab.or3.net' : undefined });
         await action.trigger('click');
         await flushPromises();
         expect(wrapper.find('[role=alert]').exists()).toBe(false);

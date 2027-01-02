@@ -17,6 +17,14 @@ import { WorkspaceLinks } from './workspace-links.ts';
 import { WorkspaceGateway } from './workspace-gateway.ts';
 import { DeviceLock } from './device-lock.ts';
 
+function validBindingOrigin(origin: string, directory: string) {
+    try {
+        const url = new URL(origin);
+        return url.origin === origin && url.protocol === 'https:' && !url.port &&
+            !!remoteSlug(url.hostname, workspaceSite(directory));
+    } catch { return false; }
+}
+
 type Binding = { origin: string; credential: string; revision: number };
 type RegistrationMode = 'invite_only' | 'disabled' | 'open';
 interface Preferences {
@@ -80,8 +88,7 @@ export class WorkspaceHost {
     constructor(options: HostOptions) {
         this.#options = options;
         const { dataDir, directory, key } = options;
-        const url = new URL(directory);
-        if (url.origin !== directory || url.protocol !== 'https:' || url.port || key.length !== 32) throw Error('Invalid settings');
+        if (!workspaceSite(directory) || key.length !== 32) throw Error('Invalid settings');
         const keyStore = { getKey: () => key };
         this.#store = new JournalStore({ dataDir, keyStore, hostName: 'Your Mac' });
         this.#lock = new DeviceLock(this.#store, () => {});
@@ -91,17 +98,16 @@ export class WorkspaceHost {
         if (existing && (!existing.isFile() || existing.nlink !== 1 || existing.size > 16_384)) throw Error('Invalid settings');
         this.#state = existing ? this.#envelope.decrypt<Preferences>(readFileSync(this.#file, 'utf8'), 'workspace') :
             { installationId: randomUUID(), directory, revision: Date.now(), sharingGeneration: 0, keepAwake: false };
-        if (options.restored || this.#state.directory !== directory || !this.#state.binding) {
-            const sameDirectory = this.#state.directory === directory;
-            this.#state.directory = directory;
-            if (options.restored || !sameDirectory) {
-                this.disable(sameDirectory);
-                if (this.#status === 'unavailable') {
-                    this.close();
-                    throw Error('Could not revoke previous workspace');
-                }
-            } else this.forgetDevices();
-        }
+        const sameDirectory = this.#state.directory === directory;
+        this.#state.directory = directory;
+        const binding = this.#state.binding;
+        if (options.restored || !sameDirectory || (binding && !validBindingOrigin(binding.origin, directory))) {
+            this.disable(sameDirectory);
+            if (this.#status === 'unavailable') {
+                this.close();
+                throw Error('Could not revoke previous workspace');
+            }
+        } else if (!binding) this.forgetDevices();
         if (this.#state.binding) this.connect(false);
     }
 
@@ -126,7 +132,7 @@ export class WorkspaceHost {
     private async post<T>(action: 'start' | 'exchange' | 'admit' | 'validate' | 'renew' | 'disconnect', body: unknown, token?: string) {
         const response = await fetch(this.#options.directory + REMOTE_API + '/' + action, {
             method: 'POST', body: JSON.stringify(body), credentials: 'omit', redirect: 'error',
-            headers: { 'content-type': 'application/json', ...(action === 'renew' && { 'x-or3-custom-origin': '1', 'x-or3-workspace-site': '1' }), ...(token && { authorization: 'Bearer ' + token }) },
+            headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) },
             signal: AbortSignal.timeout(10_000),
         });
         // A missing directory route during a rollout says nothing about the
@@ -169,8 +175,7 @@ export class WorkspaceHost {
                     if (!this.current(epoch)) return;
                     if (!result.pending) {
                         const { origin, credential, revision } = result;
-                        if (!remoteSlug(new URL(origin).hostname, this.#options.directory) || new URL(origin).origin !== origin ||
-                            !origin.startsWith('https://') || new URL(origin).port || !/^[\w-]{43}$/.test(credential) ||
+                        if (!validBindingOrigin(origin, this.#options.directory) || !/^[\w-]{43}$/.test(credential) ||
                             !Number.isSafeInteger(revision)) throw new Refused();
                         this.#state.binding = { origin, revision, credential };
                         this.#state.sharedSince = undefined;
@@ -416,11 +421,8 @@ export class WorkspaceHost {
     // The binding identifies the workspace. Links follow the latest lease, even while sharing stays on.
     private linkOrigin(binding: Binding) {
         const name = this.#lease?.addressName;
-        const site = this.#lease?.workspaceSite;
-        const directory = this.#options.directory;
-        const suffix = site && site === workspaceSite(directory) ? site : directory;
-        const label = name && validRemoteName(name) ? name : remoteSlug(new URL(binding.origin).hostname, directory);
-        return label ? 'https://' + label + '.' + new URL(suffix).hostname : binding.origin;
+        if (!name || !validRemoteName(name)) return binding.origin;
+        return 'https://' + name + '.' + new URL(workspaceSite(this.#options.directory)).hostname;
     }
     async request(action: RemoteAccessAction | 'sleep' | 'wake', id?: string): Promise<RemoteAccessStatus & { authorizeUrl?: string }> {
         if (this.#closed || (this.#status === 'unavailable' && action !== 'status' && action !== 'disable')) throw Error('Stopped');

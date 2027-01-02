@@ -102,7 +102,7 @@ function dispatcher(key: string, client: Client, access: WorkspaceAccess): Dispa
             session: { ...payload.session, deploymentAdmin: false }, appAccessAllowed: true,
             remoteTrustedPlugins: allowRemoteTrustedPlugins(access, checked.providerId),
             secretStoreEnabled: payload.secretStoreEnabled, workspaceItemCapability: payload.workspaceItemCapability,
-            explorerCapability: payload.explorerCapability, supportsChatLimits: true, supportsWorkspaceModels: true, supportsRemotePlugins: true,
+            explorerCapability: payload.explorerCapability,
         });
     };
     const resolveInvitation = async (code: unknown, signal: AbortSignal) => {

@@ -10,7 +10,7 @@ const resources = resolve(process.argv[2]);
 const desktop = fileURLToPath(new URL('.', import.meta.url));
 const destination = join(resources, 'local-server');
 const directory = process.env.OR3_MAC_REMOTE_ORIGIN ?? process.env.OR3_REMOTE_ACCESS_ORIGIN;
-if (directory && !/^https:\/\/[a-z0-9.-]+$/.test(directory)) throw Error('Expected an HTTPS remote access origin.');
+if (directory && !['https://or3.chat', 'https://staging.or3.chat'].includes(directory)) throw Error('Expected the OR3 Cloud or staging directory.');
 if (existsSync(destination) || existsSync('.env') || existsSync('.env.production'))
     throw Error('Use an isolated OR3 build source and a fresh Resources directory.');
 const data = mkdtempSync(join(tmpdir(), 'or3-mac-ssr-'));

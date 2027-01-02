@@ -41,7 +41,7 @@ describe('optional hosted billing', () => {
     }
     function sharedMac() {
         const now = Date.now(), relay = 'https://relay.example/';
-        const directory = new RemoteDirectory(store.db, config.baseUrl, true, (user, at) => store.remotePlanEnd(user, at));
+        const directory = new RemoteDirectory(store.db, 'https://or3.chat', true, (user, at) => store.remotePlanEnd(user, at));
         const verifier = secret();
         const { requestId } = directory.start({ installationId: crypto.randomUUID(), hostKey: secret(), verifierHash: digest(verifier) }, now);
         directory.approve(requestId, 'alice', now);
@@ -184,6 +184,10 @@ describe('optional hosted billing', () => {
             ALTER TABLE billing_accounts DROP COLUMN checkout_interval;
             ALTER TABLE billing_accounts DROP COLUMN checkout_managed;
             ALTER TABLE billing_accounts DROP COLUMN matched_interval;
+            ALTER TABLE billing_support DROP COLUMN remote_paused;
+            ALTER TABLE billing_support DROP COLUMN remote_pause_started;
+            ALTER TABLE billing_support DROP COLUMN remote_pause_until;
+            ALTER TABLE billing_support DROP COLUMN remote_pause_action;
             PRAGMA user_version = 4;
         `);
         store.close();
@@ -475,6 +479,33 @@ describe('optional hosted billing', () => {
         clock.mockReturnValue((end + 2 * 86400) * 1000);
         expect(mac.wake().expiresAt).toBeLessThan(Date.now());
         expect(mac.wake().revision).toBe(mac.revision);
+    });
+
+    it('suspends both Mac addresses without changing billing or releasing the custom name', async ({ onTestFinished }) => {
+        await customer();
+        vi.spyOn(stripe.subscriptions, 'list').mockResolvedValue({ data: [subscription()], has_more: false } as never);
+        await service.refresh('alice');
+        const mac = sharedMac();
+        const directory = mac.directory;
+        onTestFinished(installRemoteDirectory(directory));
+        const stopped = directory.onWithdraw = vi.fn();
+        directory.setAddress('alice', 'studio', true, Date.now());
+        const command = (kind: 'pause_remote' | 'resume_remote') => service.supportCommand('alice', {
+            operationId: kind, actor: 'admin', reason: 'Review remote access', expectedRevision: store.account('alice').admin_revision,
+            command: kind === 'pause_remote' ? { kind, expiresAt: null } : { kind },
+        });
+        await command('pause_remote');
+        expect(stopped).toHaveBeenCalledWith(mac.slug);
+        expect(store.status('alice').allowed).toBe(true);
+        expect(directory.admits('a'.repeat(64), Date.now())).toBe(false);
+        for (const name of ['studio', mac.slug]) expect(directory.resolveHost(name + '.or3.net', Date.now())).toBeUndefined();
+        expect(directory.settings('alice', Date.now()).suspended).toBe(true);
+        expect(() => sharedMac()).toThrow('Remote access is suspended');
+        expect(() => directory.setAddress('alice', 'studio', true, Date.now())).toThrow();
+        await command('resume_remote');
+        expect(mac.wake).toThrow();
+        expect(sharedMac().slug).toBe(mac.slug);
+        expect(directory.addressTarget('studio', Date.now())?.slug).toBe(mac.slug);
     });
 
     it.for(['cancellation', 'pause', 'review', 'lapse'])('keeps Shared off after a %s with no intervening Mac request', async (reason, { onTestFinished }) => {

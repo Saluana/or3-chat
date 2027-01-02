@@ -28,6 +28,7 @@ import {
     clearRateLimit,
     getClientIp,
 } from '../../../admin/auth/rate-limit';
+import { requireAdminMutation } from '../../../admin/guard';
 import { requireAdminEnabled } from '../../../utils/admin/is-admin-enabled';
 
 import { useRuntimeConfig } from '#imports';
@@ -58,6 +59,7 @@ interface LoginBody {
  */
 export default defineEventHandler(async (event) => {
     requireAdminEnabled(event);
+    requireAdminMutation(event, { requireJson: true });
 
     enforceGenericAdminRateLimit(event, 'admin-login-ip');
     const body = await readLimitedJsonBody<LoginBody | null>(event);

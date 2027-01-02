@@ -116,9 +116,9 @@ test('packaged Mac server starts offline, signs in, resumes and refuses lost sta
     assert.deepEqual(readAccess('admin'), admin);
     assert.equal((await call(server, '/api/basic-auth/sign-in', { email, password })).status, 200);
     assert.equal((await call(server, '/api/admin/auth/session', undefined, { cookie })).status, 401);
-    const login = await call(server, '/api/admin/auth/login', { username: admin.adminUsername, password: admin.adminPassword });
+    const login = await call(server, '/api/admin/auth/login', { username: admin.adminUsername, password: admin.adminPassword }, { 'x-or3-admin-intent': 'admin' });
     assert.equal(login.status, 200);
-    const session = login.cookies.find(line => line.startsWith('or3_admin='));
+    const session = login.cookies.find(line => line.startsWith('__Host-or3_admin='));
     assert.ok(session && /HttpOnly/i.test(session) && /Path=\/(;|$)/i.test(session));
     const headers = { cookie: session.split(';')[0] };
     for (const path of ['/admin', '/api/admin/auth/session', '/api/admin/workspaces'])

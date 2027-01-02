@@ -24,7 +24,7 @@ interface Options {
     lock: DeviceLock;
     key: StaticKey;
     origin: string;
-    validate(grant: string): Promise<{ session: string; expiresAt: number; origin?: string }>;
+    validate(grant: string): Promise<{ session: string; expiresAt: number; origin: string }>;
     active(): boolean;
     serve(pipe: MessagePipe, owner: Owner): Promise<void>;
 }

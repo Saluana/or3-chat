@@ -4,7 +4,7 @@ import { createError } from 'h3';
 import { withdrawStoredMac } from './runtime';
 import type { LinkOffer } from '../../packages/agent-link/src/contract/linking';
 import { makeRoute, readRoute } from '../../packages/agent-link/src/providers/iroh/route';
-import { availableForClaim, claimableRemoteName, remoteLabel, validRemoteName, workspaceSite, type EnrollmentRequest, type RemoteSettings, type RenewRequest } from '../../shared/remote-access/hosted';
+import { remoteLabel, validRemoteName, workspaceSite, type EnrollmentRequest, type RemoteSettings, type RenewRequest } from '../../shared/remote-access/hosted';
 
 export const secret = () => randomBytes(32).toString('base64url');
 export const digest = (value: string) => createHash('sha256').update(value).digest('base64url');
@@ -26,11 +26,10 @@ export interface Binding {
     expiresAt: number;
     planEnd: number;
     endpoint: string | null;
-    customOrigin: number;
 }
-type Approval = ({ kind: 'mac' } & EnrollmentRequest | { kind: 'device'; slug: string; alias?: string; site?: string; revision: number; verifierHash: string; approvalHash?: string }) &
+type Approval = ({ kind: 'mac' } & EnrollmentRequest | { kind: 'device'; slug: string; alias?: string; revision: number; verifierHash: string; approvalHash?: string }) &
     { expiresAt: number; approvedBy?: string; approvedRevision?: number };
-interface Session { slug: string; alias?: string; site?: string; revision: number; expiresAt: number }
+interface Session { slug: string; alias?: string; revision: number; expiresAt: number }
 interface RelayEntry extends Session {
     kind: 'host' | 'device';
     sessionKey?: string;
@@ -53,41 +52,31 @@ export class RemoteDirectory {
     onDisableAddress?: (slug: string) => void;
     onWithdraw?: (slug: string) => void;
 
+    readonly workspaceOrigin: string;
+
     constructor(
         private readonly db: Database.Database,
         readonly cloudOrigin: string,
         readonly shared: boolean,
-        private readonly paidUntil: (userId: string, now: number) => number,
+        private readonly paidUntil: (userId: string, now: number) => number | null,
         private readonly nextSlug = () => 'm-' + randomBytes(6).toString('hex'),
-        readonly workspaceOrigin = '',
     ) {
-        if (workspaceOrigin && workspaceOrigin !== workspaceSite(cloudOrigin)) throw new Error('Invalid remote workspace site');
+        this.workspaceOrigin = workspaceSite(cloudOrigin);
+        if (!this.workspaceOrigin) throw new Error('Invalid remote workspace site');
         db.exec(`CREATE TABLE IF NOT EXISTS remote_mac_bindings (
             slug TEXT PRIMARY KEY, owner TEXT UNIQUE, installationId TEXT UNIQUE,
             hostKey TEXT UNIQUE, credentialHash TEXT UNIQUE, revision INTEGER NOT NULL,
             mode TEXT NOT NULL DEFAULT 'private' CHECK (mode IN ('private','shared')),
             sharingGeneration INTEGER NOT NULL DEFAULT 0, expiresAt INTEGER NOT NULL DEFAULT 0,
-            planEnd INTEGER NOT NULL DEFAULT 0, endpoint TEXT UNIQUE,
-            customOrigin INTEGER NOT NULL DEFAULT 0
+            planEnd INTEGER NOT NULL DEFAULT 0, endpoint TEXT UNIQUE
         );
         CREATE TABLE IF NOT EXISTS remote_mac_addresses (
             name TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE REFERENCES remote_mac_bindings(slug),
             enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
         )`);
-        // Old builds can only pair at the generated address. Keep forwarding until a capable Mac renews.
-        const columns = db.pragma('table_info(remote_mac_bindings)') as { name: string }[];
-        if (!columns.some(column => column.name === 'customOrigin'))
-            db.exec('ALTER TABLE remote_mac_bindings ADD COLUMN customOrigin INTEGER NOT NULL DEFAULT 0');
     }
 
-    origin(slug: string, site = this.cloudOrigin) { return 'https://' + slug + '.' + new URL(site).hostname; }
-
-    // Keep the generated binding stable for local identities, even when a
-    // newer Mac advertises links on a separate site. 0 = generated only,
-    // 1 = aliases on Cloud, 2 = both sites.
-    private preferredSite(capable: boolean, name?: string) {
-        if (capable && this.workspaceOrigin && (!name || claimableRemoteName(name))) return this.workspaceOrigin;
-    }
+    origin(slug: string) { return 'https://' + slug + '.' + new URL(this.workspaceOrigin).hostname; }
 
     byOwner(owner: string) {
         return this.db.prepare('SELECT * FROM remote_mac_bindings WHERE owner = ?').get(owner) as Binding | undefined;
@@ -95,9 +84,6 @@ export class RemoteDirectory {
     private byName(slug: string) {
         return this.db.prepare('SELECT * FROM remote_mac_bindings WHERE slug = ? AND credentialHash IS NOT NULL')
             .get(slug) as Binding | undefined;
-    }
-    reserved(slug: string) {
-        return !!this.db.prepare('SELECT 1 FROM remote_mac_bindings WHERE slug = ? AND owner IS NOT NULL').get(slug);
     }
     // Also used when the owner reserves a name before connecting their first Mac.
     // Only a successful enrollment can populate the credential or activate this binding.
@@ -113,25 +99,24 @@ export class RemoteDirectory {
     private address(slug: string) {
         const row = this.db.prepare('SELECT name, enabled FROM remote_mac_addresses WHERE slug=?').get(slug) as
             { name: string; enabled: number } | undefined;
-        return row ? { name: row.name, enabled: !!row.enabled } : null;
+        return row && validRemoteName(row.name) ? { name: row.name, enabled: !!row.enabled } : null;
     }
     settings(owner: string, now: number): RemoteSettings {
         const row = this.byOwner(owner);
         const end = this.paidUntil(owner, now);
         const address = row ? this.address(row.slug) : null;
-        const site = this.preferredSite(!row?.installationId || row.customOrigin === 2, address?.name);
         return {
-            workspaceSite: site,
-            origin: row?.installationId ? this.origin(row.slug, site) : null,
+            origin: row?.installationId ? this.origin(row.slug) : null,
             revision: row?.installationId ? row.revision : null,
-            paid: Number.isSafeInteger(end) && end > now,
+            paid: end !== null && Number.isSafeInteger(end) && end > now,
+            suspended: end === null,
             address,
         };
     }
     private checkName(owner: string, name: string) {
         const row = this.byOwner(owner);
         const mine = row && this.address(row.slug);
-        if (!availableForClaim(name) && mine?.name !== name) throw createError({ statusCode: 400, statusMessage: 'Choose another name.' });
+        if (!validRemoteName(name)) throw createError({ statusCode: 400, statusMessage: 'Choose another name.' });
         if (mine ? mine.name !== name : this.db.prepare('SELECT 1 FROM remote_mac_addresses WHERE name=?').get(name))
             throw createError({ statusCode: 409, statusMessage: 'Address unavailable.' });
         return row;
@@ -159,29 +144,24 @@ export class RemoteDirectory {
         }
         return settings;
     }
-    resolveHost(host: string, now: number): { slug: string; alias?: string; site?: string; legacy?: boolean } | undefined {
-        const site = this.workspaceOrigin && remoteLabel(host, this.workspaceOrigin) ? this.workspaceOrigin : undefined;
-        const name = remoteLabel(host, site ?? this.cloudOrigin);
+    resolveHost(host: string, now: number): { slug: string; alias?: string } | undefined {
+        const name = remoteLabel(host, this.workspaceOrigin);
         if (!name) return;
-        if (name.startsWith('m-')) {
-            if (!site) return this.reserved(name) ? { slug: name } : undefined;
-            return this.byName(name)?.customOrigin === 2 ? { slug: name, site } : undefined;
-        }
-        const target = this.addressTarget(name, now);
-        if (!site || !target) return target;
-        if (this.preferredSite(this.byName(target.slug)?.customOrigin === 2, name)) return { ...target, site };
+        if (name.startsWith('m-')) return this.byName(name) ? { slug: name } : undefined;
+        return this.addressTarget(name, now);
     }
     addressTarget(name: string, now: number) {
         if (!validRemoteName(name)) return;
-        const row = this.db.prepare(`SELECT b.slug, b.owner, b.customOrigin FROM remote_mac_addresses a JOIN remote_mac_bindings b USING(slug)
+        const row = this.db.prepare(`SELECT b.slug, b.owner FROM remote_mac_addresses a JOIN remote_mac_bindings b USING(slug)
             WHERE a.name=? AND a.enabled=1 AND b.credentialHash IS NOT NULL AND b.owner IS NOT NULL AND b.planEnd>?`)
-            .get(name, now) as { slug: string; owner: string; customOrigin: number } | undefined;
+            .get(name, now) as { slug: string; owner: string } | undefined;
         if (!row) return;
         const end = this.paidUntil(row.owner, now);
-        if (Number.isSafeInteger(end) && end > now) return { slug: row.slug, alias: name, legacy: !row.customOrigin };
+        if (end !== null && Number.isSafeInteger(end) && end > now) return { slug: row.slug, alias: name };
     }
     private requirePaid(owner: string, now: number) {
         const end = this.paidUntil(owner, now);
+        if (end === null) throw createError({ statusCode: 423, statusMessage: 'Remote access is suspended.' });
         if (end <= now || !Number.isSafeInteger(end)) {
             const row = this.byOwner(owner);
             if (row?.installationId) this.withdraw(row);
@@ -190,8 +170,7 @@ export class RemoteDirectory {
         return end;
     }
 
-    start(input: EnrollmentRequest | { slug: string; alias?: string; site?: string; verifierHash: string }, now: number) {
-        if ('slug' in input && input.site !== undefined && (!this.workspaceOrigin || input.site !== this.workspaceOrigin)) throw denied();
+    start(input: EnrollmentRequest | { slug: string; alias?: string; verifierHash: string }, now: number) {
         if ('slug' in input && input.alias && this.addressTarget(input.alias, now)?.slug !== input.slug) throw denied();
         prune(this.approvals, now);
         const expiresAt = now + APPROVAL;
@@ -216,7 +195,7 @@ export class RemoteDirectory {
             const host = this.active(item.slug, now);
             if (host.owner !== owner || host.revision !== item.revision ||
                 (item.alias && this.addressTarget(item.alias, now)?.slug !== item.slug)) throw denied();
-            return { kind: item.kind, origin: this.origin(item.alias ?? item.slug, item.site) };
+            return { kind: item.kind, origin: this.origin(item.alias ?? item.slug) };
         }
         const old = this.byOwner(owner);
         if (old?.installationId && (old.installationId !== item.installationId || old.hostKey !== item.hostKey)) throw conflict();
@@ -230,12 +209,12 @@ export class RemoteDirectory {
         if (item.kind === 'mac') return { approved: true };
         const approval = secret();
         item.approvalHash = digest(approval);
-        return { approved: true, returnUrl: this.origin(item.alias ?? item.slug, item.site) +
+        return { approved: true, returnUrl: this.origin(item.alias ?? item.slug) +
             '/#device=' + requestId + '&approval=' + approval };
     }
-    exchange(requestId: string, verifier: string, slug: string | null, now: number, alias?: string, site?: string, approval?: string) {
+    exchange(requestId: string, verifier: string, slug: string | null, now: number, alias?: string, approval?: string) {
         const item = this.request(requestId, now);
-        if (digest(verifier) !== item.verifierHash || (item.kind === 'device' ? item.slug !== slug || item.alias !== alias || item.site !== site : slug !== null)) throw denied();
+        if (digest(verifier) !== item.verifierHash || (item.kind === 'device' ? item.slug !== slug || item.alias !== alias : slug !== null)) throw denied();
         const owner = item.approvedBy;
         if (!owner) return { pending: true } as const;
         if (item.kind === 'device' && (!approval || digest(approval) !== item.approvalHash)) throw denied();
@@ -246,7 +225,7 @@ export class RemoteDirectory {
             if (host.owner !== owner || host.revision !== item.revision) throw denied();
             prune(this.sessions, now);
             const cookie = secret();
-            this.sessions.set(digest(cookie), { slug: item.slug, alias, site, revision: item.revision, expiresAt: now + SESSION });
+            this.sessions.set(digest(cookie), { slug: item.slug, alias, revision: item.revision, expiresAt: now + SESSION });
             return { pending: false, cookie } as const;
         }
         const credential = secret();
@@ -258,7 +237,7 @@ export class RemoteDirectory {
             if (collision) throw conflict();
             if (!old) this.reserveBinding(owner);
             this.db.prepare(`UPDATE remote_mac_bindings SET installationId=?, hostKey=?, credentialHash=?,
-                mode='private', revision=revision+1, sharingGeneration=0, customOrigin=0, endpoint=NULL, expiresAt=0, planEnd=? WHERE owner=?`)
+                mode='private', revision=revision+1, sharingGeneration=0, endpoint=NULL, expiresAt=0, planEnd=? WHERE owner=?`)
                 .run(item.installationId, item.hostKey, digest(credential), planEnd, owner);
             const row = this.byOwner(owner);
             if (!row) throw conflict();
@@ -334,7 +313,7 @@ export class RemoteDirectory {
             delete entry.proof;
             const session = this.activeSession(entry.sessionKey, row, now);
             if (session) return { session: entry.sessionKey, expiresAt: session.expiresAt,
-                ...((session.alias || session.site) && { origin: this.origin(session.alias ?? session.slug, session.site) }) };
+                origin: this.origin(session.alias ?? session.slug) };
         }
         throw denied();
     }
@@ -343,10 +322,10 @@ export class RemoteDirectory {
         if (!reg || reg.expiresAt <= now) return false;
         const row = this.byName(reg.slug);
         return !!row && row.revision === reg.revision && row.planEnd > now &&
-            (reg.kind === 'host' || row.expiresAt > now) && this.paidUntil(row.owner, now) > now;
+            (reg.kind === 'host' || row.expiresAt > now) && (this.paidUntil(row.owner, now) ?? 0) > now;
     }
 
-    renew(row: Binding, request: RenewRequest, relayUrl: string, now: number, nativeAddress = false, splitSite = false) {
+    renew(row: Binding, request: RenewRequest, relayUrl: string, now: number) {
         if (request.mode === 'shared' && !this.shared) throw denied();
         if (request.sharingGeneration < row.sharingGeneration ||
             (request.mode !== row.mode && request.sharingGeneration === row.sharingGeneration)) throw conflict();
@@ -360,30 +339,30 @@ export class RemoteDirectory {
         this.admit(row, endpoint, 'host', now);
         const expiresAt = Math.min(now + LEASE, row.planEnd);
         const result = this.db.prepare(`UPDATE remote_mac_bindings SET mode=?, sharingGeneration=?, endpoint=?,
-            planEnd=?, expiresAt=?, customOrigin=? WHERE slug=? AND revision=? AND sharingGeneration=? AND mode=?`)
-            .run(request.mode, request.sharingGeneration, endpoint, row.planEnd, expiresAt, nativeAddress && splitSite ? 2 : Number(nativeAddress), row.slug, row.revision, row.sharingGeneration, row.mode);
+            planEnd=?, expiresAt=? WHERE slug=? AND revision=? AND sharingGeneration=? AND mode=?`)
+            .run(request.mode, request.sharingGeneration, endpoint, row.planEnd, expiresAt, row.slug, row.revision, row.sharingGeneration, row.mode);
         if (!result.changes) throw conflict();
         if (request.mode !== row.mode || request.sharingGeneration !== row.sharingGeneration) this.onWithdraw?.(row.slug);
         if (request.offer && request.offer.endsAt > now) this.offers.set(row.slug, request.offer);
         else this.offers.delete(row.slug);
         const expiredSessions = (request.sessions ?? []).filter(key => !this.activeSession(key, row, now));
         const address = this.address(row.slug);
-        return { origin: this.origin(row.slug), workspaceSite: this.preferredSite(nativeAddress && splitSite, address?.name),
+        return { origin: this.origin(row.slug),
             addressName: address?.enabled ? address.name : undefined,
             revision: row.revision, relayUrl, expiresAt, sharedAvailable: this.shared, expiredSessions };
     }
-    device(cookie: string, slug: string, now: number, alias?: string, site?: string) {
+    device(cookie: string, slug: string, now: number, alias?: string) {
         const session = this.sessions.get(digest(cookie));
-        if (!session || session.expiresAt <= now || session.slug !== slug || session.alias !== alias || session.site !== site) throw denied();
+        if (!session || session.expiresAt <= now || session.slug !== slug || session.alias !== alias) throw denied();
         const row = this.active(slug, now);
         if (session.revision !== row.revision) throw denied();
         const offer = this.offers.get(slug);
         return { row, offer: offer && offer.endsAt > now ? offer : undefined };
     }
-    logout(cookie: string, slug: string, alias?: string, site?: string) {
+    logout(cookie: string, slug: string, alias?: string) {
         const key = digest(cookie);
         const session = this.sessions.get(key);
-        if (session?.slug === slug && session.alias === alias && session.site === site) this.endSession(key);
+        if (session?.slug === slug && session.alias === alias) this.endSession(key);
     }
     private endSession(key: string) {
         if (!this.sessions.delete(key)) return;

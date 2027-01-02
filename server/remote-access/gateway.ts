@@ -19,7 +19,7 @@ interface Peer {
     send(data: string | Uint8Array): unknown;
     terminate(): void;
 }
-type Entry = { kind: 'control' | 'data' } | { kind: 'guest'; slug: string; alias?: string; site?: string };
+type Entry = { kind: 'control' | 'data' } | { kind: 'guest'; slug: string; alias?: string };
 interface Waiting { kind: 'waiting'; for: 'control' | 'data'; deadline: number; source: string }
 interface Host {
     kind: 'host'; peer: Peer; slug: string; revision: number; generation: number; deadline: number;
@@ -79,7 +79,7 @@ export class SharedGateway {
         if (!this.directory.shared || url.protocol !== 'https:' || url.search || url.hash || url.username || url.password) return;
         if (url.pathname === '/remote-access/guest' && origin === url.origin) {
             const target = this.directory.resolveHost(url.host, Date.now());
-            if (target && !target.legacy) return { kind: 'guest', slug: target.slug, alias: target.alias, ...(target.site && { site: target.site }) };
+            if (target) return { kind: 'guest', slug: target.slug, alias: target.alias };
         }
         if (url.origin !== this.directory.cloudOrigin || origin !== null) return;
         if (url.pathname === '/remote-access/control') return { kind: 'control' };
@@ -126,7 +126,7 @@ export class SharedGateway {
         this.sockets.set(peer, pair);
         host.pairs.set(pair.handle, pair);
         this.send(host.peer, JSON.stringify({ type: 'open', handle: pair.handle,
-            ...((entry.alias || entry.site) && { origin: this.directory.origin(entry.alias ?? entry.slug, entry.site) }) }));
+            origin: this.directory.origin(entry.alias ?? entry.slug) }));
     }
     private send(peer: Peer, frame: string | Uint8Array) {
         try {

@@ -22,7 +22,7 @@ On the Mac, open **Admin → Plugins → Whole site → Remote access**. Trusted
 
 Select **Save changes** and reload any open remote tabs. The Mac checks new requests immediately. Reloading removes previously loaded plugin code from the page. Workspace permissions, package approval and grant checks still apply. Isolated plugins keep their existing permissions.
 
-This feature requires an updated Mac app and an **or3.net** workspace address. Legacy **or3.chat** addresses still support isolated plugins. Trusted V2 browser plugins should bundle their client entry and use the host’s Vue and OR3 SDK imports. Direct Mac services, arbitrary server routes and raw secret access are unavailable remotely.
+Both isolated and trusted remote plugins run on **or3.net** workspace addresses. Trusted V2 browser plugins should bundle their client entry and use the host’s Vue and OR3 SDK imports. Direct Mac services, arbitrary server routes and raw secret access are unavailable remotely.
 
 ## The policy model
 

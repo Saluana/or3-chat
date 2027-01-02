@@ -12,10 +12,10 @@ import { memoryStore, until } from './linked-fixture.ts';
 import { WorkspaceHost, type HostOptions } from '../../src/remote/workspace-host.ts';
 import { join } from 'node:path';
 
-async function macFixture(t: TestContext, sharedAvailable = false, directory = 'https://or3.example') {
+async function macFixture(t: TestContext, sharedAvailable = false, directory = 'https://or3.chat') {
     const { dataDir } = fixture(t);
     const network = new MemoryNetwork();
-    const remote = 'https://m-0123456789ab.' + new URL(directory).hostname;
+    const remote = 'https://m-0123456789ab.' + new URL(directory).hostname.replace(/\.chat$/, '.net');
     const calls: string[] = [];
     let publish!: () => void, resume!: (lease: Response) => void;
     const first = new Promise<void>(resolve => { publish = resolve; });
@@ -42,7 +42,6 @@ async function macFixture(t: TestContext, sharedAvailable = false, directory = '
         assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + credential);
         if (action === 'admit') return Response.json({ relayUrl: 'https://relay.example/' });
         if (action === 'renew') {
-            assert.equal(new Headers(init.headers).get('x-or3-workspace-site'), '1');
             if (!sharedAvailable && calls.length > 4) return unavailable;
             publish();
         }
@@ -83,7 +82,7 @@ test('a missing renewal route retries the same Mac binding, but a refused renewa
 test('copy and QR follow the paid name on renewal without changing the enrolled origin', async t => {
     const { host, resume, lease } = await macFixture(t, false, 'https://staging.or3.chat');
     t.mock.timers.tick(120_000);
-    resume(Response.json({ ...lease, addressName: 'my-mac', workspaceSite: 'https://staging.or3.net' }));
+    resume(Response.json({ ...lease, addressName: 'my-mac' }));
     await new Promise(resolve => setImmediate(resolve));
     const ready = await host.request('copy');
     assert.equal(ready.origin, 'https://my-mac.staging.or3.net');
@@ -130,7 +129,7 @@ test('Shared resumes only after registration recovers and stays private when swi
     assert.equal(currentInvite(), lease.origin);
     lease.addressName = 'studio';
     await host.request('pair');
-    assert.equal(currentInvite(), 'https://studio.or3.example');
+    assert.equal(currentInvite(), 'https://studio.or3.net');
     lease.addressName = undefined;
     await host.request('pair');
     assert.equal(currentInvite(), lease.origin);

@@ -1,4 +1,4 @@
-import { defineEventHandler, getCookie, sendRedirect, setResponseHeader, getHeader, type H3Event } from 'h3';
+import { defineEventHandler, getCookie, setResponseHeader, getHeader, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import type { RemoteDirectory } from './directory';
 import { getProxyRequestHost, getProxyRequestProtocol, normalizeProxyTrustConfig } from '../utils/net/request-identity';
@@ -19,7 +19,7 @@ export function remoteHost(event: H3Event, directory: RemoteDirectory) {
     const host = checkedHost(event);
     if ('https://' + host === directory.cloudOrigin) return null;
     const target = directory.resolveHost(host, Date.now());
-    if (!target || target.legacy) throw missing();
+    if (!target) throw missing();
     return target;
 }
 
@@ -43,10 +43,10 @@ export function tenantPath(path: string, method: string) {
         (path.indexOf('/', 1) === -1 && image.test(path))) return 'asset';
 }
 
-export function guardTenant(origin: string, workspaceOrigin = '', main = '') {
+export function guardTenant(origin: string, main = '') {
     // A stale DNS record after a rollback must never expose the Cloud app
     // on a workspace hostname. Without an active site resolveHost returns 404.
-    const suffixes = [origin, workspaceOrigin || workspaceSite(origin)]
+    const suffixes = [origin, workspaceSite(origin)]
         .filter(Boolean).map(base => '.' + new URL(base).hostname);
     const tenant = (host?: string) => suffixes.some(suffix => host?.endsWith(suffix));
     return defineEventHandler(event => {
@@ -73,14 +73,9 @@ export function guardTenant(origin: string, workspaceOrigin = '', main = '') {
         if (purpose !== 'asset') setResponseHeader(event, 'Cache-Control', 'private, no-store');
         const hostname = checkedHost(event);
         const directory = remoteDirectory();
-        if (!purpose || !tenant(hostname) || !directory || directory.cloudOrigin !== origin || directory.workspaceOrigin !== workspaceOrigin) throw missing();
+        if (!purpose || !tenant(hostname) || !directory || directory.cloudOrigin !== origin) throw missing();
         const target = directory.resolveHost(hostname, Date.now());
         if (!target) throw missing();
-        if (target.legacy) {
-            // Keep old Mac builds usable until they can bind passkeys to the custom host.
-            if (purpose !== 'shell') throw missing();
-            return sendRedirect(event, directory.origin(target.slug) + path, 302);
-        }
         if (purpose === 'api') event.context.remoteAccessCookie = cookie;
         if (purpose === 'shell') event.context.remoteAccessShell = 'https://' + hostname;
     });

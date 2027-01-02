@@ -28,6 +28,7 @@ export interface SupportState {
     hostedPause: SupportPause | null;
     uploadPause: SupportPause | null;
     jobPause: SupportPause | null;
+    remotePause: SupportPause | null;
 }
 
 const GB = 1_000_000_000;

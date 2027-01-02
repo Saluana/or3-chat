@@ -34,6 +34,7 @@ let approvedBy = '';
 function failure(error: unknown) {
     status.value = error instanceof DirectoryError ? error.status : 0;
     problem.value = status.value === 402 ? 'Remote access requires a paid OR3 account.'
+        : status.value === 423 ? 'Remote access is suspended for this account. Contact OR3 support.'
         : status.value === 403 ? 'Check the account connected to this Mac. If the request expired, start again on the Mac.'
         : status.value === 409 ? 'Disconnect the previous Mac before connecting a new one.'
         : status.value === 401 ? 'Sign in to continue.'
@@ -84,7 +85,7 @@ async function approve() {
             const destination = new URL(result.returnUrl ?? '');
             const approval = new URLSearchParams(destination.hash.slice(1)).get('approval') ?? '';
             if (!/^[a-zA-Z0-9_-]{43}$/.test(approval) || destination.origin !== request.value.origin ||
-                !(remoteLabel(destination.hostname, location.origin) || remoteLabel(destination.hostname, workspaceSite(location.origin)))
+                !remoteLabel(destination.hostname, workspaceSite(location.origin))
                 || destination.username || destination.password || destination.pathname !== '/'
                 || destination.search || destination.hash !== '#device=' + requestId + '&approval=' + approval) throw new DirectoryError(400);
             location.replace(destination.href);
@@ -102,11 +103,11 @@ async function approve() {
             <p v-if="account?.email" class="text-sm break-all">{{ account.email }}</p>
             <UButton v-if="status === 402" block to="/billing" target="_blank">View plans</UButton>
             <UButton v-if="status === 409" block to="/remote-access/manage" target="_blank">Manage connected Mac</UButton>
-            <template v-if="accountUi && [402, 403, 409].includes(status)">
+            <template v-if="accountUi && [402, 403, 409, 423].includes(status)">
                 <component v-if="switching" :is="accountUi" layout="more-sheet" />
                 <UButton v-else block color="neutral" variant="outline" @click="switching = true">Use another account</UButton>
             </template>
-            <UButton v-if="requestId && ![404, 410].includes(status)" block :color="[402, 409].includes(status) ? 'neutral' : 'primary'"
+            <UButton v-if="requestId && ![404, 410, 423].includes(status)" block :color="[402, 409].includes(status) ? 'neutral' : 'primary'"
                 :variant="[402, 409].includes(status) ? 'outline' : 'solid'" @click="preview">{{ status === 401 ? 'Sign in' : 'Try again' }}</UButton>
         </template>
         <template v-else-if="done">

@@ -22,8 +22,8 @@ const Support = z.object({
         z.object({ kind: z.literal('revoke_grant') }).strict(),
         z.object({ kind: z.literal('extend_trial'), expiresAt: Time }).strict(),
         z.object({ kind: z.literal('storage_bonus'), bytes: z.number().int().min(0), expiresAt: Time.nullable() }).strict(),
-        z.object({ kind: z.enum(['pause_account', 'pause_uploads', 'pause_jobs']), expiresAt: Time.nullable() }).strict(),
-        z.object({ kind: z.enum(['resume_account', 'resume_uploads', 'resume_jobs']) }).strict(),
+        z.object({ kind: z.enum(['pause_account', 'pause_uploads', 'pause_jobs', 'pause_remote']), expiresAt: Time.nullable() }).strict(),
+        z.object({ kind: z.enum(['resume_account', 'resume_uploads', 'resume_jobs', 'resume_remote']) }).strict(),
     ]),
 }).strict();
 
