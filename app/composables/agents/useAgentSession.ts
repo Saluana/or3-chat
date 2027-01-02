@@ -6,6 +6,8 @@
  * Every async result checks `scopeEpoch`, so work captured before a logout,
  * disconnect or workspace switch is dropped instead of applied or replayed.
  */
+import { previewType } from '~~/packages/agent-connector/src/contracts/reply-files';
+import { decodeBase64 } from './media';
 import { computed, nextTick, reactive, shallowReactive, shallowRef, type ComputedRef } from 'vue';
 import {
     birdAppearanceFromRecipe,
@@ -60,9 +62,6 @@ import {
     type AgentRequestMethod,
     type AgentTransport,
 } from './agentTransport';
-
-/** Shown or played as they are. Any other file an agent sends could run as a page of OR3's if opened, so it only downloads. */
-const PLAYABLE = /^(image\/(png|jpeg|webp|gif)|(audio|video)\/[\w.+-]+)$/;
 
 export type AgentSessionStatus =
     /** This page has no way to reach agents. */
@@ -234,13 +233,6 @@ type SendOutcome = ({ outcome: 'sent'; turn?: TurnRecord; message?: MessageEvent
 interface QueuedContent { text: string; attachments: { name: string; mimeType: string; dataBase64: string }[] }
 const toFile = ({ name, mimeType, dataBase64 }: QueuedContent['attachments'][number]) =>
     new File([decodeBase64(dataBase64)], name, { type: mimeType });
-function decodeBase64(data: string) {
-    const raw = atob(data);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    return bytes;
-}
-
 function encodeAttachment(file: File): Promise<{ name: string; mimeType: string; dataBase64: string }> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -1947,7 +1939,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const result = await transport.request<{ dataBase64: string }>('GET', connectorApi.media(threadId, file.id));
         if (!current(epoch)) return;
         const bytes = decodeBase64(result.dataBase64);
-        return bytes.length === file.sizeBytes ? new Blob([bytes], { type: PLAYABLE.test(file.mimeType) ? file.mimeType : 'application/octet-stream' }) : undefined;
+        return bytes.length === file.sizeBytes ? new Blob([bytes], { type: previewType(file.mimeType) }) : undefined;
     }
 
     async function loadMessages(threadId: string, revision?: number) {

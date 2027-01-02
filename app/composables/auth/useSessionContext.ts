@@ -3,7 +3,9 @@
  * Fetches the full session context including workspace info from the server.
  */
 import { computed, ref, watch } from 'vue';
-import { useFetch, useRuntimeConfig, useState } from 'nuxt/app';
+import { useFetch, useRequestEvent, useRuntimeConfig, useState } from 'nuxt/app';
+import { appendResponseHeader } from 'h3';
+import { PROVIDER_PACKAGE_CONTRACTS } from '~~/shared/cloud/provider-compatibility';
 import type { ComputedRef, Ref } from 'vue';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import type { CloudAccess } from '~~/shared/cloud/access';
@@ -247,7 +249,17 @@ export function useSessionContext(
             return { data, pending, error, refresh, applyWorkspaceHome };
         }
 
+        // Nuxt's internal fetch receives rotated credentials on the server.
+        // Only forward the active provider's session cookies to this browser.
+        const cookie = PROVIDER_PACKAGE_CONTRACTS[String(useRuntimeConfig().public.authProvider)]?.ssrSessionCookie;
+        const event = cookie && useRequestEvent();
         const asyncData = useFetch<SessionPayload>('/api/auth/session', {
+            onResponse({ response }) {
+                if (!event) return;
+                for (const value of response.headers.getSetCookie()) {
+                    if (cookie.test(value)) appendResponseHeader(event, 'set-cookie', value);
+                }
+            },
             key: 'auth-session',
             dedupe: 'defer',
             retry: 0,

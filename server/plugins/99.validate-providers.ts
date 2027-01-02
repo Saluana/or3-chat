@@ -18,6 +18,7 @@ import { listBackgroundJobProviderIds } from '../utils/background-jobs/registry'
 import { listRateLimitProviderIds } from '../utils/rate-limit/registry';
 import { parseConnectMaxComputers } from '../connect/config';
 import { useRuntimeConfig } from '#imports';
+import { providerPackageName } from '../../shared/cloud/provider-compatibility';
 import { resolveStrictMode } from '../../shared/cloud/env-contract';
 
 function isStrictMode(): boolean {
@@ -82,14 +83,14 @@ export default defineNitroPlugin(() => {
         if (!authProviders.includes(authProviderId)) {
             errors.push(
                 `auth.provider "${authProviderId}" is not registered. ` +
-                    `Install the provider package that registers it (e.g. or3-provider-${authProviderId}).`
+                    `Install the provider package that registers it (e.g. ${providerPackageName(authProviderId)}).`
             );
         }
         const workspaceStores = listAuthWorkspaceStoreIds();
         if (!workspaceStores.includes(config.sync.provider)) {
             errors.push(
                 `AuthWorkspaceStore for "${config.sync.provider}" is not registered. ` +
-                    `Install the provider package that registers it (e.g. or3-provider-${config.sync.provider}).`
+                    `Install the provider package that registers it (e.g. ${providerPackageName(config.sync.provider)}).`
             );
         }
     }
@@ -100,7 +101,7 @@ export default defineNitroPlugin(() => {
         if (!syncAdapters.includes(syncProviderId)) {
             errors.push(
                 `sync.provider "${syncProviderId}" is not registered. ` +
-                    `Install the provider package that registers it (e.g. or3-provider-${syncProviderId}).`
+                    `Install the provider package that registers it (e.g. ${providerPackageName(syncProviderId)}).`
             );
         }
     }
@@ -111,7 +112,7 @@ export default defineNitroPlugin(() => {
         if (!storageAdapters.includes(storageProviderId)) {
             errors.push(
                 `storage.provider "${storageProviderId}" is not registered. ` +
-                    `Install the provider package that registers it (e.g. or3-provider-${storageProviderId}).`
+                    `Install the provider package that registers it (e.g. ${providerPackageName(storageProviderId)}).`
             );
         }
     }
@@ -121,7 +122,7 @@ export default defineNitroPlugin(() => {
         if (backgroundProviderId !== 'memory' && !listBackgroundJobProviderIds().includes(backgroundProviderId)) {
             errors.push(
                 `backgroundJobs.storageProvider "${backgroundProviderId}" is not registered. ` +
-                    `Install the provider package that registers it (e.g. or3-provider-${backgroundProviderId}).`
+                    `Install the provider package that registers it (e.g. ${providerPackageName(backgroundProviderId)}).`
             );
         }
     }
@@ -145,7 +146,7 @@ export default defineNitroPlugin(() => {
         if (!connectStores.includes(connectProviderId)) {
             errors.push(
                 `connect.provider "${connectProviderId}" is not registered. ` +
-                    `Install a provider package with OR3 Connect support (e.g. or3-provider-${connectProviderId}).`
+                    `Install a provider package with OR3 Connect support (e.g. ${providerPackageName(connectProviderId)}).`
             );
         }
         const relayProviderId = config.connect.relayProvider;

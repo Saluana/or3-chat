@@ -15,6 +15,8 @@ const fields = {
     auth: [
         ['ssrAuthEnabled', 'SSR_AUTH_ENABLED', 'boolean'],
         ['authProvider', ENV_ALIASES.authProvider],
+        // Invitations belong to the instance across authentication providers.
+        ['basicAuthInviteTokenSecret', 'OR3_AUTH_INVITE_TOKEN_SECRET'],
         ['guestAccessEnabled', 'OR3_GUEST_ACCESS_ENABLED', 'boolean'],
     ],
     sync: [
@@ -50,6 +52,23 @@ const fields = {
     clerk: [
         ['clerkPublishableKey', 'NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY'],
         ['clerkSecretKey', 'NUXT_CLERK_SECRET_KEY'],
+    ],
+    postgresql: [
+        ['postgresDatabaseUrl', 'OR3_POSTGRES_DATABASE_URL'],
+        ['postgresConnection', 'OR3_POSTGRES_CONNECTION'],
+    ],
+    supabaseAuth: [
+        ['supabaseOAuthProviders', 'OR3_SUPABASE_OAUTH_PROVIDERS'],
+        ['supabaseConnection', 'OR3_SUPABASE_CONNECTION'],
+        ['supabaseUrl', 'OR3_SUPABASE_URL'],
+        ['supabaseAnonKey', 'OR3_SUPABASE_ANON_KEY'],
+    ],
+    supabaseStorage: [
+        ['supabaseStorageTransfers', 'OR3_SUPABASE_STORAGE_TRANSFERS'],
+        ['supabaseConnection', 'OR3_SUPABASE_CONNECTION'],
+        ['supabaseUrl', 'OR3_SUPABASE_URL'],
+        ['supabaseServiceRoleKey', 'OR3_SUPABASE_SERVICE_ROLE_KEY'],
+        ['supabaseBucket', 'OR3_SUPABASE_BUCKET'],
     ],
     sqliteDriver: [['sqliteDriver', 'OR3_SQLITE_DRIVER']],
     sqliteLocal: [
@@ -174,6 +193,9 @@ function readGroup(
         } else if (kind === 'number') {
             const value = Number(raw);
             if (raw !== '' && Number.isFinite(value)) mapped[key] = value;
+        } else if (key === 'postgresConnection' || key === 'supabaseConnection' || key === 'supabaseStorageTransfers') {
+            // Match runtime defaults without accepting unknown nonempty modes.
+            Object.assign(mapped, { [key]: raw.trim() || (key === 'supabaseStorageTransfers' ? 'standard' : 'local') });
         } else {
             // String selections can come from external providers as well as the built-in catalog.
             Object.assign(mapped, { [key]: raw });

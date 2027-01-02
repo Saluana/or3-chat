@@ -18,5 +18,6 @@ export function resolveEffectiveConnectProvider(
     if (answers.allAdvancedEnabled || answers.connectAdvancedEnabled) {
         return answers.connectProvider;
     }
+    if (answers.syncProvider === 'postgresql') return 'postgresql';
     return answers.syncProvider === 'convex' ? 'convex' : 'sqlite';
 }

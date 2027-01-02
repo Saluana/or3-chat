@@ -73,8 +73,7 @@ function declaredNames(sourceFile: ts.SourceFile): Set<string> {
             result.add(node.name.text);
         } else if (
             ts.isVariableDeclaration(node) ||
-            ts.isParameter(node) ||
-            ts.isBindingElement(node)
+            (ts.isParameter(node) && !ts.isArrowFunction(node.parent))
         ) {
             bindingNames(node.name, result);
         } else if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {
@@ -137,18 +136,23 @@ function autoImportUses(
 ): string[] {
     const declared = declaredNames(sourceFile);
     const found = new Set<string>();
-    const visit = (node: ts.Node): void => {
+    const visit = (node: ts.Node, locals: Set<string>): void => {
+        if (ts.isArrowFunction(node)) {
+            locals = new Set(locals);
+            for (const parameter of node.parameters) bindingNames(parameter.name, locals);
+        }
         if (
             ts.isIdentifier(node) &&
             banned.has(node.text) &&
             !declared.has(node.text) &&
+            !locals.has(node.text) &&
             isIdentifierUse(node)
         ) {
             found.add(node.text);
         }
-        ts.forEachChild(node, visit);
+        ts.forEachChild(node, child => visit(child, locals));
     };
-    visit(sourceFile);
+    visit(sourceFile, new Set());
     return [...found];
 }
 

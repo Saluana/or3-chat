@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WizardSession } from '../../../shared/cloud/wizard/types';
 import { startWizardHost } from '../host';
 
 const TOKEN = 'expected-token';
@@ -52,6 +54,32 @@ describe('wizard host', () => {
         expect(await page.text()).toContain('id="app"');
         expect((await fetch(`${base}/assets/app.js`, { headers })).status).toBe(200);
         expect((await fetch(`${base}/assets/..%2F..%2Fsecret.txt`, { headers })).status).toBe(404);
+    });
+
+    it('commits concurrent copies of a target request once and exposes its ID on resume', async () => {
+        vi.stubEnv('OR3_CLOUD_WIZARD_HOME', parent);
+        try {
+            const url = base + '/api/wizard/session';
+            const headers = { 'x-wizard-token': TOKEN, 'content-type': 'application/json' };
+            const request = async (query: string, body?: string) => {
+                const response = await fetch(url + query, { headers, method: body ? 'PATCH' : 'GET', body });
+                expect(response.status).toBe(200);
+                return (await response.json() as { session: WizardSession }).session;
+            };
+            const { id } = await request('?instanceDir=' + encodeURIComponent(parent));
+            const requestId = randomUUID();
+            const body = JSON.stringify({ sessionId: id, requestId, patch: { envFile: '.env.local' } });
+            const [first, retry] = await Promise.all([request('', body), request('', body)]);
+            expect(first.metadata.lastRequestId).toBe(requestId);
+            expect(first.metadata.revision).toBeTruthy();
+            expect(retry.metadata.revision).toBe(first.metadata.revision);
+            const resumed = await request('?sessionId=' + id);
+            expect(resumed.metadata.lastRequestId).toBe(requestId);
+            expect(resumed.currentStepId).toBe(first.currentStepId);
+            expect(resumed.answers.envFile).toBe('.env.local');
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it('stops when setup hands off to the app', async () => {

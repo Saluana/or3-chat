@@ -4,12 +4,18 @@ import { describe, expect, it } from 'vitest';
 import {
     PROVIDER_PACKAGE_CONTRACTS,
     SUPPORTED_PROVIDER_STACKS,
+    providerIdToModuleId,
+    requiredProviderModules,
+    SUPABASE_PACKAGE,
+    SUPABASE_VERSION,
 } from '~~/shared/cloud/provider-compatibility';
 import {
     AUTH_PROVIDER_ID_LIST,
     STORAGE_PROVIDER_ID_LIST,
     SYNC_PROVIDER_ID_LIST,
 } from '~~/shared/cloud/provider-ids';
+
+import { buildOr3CloudConfigFromEnv } from '../../server/admin/config/resolve-config';
 
 const root = resolve(import.meta.dirname, '../..');
 const rootManifest = JSON.parse(
@@ -36,7 +42,65 @@ function readProviderManifest(packageName: string) {
 }
 
 describe('installed provider package contract', () => {
-    it.each(Object.values(PROVIDER_PACKAGE_CONTRACTS))(
+    it('keeps all six standard packages mandatory and the local stack opt-in', () => {
+        const mandatory = Object.entries(PROVIDER_PACKAGE_CONTRACTS)
+            .filter(([, contract]) => !contract.optional)
+            .map(([id]) => id);
+        expect(mandatory.sort()).toEqual(['basic-auth', 'clerk', 'convex', 'fs', 's3', 'sqlite']);
+        // Source wizard users can have an explicit local dependency.
+        const local = dependencySpecs[SUPABASE_PACKAGE];
+        if (local && local !== SUPABASE_VERSION && local !== '^' + SUPABASE_VERSION) expect(local).toMatch(/^(file:|\.\.?\/|\/)/);
+        if (existsSync(resolve(root, 'node_modules', SUPABASE_PACKAGE, 'package.json'))) {
+            const { path, manifest } = readProviderManifest(SUPABASE_PACKAGE);
+            expect(manifest.name).toBe(SUPABASE_PACKAGE);
+            expect(manifest.exports?.['./nuxt']).toEqual({ import: './dist/module.mjs' });
+            expect(existsSync(resolve(path, '../dist/module.mjs'))).toBe(true);
+        }
+        expect(providerIdToModuleId('postgres')).toBeNull();
+        expect(providerIdToModuleId('custom')).toBeNull();
+        expect(providerIdToModuleId('third-party')).toBe('or3-provider-third-party/nuxt');
+    });
+
+    it('limits SSR credential forwarding to the selected session namespace', () => {
+        const pattern = PROVIDER_PACKAGE_CONTRACTS.supabase?.ssrSessionCookie;
+        const prefix = 'or3_sb_' + 'a'.repeat(16);
+        const session = prefix + '_11111111-1111-1111-1111-111111111111_';
+        expect(pattern?.test(session + 'refresh=value; HttpOnly')).toBe(true);
+        expect(pattern?.test('__Host-' + session + 'access=value; Secure')).toBe(true);
+        for (const value of [prefix + '=pointer', 'other=' + session + 'refresh=value', session + 'other=']) {
+            expect(pattern?.test(value)).toBe(false);
+        }
+        for (const contract of Object.values(PROVIDER_PACKAGE_CONTRACTS).filter(c => !c.optional)) {
+            expect(contract.ssrSessionCookie).toBeUndefined();
+        }
+    });
+
+    it.each(Array.from({ length: 8 }, (_, mask) => mask))(
+        'resolves each package once for role mask %i, including transfer-disabled workspace provisioning',
+        mask => {
+            const env = {
+                SSR_AUTH_ENABLED: 'true',
+                OR3_AUTH_PROVIDER: mask & 1 ? 'supabase' : 'basic-auth',
+                AUTH_PROVIDER: 'clerk',
+                OR3_SYNC_PROVIDER: mask & 2 ? 'postgresql' : 'sqlite',
+                OR3_CLOUD_SYNC_ENABLED: 'false',
+                OR3_SYNC_ENABLED: 'true',
+                NUXT_PUBLIC_STORAGE_PROVIDER: mask & 4 ? 'supabase' : 'fs',
+            };
+            const config = buildOr3CloudConfigFromEnv(env, { strict: false });
+            expect(config.sync.enabled).toBe(false);
+            const modules = requiredProviderModules(config, env).map(item => item.moduleId);
+            const expected = [
+                ...(mask & 1 ? [] : ['or3-provider-basic-auth/nuxt']),
+                ...(mask & 2 ? [] : ['or3-provider-sqlite/nuxt']),
+                ...(mask & 4 ? [] : ['or3-provider-fs/nuxt']),
+                ...(mask ? ['or3-provider-supabase/nuxt'] : []),
+            ];
+            expect(modules.sort()).toEqual(expected.sort());
+        },
+    );
+
+    it.each(Object.values(PROVIDER_PACKAGE_CONTRACTS).filter(contract => !contract.optional))(
         '$packageName loads its exported Nuxt module implementation',
         async ({ packageName }) => {
             const spec = dependencySpecs[packageName];
@@ -75,13 +139,17 @@ describe('provider stack contract parity', () => {
         }
     });
 
-    it.each(
-        SUPPORTED_PROVIDER_STACKS.filter(
-            (stack) => stack.auth || stack.sync || stack.storage,
-        ),
-    )(
-        '$id resolves every selected role to an installed, role-compatible module',
+    it.each(SUPPORTED_PROVIDER_STACKS)(
+        '$id resolves exactly the modules selected by its runtime configuration',
         (stack) => {
+            const env = {
+                SSR_AUTH_ENABLED: String(Boolean(stack.auth)),
+                OR3_AUTH_PROVIDER: stack.auth ?? 'supabase',
+                OR3_SYNC_PROVIDER: stack.sync ?? 'postgresql',
+                NUXT_PUBLIC_STORAGE_PROVIDER: stack.storage ?? 'supabase',
+            };
+            const config = buildOr3CloudConfigFromEnv(env, { strict: false });
+            const expected = new Set<string>();
             const selections = [
                 ['auth', stack.auth],
                 ['sync', stack.sync],
@@ -95,8 +163,10 @@ describe('provider stack contract parity', () => {
                     `${stack.id} has unknown ${role} provider ${id}`,
                 ).toBeDefined();
                 expect(contract!.roles).toContain(role);
-                readProviderManifest(contract!.packageName);
+                expected.add(`${contract!.packageName}/nuxt`);
             }
+            const actual = requiredProviderModules(config, env).map(item => item.moduleId);
+            expect(actual.sort()).toEqual([...expected].sort());
         },
     );
 });

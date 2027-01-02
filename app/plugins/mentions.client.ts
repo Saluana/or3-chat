@@ -51,6 +51,33 @@ function normalizeMessagesPayload(
     return [];
 }
 
+function mentionContext(mentions: MentionIndexApi.MentionItem[], resolved: (string | null)[]): OpenRouterMessage[] {
+    // Build XML-wrapped context with mention metadata
+    const escapeXml = (s: string) =>
+        s
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;');
+
+    return mentions
+        .map((m, idx): OpenRouterMessage | null => {
+            const content = resolved[idx];
+            if (!content) return null;
+            const xml = `<context type="mention" source="${
+                m.source
+            }" id="${escapeXml(m.id)}">\n${escapeXml(
+                content
+            )}\n</context>`;
+            return {
+                role: 'system',
+                content: [{ type: 'text', text: xml }],
+            };
+        })
+        .filter((m): m is OpenRouterMessage => m !== null);
+}
+
 export default defineNuxtPlugin((nuxtApp) => {
     // Check OR3 config feature flag (master toggle)
     const or3Config = useOr3Config();
@@ -231,7 +258,9 @@ export default defineNuxtPlugin((nuxtApp) => {
         { kind: 'action' }
     ));
 
-    // Inject current context from the request-owned editor snapshot.
+    // Native sends resolve files before admission. Only the detached document
+    // for this exact request can skip the second lookup in the legacy filter.
+    const preparedFiles = new WeakSet<object>();
     stopMentionFilter = registerBuiltinMentionFilter(
         hooks,
         async (payload: MessagesPayload) => {
@@ -264,7 +293,8 @@ export default defineNuxtPlugin((nuxtApp) => {
                 return { messages: originalMessages };
             }
 
-            const mentions = module.collectMentions(editorContent as unknown as Parameters<typeof module.collectMentions>[0]);
+            const mentions = module.collectMentions(editorContent)
+                .filter(item => item.source !== 'file' || !preparedFiles.has(editorContent));
             if (mentions.length === 0) {
                 return { messages: originalMessages };
             }
@@ -276,37 +306,22 @@ export default defineNuxtPlugin((nuxtApp) => {
                 return { messages: originalMessages };
             }
 
-            // Build XML-wrapped context with mention metadata
-            const escapeXml = (s: string) =>
-                s
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/"/g, '&quot;')
-                    .replace(/'/g, '&apos;');
-
-            const contextMessages: OpenRouterMessage[] = mentions
-                .map((m, idx): OpenRouterMessage | null => {
-                    const content = resolved[idx];
-                    if (!content) return null;
-                    const xml = `<context type="mention" source="${
-                        m.source
-                    }" id="${escapeXml(m.id)}">\n${escapeXml(
-                        content
-                    )}\n</context>`;
-                    return {
-                        role: 'system',
-                        content: [{ type: 'text', text: xml }],
-                    };
-                })
-                .filter((m): m is OpenRouterMessage => m !== null);
-
+            const contextMessages = mentionContext(mentions, resolved);
             const merged: OpenRouterMessage[] = [
                 ...contextMessages,
                 ...originalMessages,
             ];
 
             return { messages: merged };
+        },
+        async (doc, files) => {
+            const generation = getWorkspaceGeneration();
+            const module = mentionsModule || await loadMentionsModule();
+            if (!module || disposed || generation !== getWorkspaceGeneration()) return null;
+            const resolved = await Promise.all(files.map(module.resolveMention));
+            if (disposed || generation !== getWorkspaceGeneration() || resolved.some(text => !text)) return null;
+            preparedFiles.add(doc);
+            return mentionContext(files, resolved);
         }
     );
 

@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { compare } from 'bcryptjs';
 import { createError, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
+import { requireAccountIdentityAdapter } from './account-identity-adapter';
 import { verifiedAccountSession } from './session';
 import { assertAccountOpen } from '../utils/account-deletion/registry';
 
@@ -45,7 +46,9 @@ export function accountIdentityBinding(providerId: string): string {
     const config: Partial<ReturnType<typeof useRuntimeConfig>> = useRuntimeConfig();
     if (!config.auth?.enabled || config.auth.provider !== providerId) unavailable();
     const scope = providerId === 'basic-auth' ? basicFile()
-        : providerId === 'clerk' ? clerkSecret() : unavailable();
+        : providerId === 'clerk' ? clerkSecret()
+        : requireAccountIdentityAdapter(providerId).binding();
+    if (!scope) unavailable();
     return createHash('sha256').update(JSON.stringify(['or3-identity-v1', providerId, scope])).digest('hex');
 }
 
@@ -148,6 +151,10 @@ export async function verifyAccountDeletion(event: H3Event, subject: Subject, re
         if (!reauth || reauth.length > 512 || typeof claims.ver !== 'number' || !Number.isSafeInteger(claims.ver)) reauthenticate();
         const hash = basicProof(providerUserId, claims.sid, claims.ver);
         if (!await compare(reauth, hash) || hash !== basicProof(providerUserId, claims.sid, claims.ver)) reauthenticate();
+    } else if (providerId !== 'clerk') {
+        if (!reauth || reauth.length > 512 || !await requireAccountIdentityAdapter(providerId).verify(session, reauth)) {
+            reauthenticate();
+        }
     } else {
         if (claims.act || claims.sts === 'pending' || reauth !== undefined) reauthenticate();
         verifyFactorAge(claims, false);
@@ -166,6 +173,11 @@ export async function eraseAccountIdentity(subject: Subject & { identityBinding:
     const { providerId, providerUserId, identityBinding } = subject;
     if (!subject.userId || !providerUserId || accountIdentityBinding(providerId) !== identityBinding) unavailable();
     if (providerId === 'basic-auth') return eraseBasic(providerUserId);
+    if (providerId !== 'clerk') {
+        await requireAccountIdentityAdapter(providerId).erase(providerUserId);
+        if (accountIdentityBinding(providerId) !== identityBinding) unavailable();
+        return;
+    }
     const before = await clerk('users', providerUserId);
     if (!before) return;
     if (accountIdentityBinding(providerId) !== identityBinding) unavailable();

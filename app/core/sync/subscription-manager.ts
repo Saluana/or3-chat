@@ -201,6 +201,7 @@ export class SubscriptionManager {
         this.stopHistoryWatch = undefined;
         this.requestController.abort();
         this.requestController = new AbortController();
+        if (this.pendingCursorAcknowledgement) this.pendingCursorAcknowledgement.inFlight = false;
         const generation = ++this.lifecycleGeneration;
         this.setStatus('connecting');
 
@@ -1025,9 +1026,11 @@ export class SubscriptionManager {
             await this.cursorManager.setCursor(parsed.nextCursor);
             if (!this.isCurrentGeneration(generation)) return;
             await this.cursorManager.markSyncComplete();
-            this.pendingCursorAcknowledgement = {
-                version: parsed.nextCursor, retryAt: this.pendingCursorAcknowledgement?.retryAt,
-            };
+            if (!this.isCurrentGeneration(generation)) return;
+            // The in-flight ACK owns the retry window, even when a live page
+            // advances durable coverage before the server replies.
+            if (this.pendingCursorAcknowledgement) this.pendingCursorAcknowledgement.version = parsed.nextCursor;
+            else this.pendingCursorAcknowledgement = { version: parsed.nextCursor };
         }
         if (!this.isCurrentGeneration(generation)) return;
         const pending = this.pendingCursorAcknowledgement;
@@ -1353,18 +1356,24 @@ export class SubscriptionManager {
         const pending = { version, inFlight: true };
         this.pendingCursorAcknowledgement = pending;
         this.acknowledgeCursor(version).then(() => {
-            if (this.pendingCursorAcknowledgement === pending) this.pendingCursorAcknowledgement = null;
+            if (!this.isCurrentGeneration(generation) || this.pendingCursorAcknowledgement !== pending) return;
+            if (pending.version === version) this.pendingCursorAcknowledgement = null;
+            else {
+                pending.inFlight = false;
+                this.nudge();
+            }
         }, error => {
-            if (!this.isCurrentGeneration(generation) || isAbortLikeError(error)) return;
-            console.warn(`[SubscriptionManager] Failed to update remote cursor after ${phase}:`, error);
-            if (this.pendingCursorAcknowledgement !== pending) return;
+            if (!this.isCurrentGeneration(generation) || this.pendingCursorAcknowledgement !== pending) return;
+            if (!isAbortLikeError(error)) console.warn(`[SubscriptionManager] Failed to update remote cursor after ${phase}:`, error);
             const fault = error as { retryable?: boolean; retryAfterMs?: number } | null;
             const status = snapshotStatus(error);
-            if (isHistoryProtocolBoundary(error) || fault?.retryable === false ||
-                (status !== undefined && status < 500 && status !== 429 && !fault?.retryable)) return;
-            // The next terminal page can retry only if newer coverage or a
-            // different history hasn't already replaced this obligation.
-            this.pendingCursorAcknowledgement = { version, retryAt: Date.now() + cursorAckRetryDelay(fault?.retryAfterMs) };
+            if (isAbortLikeError(error) || isHistoryProtocolBoundary(error) || fault?.retryable === false ||
+                (status !== undefined && status < 500 && status !== 429 && !fault?.retryable)) {
+                this.pendingCursorAcknowledgement = pending.version === version ? null : { version: pending.version };
+                return;
+            }
+            // The next terminal page retries the latest durable watermark.
+            this.pendingCursorAcknowledgement = { version: pending.version, retryAt: Date.now() + cursorAckRetryDelay(fault?.retryAfterMs) };
         });
     }
 

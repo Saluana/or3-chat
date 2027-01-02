@@ -87,16 +87,22 @@ const emit = defineEmits<{
 }>();
 
 const groups = [
-    { field: 'authProvider', title: 'Auth Provider', enabled: 'ssrAuthEnabled', providers: listImplementedProviders('auth') },
-    { field: 'syncProvider', title: 'Sync Provider', enabled: 'syncEnabled', providers: listImplementedProviders('sync') },
-    { field: 'storageProvider', title: 'Storage Provider', enabled: 'storageEnabled', providers: listImplementedProviders('storage') },
+    { field: 'authProvider', title: 'Auth Provider', kind: 'auth' },
+    { field: 'syncProvider', title: 'Workspace Database', kind: 'sync' },
+    { field: 'storageProvider', title: 'Storage Provider', kind: 'storage' },
 ] as const;
 
 const baseFields = computed(() => getVisibleWizardFields(props.step, props.answers)
     .filter((field) => !groups.some((group) => group.field === field.key)));
 
 const providerGroups = computed(() => props.answers.ssrAuthEnabled
-    ? groups.filter((group) => props.answers[group.enabled])
+    ? groups
+        // Accounts still use the workspace store when transfer is disabled.
+        .filter(group => group.kind !== 'storage' || props.answers.storageEnabled)
+        .map(group => ({
+            ...group,
+            providers: listImplementedProviders(group.kind, props.answers.deploymentTarget),
+        }))
     : []);
 
 function providerCardClass(selectedId: string, currentId: string): string {

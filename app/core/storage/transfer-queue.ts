@@ -16,6 +16,7 @@ import type {
     FileTransferDirection,
     RecoverableFileTransferState,
 } from '~~/shared/storage/types';
+import { STORAGE_PROVIDER_IDS } from '~~/shared/cloud/provider-ids';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import {
     computeHashHex,
@@ -66,6 +67,15 @@ type BoundQueueContext = {
 type PartialDownload = { blob: Blob; etag: string; total: number; storageId: string; hash: string };
 const MAX_PARTIAL_DOWNLOAD_BYTES = 16 * 1024 * 1024;
 const OFFLINE_ABORT = new DOMException('Device went offline', 'AbortError');
+
+// Absolute Supabase URLs carry a short-lived bearer grant. Only the relative
+// gateway routes need session cookies. Never follow a redirect with file bytes.
+function transferPolicy(providerId: string, url: string, managed: boolean): RequestInit {
+    if (managed || (providerId === STORAGE_PROVIDER_IDS.supabase && !/^\/(?!\/)/.test(url))) {
+        return { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' };
+    }
+    return {};
+}
 
 function isBrowserOffline(): boolean {
     return typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -1318,7 +1328,7 @@ export class FileTransferQueue {
         const uploadResponse = await workspaceFetch(presign.url, {
             method: resolveUploadMethod(presign),
             headers: uploadHeaders,
-            ...(managed ? { credentials: 'omit', redirect: 'error' } as const : {}),
+            ...transferPolicy(this.provider.id, presign.url, managed),
             body: blob,
             signal,
         }).catch((error: unknown) => {
@@ -1444,7 +1454,7 @@ export class FileTransferQueue {
             storageId: meta.storage_id,
             mimeType: meta.mime_type,
             expiresInMs: urlOptions.expiry_ms,
-            disposition: urlOptions.disposition,
+            disposition: urlOptions.disposition ?? (this.provider.id === STORAGE_PROVIDER_IDS.supabase ? 'attachment' : undefined),
             signal,
         });
         await this.assertTransferActive(transfer, context.db, signal);
@@ -1471,7 +1481,8 @@ export class FileTransferQueue {
         let response = await workspaceFetch(presign.url, {
             method: presign.method ?? 'GET',
             headers,
-            credentials: managed ? 'omit' : 'include',
+            credentials: 'include',
+            ...transferPolicy(this.provider.id, presign.url, managed),
             signal,
         });
         if (partial && (response.status === 416 || (response.status === 206 &&

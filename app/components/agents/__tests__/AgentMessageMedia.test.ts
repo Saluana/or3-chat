@@ -65,3 +65,32 @@ it('sends only connector IDs and a type to Quick Look, leaving the download avai
         setAgentSession(null);
     }
 });
+
+it.each([
+    ['photo.png', 'image/png', 'img'],
+    ['clip.mp4', 'video/mp4', 'video'],
+    ['sound.mp3', 'audio/mpeg', 'audio'],
+    ['project.zip', 'application/zip', ''],
+    ['drawing.svg', 'image/svg+xml', ''],
+])('offers a named download for %s even when playback fails', async (name, mimeType, player) => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const wrapper = mount(AgentMessageMedia, {
+        props: { threadId: 'chat', compact: false, file: { id: 'f', name, mimeType, sizeBytes: 3 },
+            load: async () => new Blob() },
+        global: { stubs: { UIcon: true } },
+    });
+    reveal();
+    await flushPromises();
+    const download = () => wrapper.get('a[download]');
+    expect(download().attributes('download')).toBe(name);
+    expect(download().attributes('hidden')).toBeUndefined();
+    if (player) {
+        expect(wrapper.get(player).attributes('src')).toBe('blob:file');
+        if (player !== 'img') expect(wrapper.get(player).attributes('controls')).toBeDefined();
+        await wrapper.get(player).trigger('error');
+    }
+    expect(wrapper.find('video,audio,img').exists()).toBe(false);
+    expect(download().attributes('href')).toBe('blob:file');
+    expect(download().text()).toContain(name);
+});

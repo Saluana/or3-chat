@@ -1,3 +1,4 @@
+import { unpackReply } from '../reply-files';
 import { recordCipher } from '../adapter';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
@@ -30,9 +31,18 @@ it('takes the test number with words around it, and leaves every other answer al
     try {
         await reply('What would you like me to do with 171317?');
         await reply('What number?');
+        const file = () => client.callTool({ name: 'inbox_reply', arguments: {
+            requestId: crypto.randomUUID(), text: '', attachments: [{ name: 'hello.txt', text: 'Hello' }],
+        } });
+        expect((await file()).isError).toBe(true);
         Object.assign(grant, { status: 'active', challenge: null });
         await reply('It was 171317 before.');
         expect(kept).toEqual(['171317', 'What number?', 'It was 171317 before.']);
+        expect((await reply('')).isError).toBe(true);
+        expect((await file()).isError).toBeFalsy();
+        expect(unpackReply(kept[3]!)).toEqual({ text: '', files: [
+            { name: 'hello.txt', mimeType: 'text/plain', dataBase64: 'SGVsbG8=' },
+        ] });
         for (const tool of (await client.listTools()).tools) expect(tool.description, tool.name).toBeTruthy();
     } finally { await client.close(); }
 });
@@ -44,8 +54,9 @@ it('stores the reply before waiting, then delivers only a newly authenticated fo
     let queued: string | undefined;
     let enabled = true;
     let fresh = true;
+    const save = vi.fn(async (_id: string, _request: string, _answer: string) => ({ receipt, fresh }));
     const store = {
-        replyOnce: async () => ({ receipt, fresh }),
+        replyOnce: save,
         findIssuer: async () => enabled ? { payload: JSON.stringify({ channel: 'one' }) } : undefined,
         queuedMuse: async () => queued,
         read: vi.fn(() => ({ requestId: queued, text: 'follow up' })),
@@ -59,7 +70,8 @@ it('stores the reply before waiting, then delivers only a newly authenticated fo
     const [near, far] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(far), client.connect(near)]);
     const reply = () => client.callTool({ name: 'inbox_reply',
-        arguments: { requestId: crypto.randomUUID(), text: 'hi', waitForNext: true } });
+        arguments: { requestId: crypto.randomUUID(), text: 'hi', waitForNext: true,
+            attachments: [{ name: 'demo.webm', dataBase64: 'AQID' }] } });
     try {
         const pickup = await client.callTool({ name: 'inbox_read', arguments: {} });
         expect(pickup.structuredContent).toEqual({ items: [] });
@@ -67,6 +79,9 @@ it('stores the reply before waiting, then delivers only a newly authenticated fo
         expect(store.read).not.toHaveBeenCalled();
         const pending = reply();
         await vi.waitFor(() => expect(hasWorker('m')).toBe(true));
+        expect(unpackReply(save.mock.calls[0]![2])).toEqual({ text: 'hi', files: [
+            { name: 'demo.webm', mimeType: 'video/webm', dataBase64: 'AQID' },
+        ] });
         queued = crypto.randomUUID();
         notifyWorker('m');
         expect((await pending).structuredContent).toEqual({ replyId: receipt, next: { requestId: queued, text: 'follow up' } });

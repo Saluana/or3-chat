@@ -72,6 +72,9 @@ uses `bun run dev`; the ignored `.or3-dev/host.json` remembers its linked checko
 `--with-tool-card` adds a portable tool and vanilla card to the portable starter.
 `build` bundles declared card entries, dependencies, styles and bounded assets;
 `validate` checks the resulting descriptors and reports unsafe network API usage.
+If validation reports `nuxt-auto-import`, import the name explicitly where you
+use it. For example, `items.map(ref => ref.id)` only defines `ref` inside the
+callback. A separate `ref(0)` still needs its own binding.
 The development watcher includes card sources. **Portable-card grants remain
 unqualified and production execution is disabled on all browsers**; a successful
 build is not browser qualification. See [Tool cards](/documentation/plugins/tool-cards)

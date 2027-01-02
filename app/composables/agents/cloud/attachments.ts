@@ -1,5 +1,7 @@
+import { decodeBase64 } from '../media';
+import { previewType } from '~~/packages/agent-connector/src/contracts/reply-files';
 import { extract } from '~/utils/projects/extract-document';
-import { attachment, MAX_DOWNLOAD_BYTES, MAX_IMAGE_BYTES, type CloudAttachment } from '~~/shared/mcp/attachments';
+import { attachment, MAX_DOWNLOAD_BYTES, MAX_IMAGE_BYTES, type CloudAttachment, type ReplyFile } from '~~/shared/mcp/attachments';
 
 const extensions = '.txt,.md,.csv,.json,.log,.ts,.tsx,.js,.jsx,.py,.vue,.html,.css,.yaml,.yml,.xml,.rs,.go,.sql,.sh';
 export const accept = 'image/png,image/jpeg,image/webp,.pdf,.docx,text/plain,' + extensions;
@@ -48,7 +50,9 @@ export async function prepareFile(file: File, signal: AbortSignal): Promise<Clou
     return attachment.parse({ name, mimeType: 'text/plain', data });
 }
 
-export function attachmentBlob(file: CloudAttachment) {
-    return new Blob([file.mimeType === 'text/plain' ? file.data : Uint8Array.from(atob(file.data), c => c.charCodeAt(0))],
+export function attachmentBlob(file: CloudAttachment | ReplyFile) {
+    if ('dataBase64' in file)
+        return new Blob([decodeBase64(file.dataBase64)], { type: previewType(file.mimeType) });
+    return new Blob([file.mimeType === 'text/plain' ? file.data : decodeBase64(file.data)],
         { type: file.mimeType });
 }

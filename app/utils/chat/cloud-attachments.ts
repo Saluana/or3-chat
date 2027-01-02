@@ -1,3 +1,4 @@
+import { PROVIDER_PACKAGE_CONTRACTS } from '~~/shared/cloud/provider-compatibility';
 import { maxChatReferenceBytes } from '~~/shared/chat/attachment-limits';
 import { workspaceFetch } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
@@ -49,7 +50,7 @@ export async function prepareCloudAttachmentReferences(body: OpenRouterRequestBo
                 continue;
             }
             if (/^sha256:[a-f0-9]{64}$/.test(value)) throw new Error('Missing originating attachment scope.');
-            if (!workspaceId || !provider || !['fs', 's3', 'convex'].includes(provider) || typeof atob !== 'function') continue;
+            if (!workspaceId || !provider || !PROVIDER_PACKAGE_CONTRACTS[provider]?.chatAttachments || typeof atob !== 'function') continue;
             const match = /^(data:(image\/(?:png|jpeg|webp|gif)|application\/pdf);base64,)([a-zA-Z0-9+/]+={0,2})$/.exec(value);
             if (!match || candidates.length >= MAX_REFERENCES || match[3]!.length < 4 * Math.ceil(MIN_REFERENCE_BYTES / 3) || match[3]!.length > 4 * Math.ceil(MAX_REFERENCE_BYTES / 3)) continue;
             const mime = match[2]!;

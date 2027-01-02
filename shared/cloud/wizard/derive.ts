@@ -31,7 +31,7 @@
 import { WIZARD_OWNED_ENV_KEYS } from './catalog';
 import { writeWizardEnvGroup } from './env-fields';
 import {
-    providerIdToModuleId,
+    modulesForSelections, wizardProviderSelections,
 } from '../provider-compatibility';
 import { resolveEffectiveConnectProvider } from './connect-provider';
 import {
@@ -40,6 +40,15 @@ import {
 } from './convex-self-hosted';
 import { usesConvexProvider, usesSqliteProvider } from './provider-usage';
 import type { WizardAnswers } from './types';
+
+// These policies are set by the managed profile only. Source deployments
+// configure them outside the wizard, so an omitted key must survive Apply.
+const managedPolicies = {
+    OR3_AUTH_REGISTRATION_MODE: 'invite_only',
+    OR3_AUTH_AUTO_PROVISION: 'false',
+    OR3_PLUGIN_ZIP_INSTALL_ENABLED: 'false',
+    OR3_ADMIN_ALLOW_REBUILD: 'false',
+};
 
 function csv(value: string[] | undefined): string | undefined {
     if (!value || value.length === 0) return undefined;
@@ -71,7 +80,7 @@ function usesInsecureHttp(urlValue: string | undefined): boolean {
  * - Includes the auth workspace store even when sync transfer is disabled.
  * - Collects other provider IDs based on enable flags.
  * - Filters out local/non-package IDs (see `LOCAL_PROVIDER_IDS`).
- * - Maps each remaining ID to `or3-provider-${id}/nuxt`.
+ * - Resolves each ID to its package before deduplicating module paths.
  * - Returns a sorted, deduplicated array.
  *
  * @example
@@ -81,27 +90,8 @@ function usesInsecureHttp(urlValue: string | undefined): boolean {
  * ```
  */
 export function deriveProviderModules(answers: WizardAnswers): string[] {
-    const providerIds = new Set<string>();
-    if (answers.ssrAuthEnabled) providerIds.add(answers.authProvider);
-    if (answers.ssrAuthEnabled) {
-        // Account provisioning requires this workspace store independently of sync transfer.
-        providerIds.add(answers.syncProvider);
-    }
-    if (answers.ssrAuthEnabled && answers.storageEnabled) {
-        providerIds.add(answers.storageProvider);
-    }
-    if (answers.ssrAuthEnabled && answers.connectEnabled) {
-        providerIds.add(resolveEffectiveConnectProvider(answers));
-    }
-    if (answers.ssrAuthEnabled && answers.limitsEnabled && answers.limitsStorageProvider) {
-        providerIds.add(answers.limitsStorageProvider);
-    }
-
-    return Array.from(providerIds)
-        .map((providerId) => providerId.trim())
-        .filter((providerId) => providerId.length > 0)
-        .map(providerIdToModuleId)
-        .filter((moduleId): moduleId is string => moduleId !== null)
+    return modulesForSelections(wizardProviderSelections(answers))
+        .map(({ moduleId }) => moduleId)
         .sort();
 }
 
@@ -133,12 +123,7 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
     // install/rebuild in the immutable image. Source targets stay configurable.
     const isManagedDocker =
         answers.deploymentTarget === 'docker' && Boolean(answers.ssrAuthEnabled);
-    if (isManagedDocker) {
-        setEnv(env, 'OR3_AUTH_REGISTRATION_MODE', 'invite_only');
-        setEnv(env, 'OR3_AUTH_AUTO_PROVISION', 'false');
-        setEnv(env, 'OR3_PLUGIN_ZIP_INSTALL_ENABLED', 'false');
-        setEnv(env, 'OR3_ADMIN_ALLOW_REBUILD', 'false');
-    }
+    if (isManagedDocker) Object.assign(env, managedPolicies);
 
     writeWizardEnvGroup(env, 'sync', answers);
     writeWizardEnvGroup(env, 'connectEnabled', answers, { connectEnabled: answers.ssrAuthEnabled && answers.connectEnabled });
@@ -173,11 +158,17 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
     setEnv(env, 'OR3_FORWARDED_FOR_HEADER', answers.forwardedForHeader);
 
     if (answers.ssrAuthEnabled) writeWizardEnvGroup(env, 'admin', answers);
+    if (answers.ssrAuthEnabled) {
+        if (answers.syncProvider === 'postgresql') writeWizardEnvGroup(env, 'postgresql', answers);
+        if (answers.authProvider === 'supabase') writeWizardEnvGroup(env, 'supabaseAuth', answers);
+        if (answers.storageEnabled && answers.storageProvider === 'supabase') {
+            writeWizardEnvGroup(env, 'supabaseStorage', answers);
+        }
+    }
     if (answers.authProvider === 'basic-auth') {
         writeWizardEnvGroup(env, 'basicAuth', answers, {
             basicAuthRefreshSecret: answers.basicAuthRefreshSecret || answers.basicAuthJwtSecret,
         });
-        setEnv(env, 'OR3_AUTH_INVITE_TOKEN_SECRET', answers.basicAuthInviteTokenSecret);
     }
     if (answers.authProvider === 'clerk') writeWizardEnvGroup(env, 'clerk', answers);
 
@@ -253,7 +244,7 @@ export function deriveLocalDevConvexEnvLocalUpdates(
 /**
  * Filters a derived env map to only wizard-owned keys.
  * Keys present in `WIZARD_OWNED_ENV_KEYS` but absent from the env map
- * are set to `null`, indicating they should be removed from the env file.
+ * are set to `null` for removal, except for managed-only policies.
  * This ensures non-destructive merge behavior.
  */
 export function deriveWizardOwnedEnvUpdates(
@@ -261,6 +252,7 @@ export function deriveWizardOwnedEnvUpdates(
 ): Record<string, string | null> {
     const updates: Record<string, string | null> = {};
     for (const key of WIZARD_OWNED_ENV_KEYS) {
+        if (Object.hasOwn(managedPolicies, key) && env[key] === undefined) continue;
         updates[key] = env[key] ?? null;
     }
     return updates;

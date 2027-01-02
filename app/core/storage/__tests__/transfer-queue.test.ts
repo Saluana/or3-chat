@@ -372,6 +372,33 @@ describe('FileTransferQueue', () => {
         );
     });
 
+    it.each(['https://bucket.example/object?token=temporary', '/api/storage/supabase/download'])(
+        'isolates signed Supabase byte requests while preserving gateway cookies for %s', async url => {
+            const meta = makeMeta({ storage_id: 'object', storage_provider_id: 'supabase' });
+            const db = createDbStub([meta], []);
+            const provider = makeProvider({
+                id: 'supabase',
+                getPresignedDownloadUrl: vi.fn(async () => ({ url, expiresAt: Date.now() + 60000 })),
+            });
+            const transport = vi.fn(async () => new Response('hello', { headers: { 'content-type': 'application/octet-stream' } }));
+            vi.stubGlobal('fetch', transport);
+            const queue = new FileTransferQueue(db as any, provider, { concurrency: 1 });
+            queue.setWorkspaceId('ws-1');
+            const signal = new AbortController().signal;
+            const task = makeTransfer({ id: 'signed', hash: meta.hash, direction: 'download', state: 'running' });
+            await (queue as any).sendBytes({ url, method: 'PUT', storageId: 'object' }, meta, new Blob(['hello']), task, db, signal);
+            await (queue as any).doDownload(task, signal);
+            expect(provider.getPresignedDownloadUrl).toHaveBeenCalledWith(expect.objectContaining({ disposition: 'attachment' }));
+            if (url.startsWith('https:')) {
+                for (const method of ['PUT', 'GET']) expect(transport).toHaveBeenCalledWith(url, expect.objectContaining({
+                    method, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+                }));
+            } else {
+                expect(transport).toHaveBeenCalledWith(url, expect.objectContaining({ method: 'GET', credentials: 'include' }));
+            }
+        },
+    );
+
     it('runs successful download flow with hash verification and blob persistence', async () => {
         const meta = makeMeta({ storage_id: 'st_1', storage_provider_id: 'provider-1' });
         const db = createDbStub([meta], []);

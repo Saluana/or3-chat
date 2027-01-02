@@ -16,6 +16,7 @@ import { removeRoutine, removeStrayRoutines, saveRoutine } from './routine';
 import { isMuse, museClient } from './issuer';
 import { museDelivery, setMuseDelivery, wakeMuse } from './muse';
 import { subscription } from './dot';
+import { unpackReply } from './reply-files';
 import { packQuestion, presentTurn, unpackQuestion } from './attachments';
 import type { Grant } from './store';
 
@@ -65,6 +66,7 @@ async function handle(event: H3Event, action: Action) {
     const { store, generation } = app;
     const body = event.method === 'GET' ? undefined : await readLimitedJsonBody(event, action === 'send' ? 1280 * 1024 : 65536);
     // Older tabs validate responses strictly and used disconnect + erase for setup cancellation.
+    const replyFiles = getHeader(event, 'x-or3-reply-files') === '1';
     const currentClient = getHeader(event, 'x-or3-inbox-version') === '2';
     const tools = !!store.agentTools && getHeader(event, 'x-or3-agent-tools') === '1' &&
         can(session, 'workspace.write', { kind: 'workspace', id: workspace }).allowed;
@@ -150,7 +152,7 @@ async function handle(event: H3Event, action: Action) {
             if (!query.before && getHeader(event, 'x-or3-muse-recovery') === '1' && isMuse(g.binding) &&
                 app.muse && await store.findIssuer('MuseSignal', id)) page.museRecovery = await store.museRecovery?.(id);
             return { ...page, turns: await Promise.all(page.turns.map(async turn => {
-                const item = presentTurn(turn);
+                const item = presentTurn(turn, replyFiles);
                 if (tools && g.status === 'active' && turn.state === 'fetched') {
                     const calls = await reviews(store, g, turn.requestId);
                     if (calls.length) return { ...item, tools: calls };
@@ -161,8 +163,13 @@ async function handle(event: H3Event, action: Action) {
         case 'status': {
             const turn = await store.status(id, getRouterParam(event, 'client') ?? '') ?? fail('missing');
             const { attachment } = getQuery(event);
-            if (attachment === undefined) return presentTurn(turn);
-            if (typeof attachment !== 'string' || !/^\d+$/.test(attachment)) fail('invalid');
+            if (attachment === undefined) return presentTurn(turn, replyFiles);
+            if (typeof attachment !== 'string') fail('invalid');
+            if (/^reply-\d+$/.test(attachment)) {
+                if (!turn.reply) fail('missing');
+                return unpackReply(turn.reply.text).files?.[Number(attachment.slice(6))] ?? fail('missing');
+            }
+            if (!/^\d+$/.test(attachment)) fail('invalid');
             return unpackQuestion(turn.text).files?.[Number(attachment)] ?? fail('missing');
         }
         case 'cancelSetup': {
@@ -206,7 +213,7 @@ async function handle(event: H3Event, action: Action) {
             if (!isPull(g.binding) && app.dot && (!await subscription(app, g) || process.env.OR3_MCP_DISPATCH !== 'true')) fail('denied');
             const turn = await store.send(id, input.clientId, packQuestion(input.text, input.attachments));
             if (isMuse(g.binding)) wakeMuse(id);
-            return presentTurn(turn);
+            return presentTurn(turn, replyFiles);
         }
         case 'retry': {
             z.strictObject({}).parse(body);
@@ -219,7 +226,7 @@ async function handle(event: H3Event, action: Action) {
         }
         case 'stop':
             await authorize(id, false, store);
-            return presentTurn(await store.stop(id, getRouterParam(event, 'request') ?? ''));
+            return presentTurn(await store.stop(id, getRouterParam(event, 'request') ?? ''), replyFiles);
     }
 }
 

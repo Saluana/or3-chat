@@ -83,7 +83,7 @@ it.each(['sqlite', 'convex'])('pairs and answers through HTTP with %s, enforces 
         async function call(url: string, body?: unknown, method = body ? 'POST' : 'GET', current = true) {
             const response = await fetch(new URL(url, origin), {
                 method, redirect: 'manual', body: JSON.stringify(body), headers: {
-                    ...(current ? { 'x-or3-inbox-version': '2', 'x-or3-muse-recovery': '1' } : {}),
+                    ...(current ? { 'x-or3-inbox-version': '2', 'x-or3-reply-files': '1', 'x-or3-muse-recovery': '1' } : {}),
                     origin, accept: 'text/html', 'content-type': 'application/json', 'x-or3-agents-intent': 'link',
                     'x-or3-cloud-intent': 'mutation', cookie: [...jar.values()].join('; '),
                 },
@@ -146,7 +146,25 @@ it.each(['sqlite', 'convex'])('pairs and answers through HTTP with %s, enforces 
         await dispatch();
         clock.mockRestore();
         expect(store.status(id, 'stable')?.alert).toBe('accepted');
-        const item = await agent.answer('answer');
+        const zip = { name: 'project.zip', dataBase64: Buffer.alloc(100000, 17).toString('base64') };
+        const item = await agent.answer('answer', [zip, { name: 'readme.md', text: 'REPLY_ONLY 🐦' }]);
+        const replyUrl = turns + '/stable?attachment=reply-0';
+        const history = cloudTurnsPage.parse(await (await call(turns)).json());
+        expect(history.turns.at(-1)?.reply?.attachments).toMatchObject([
+            { id: 'reply-0', name: zip.name, sizeBytes: 100000, mimeType: 'application/zip' },
+            { id: 'reply-1', name: 'readme.md', mimeType: 'text/markdown' },
+        ]);
+        expect(JSON.stringify(history)).not.toContain(zip.dataBase64);
+        expect(await (await call(replyUrl)).json()).toEqual({ ...zip, mimeType: 'application/zip' });
+        expect(await (await call(turns + '/stable?attachment=reply-1')).json()).toMatchObject({
+            dataBase64: Buffer.from('REPLY_ONLY 🐦').toString('base64'),
+        });
+        expect((await call(turns + '/stable?attachment=reply-2')).status).toBe(404);
+        expect(await (await call(turns + '/stable?attachment=0')).json()).toEqual(file);
+        const legacy = cloudTurnsPage.parse(await (await call(turns, undefined, 'GET', false)).json());
+        expect(legacy.turns.at(-1)?.reply?.attachments).toBeUndefined();
+        expect(JSON.stringify(legacy)).not.toContain(zip.dataBase64);
+        expect(JSON.stringify(log.mock.calls)).not.toContain('REPLY_ONLY');
         const info = item.attachments![0]!;
         expect(info.sizeBytes).toBe(file.data.length);
         const url = info.downloadUrl!;
@@ -173,9 +191,11 @@ it.each(['sqlite', 'convex'])('pairs and answers through HTTP with %s, enforces 
         expect(JSON.stringify(log.mock.calls)).not.toContain('OR3_END');
         expect(cloudTurnsPage.parse(await (await call(turns)).json()).turns.at(-1)?.reply?.text).toBe('answer');
         fixture.owner = 'other';
+        expect((await call(replyUrl)).status).toBe(404);
         expect((await call(turns)).status).toBe(404);
         fixture.owner = 'owner';
         fixture.workspace = 'other';
+        expect((await call(replyUrl)).status).toBe(404);
         expect((await call(turns)).status).toBe(404);
         fixture.workspace = 'ws';
         expect((await call(turns, { ...input, clientId: 'new' })).status).toBe(200);
@@ -189,8 +209,10 @@ it.each(['sqlite', 'convex'])('pairs and answers through HTTP with %s, enforces 
         fixture.member = true;
         expect((await call(base + '/history', {}, 'DELETE', false)).status).toBe(409);
         expect(store.status(id, 'stable')?.requestId).toBe(turn.requestId);
+        expect((await call(replyUrl)).status).toBe(200);
         expect((await call(base + '/history', {}, 'DELETE')).status).toBe(200);
         expect(store.get(id)).toBeUndefined();
+        expect((await call(replyUrl)).status).toBe(404);
         const actor = { owner: 'owner', workspace: 'ws' };
         const expiring = store.invite(actor, 'expiring', 'test-digest', 1);
         store.pair(actor, 'test-digest', 'test-binding', 'test-challenge', 1);

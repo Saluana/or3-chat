@@ -318,6 +318,8 @@ alone do not provide this feature. Upgrade the three components together and
 initialize the workspace history before enabling the
 [cloud agents trial](/documentation/cloud/environment-reference#cloud-agents-trial).
 
+For [cloud agent file replies](/documentation/guides/experimental-agent-chat#get-files-from-a-cloud-agent), use matching templates with `mcp_turns.answer_size` and the `answer` payload kind. Earlier templates reject answers over 16 KiB. Large answers are split across private payload records in one transaction and removed with the turn. No backfill is required.
+
 With Convex selected for sync, the server checks workspace membership in Convex
 and uses that deployment for inbox messages, attachment data, OAuth records,
 delivery state and per-connection tool permissions. Keep the MCP signing and

@@ -5,10 +5,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { packQuestion, presentTurn, unpackQuestion } from '../attachments';
 import { describeFile, openDownload, renewFile } from '../downloads';
-import { registerInbox } from '../tools';
+import { packReply, unpackReply } from '../reply-files';
+import { registerInbox, replyInput } from '../tools';
 import type { Grant, InboxStore } from '../store';
 import { sendCloudTurn, type CloudTurn } from '../../../shared/mcp/cloud-agents';
-import { MAX_DOWNLOAD_BYTES } from '../../../shared/mcp/attachments';
+import { MAX_DOWNLOAD_BYTES, MAX_REPLY_BYTES } from '../../../shared/mcp/attachments';
 
 const doc = { name: 'a.txt', mimeType: 'text/plain' as const, data: 'hello' };
 const image = { name: 'picture.jpg', mimeType: 'image/jpeg' as const, data: '/9j/2Q==' };
@@ -36,6 +37,26 @@ it('preserves literal text, binds files to the stored question and keeps bytes o
     expect(view.attachments?.map(a => a.name)).toEqual(['a.txt', 'picture.jpg']);
     expect(JSON.stringify(view)).not.toContain(image.data);
     expect(JSON.stringify(view)).not.toContain(doc.data);
+});
+
+it('checks reply content and filenames before committing any part of an answer', () => {
+    const check = (...attachments: unknown[]) =>
+        replyInput.safeParse({ requestId: crypto.randomUUID(), text: '', attachments }).success;
+    const file = { name: 'data.bin', dataBase64: 'AQID' };
+    expect(check(file, { name: 'sample.txt', text: 'Hello' })).toBe(true);
+    expect(check(file, file, file, file, file)).toBe(false);
+    expect(check({ name: 'data.bin' })).toBe(false);
+    expect(check({ ...file, text: 'two sources' })).toBe(false);
+    expect(check({ ...file, dataBase64: 'xxxx!!' })).toBe(false);
+    expect(check({ ...file, url: 'https://example.org' })).toBe(false);
+    for (const name of ['../unsafe', 'a\\b', 'report\u202Etxt', 'CON.zip', '..'])
+        expect(check({ ...file, name })).toBe(false);
+    const full = { name: 'full.txt', text: 'é'.repeat(MAX_REPLY_BYTES / 2) };
+    expect(check(full)).toBe(true);
+    expect(check(full, file)).toBe(false);
+    const packed = packReply('', [file]);
+    expect(unpackReply(packReply(packed))).toEqual({ text: packed });
+    expect(unpackReply(packed).files?.[0]).toEqual({ ...file, mimeType: 'application/octet-stream' });
 });
 
 it('returns all Unicode sections and native images in one repeatable read', async () => {

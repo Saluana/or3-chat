@@ -39,8 +39,14 @@ const handleMcp = mcpHandler(async event => {
     await limit(event, 'grant:' + grant.id, 90);
     if (event.method !== 'POST') throw createError({ statusCode: 405 });
     if (getHeader(event, 'content-type')?.split(';')[0] !== 'application/json') throw createError({ statusCode: 415 });
-    const body = await readLimitedJsonBody(event, 65536);
+    // A 2 MiB binary reply grows to ~2.67 MiB on the wire. Keep the smaller
+    // control-message budget for all other calls.
+    const body = await readLimitedJsonBody(event, 3 * 1024 * 1024);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 });
+    const params = 'params' in body && body.params;
+    const reply = 'method' in body && body.method === 'tools/call' && params && typeof params === 'object'
+        && 'name' in params && params.name === 'inbox_reply';
+    if (!reply && Buffer.byteLength(JSON.stringify(body)) > 65536) throw createError({ statusCode: 413 });
     return { body, register: server => {
         // ChatGPT scans tools at install time. Their calls still require owner confirmation.
         if (app.dot || grant.status !== 'confirm') registerInbox(server, access, audit, app, isMuse(grant.binding) ? event.node.res : undefined);

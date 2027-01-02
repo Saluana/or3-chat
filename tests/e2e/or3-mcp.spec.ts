@@ -1,5 +1,6 @@
 /** Run with `bun server/mcp/__tests__/journey.ts`: made-up data, a scripted agent and nothing outside this computer. */
-import { mkdir } from 'node:fs/promises';
+import { zipSync } from 'fflate';
+import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { registerConnectorOwner } from './fixtures/connectors-cloud-owner';
@@ -173,7 +174,12 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await page.reload();
         await expect(said(page, 'What is on my list today?')).toBeVisible();
         await expect(box(page)).toHaveValue('A second thought');
-        await agent.answer('Two things: call the garden shop, and water the lemon tree.');
+        const archive = Buffer.from(zipSync({ 'garden.txt': Buffer.from('Water the lemon tree') }));
+        const logo = await readFile('public/logos/logo-192.png');
+        await agent.answer('Two things: call the garden shop, and water the lemon tree.', [
+            { name: 'logo.png', dataBase64: logo.toString('base64') },
+            { name: 'garden.zip', dataBase64: archive.toString('base64') },
+        ]);
         await expect(said(page, 'Two things: call the garden shop, and water the lemon tree.')).toBeVisible({ timeout: 20_000 });
         await expect(page.locator('.cloud-notice')).toHaveCount(0);
 
@@ -186,6 +192,24 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await page.reload();
         await expect(said(page, 'Two things: call the garden shop, and water the lemon tree.')).toHaveCount(1);
         await expect(said(page, 'A second answer')).toHaveCount(0);
+
+        const image = page.getByRole('img', { name: 'logo.png', exact: true });
+        await expect(image).toBeVisible();
+        await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+        const zip = page.getByRole('link', { name: 'Download garden.zip' });
+        await expect(zip).toBeVisible();
+        const downloading = page.waitForEvent('download');
+        await zip.click();
+        const download = await downloading;
+        expect(download.suggestedFilename()).toBe('garden.zip');
+        expect((await readFile(await download.path())).equals(archive)).toBe(true);
+        await page.screenshot({ path: `${pictures}/12-attachments.png`, animations: 'disabled' });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await zip.scrollIntoViewIfNeeded();
+        await expect(zip).toBeInViewport();
+        await expect(page.getByRole('link', { name: 'Download logo.png' })).toBeVisible();
+        await page.screenshot({ path: `${pictures}/12-attachments-phone.png`, animations: 'disabled' });
+        await page.setViewportSize({ width: 1280, height: 860 });
 
         // Offline: the words stay, and are sent once when asked again
         await context.setOffline(true);
@@ -202,7 +226,30 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await expect(button(page, 'Send message')).toBeEnabled();
         await button(page, 'Send message').click();
         await expect(box(page)).toHaveValue('');
-        await agent.answer('I will.\n\n- **18:00** water the lemon tree\n- then the garden shop');
+        // Record a small local WebM with Chromium's own codec, without a binary fixture.
+        const video = await page.evaluate(async () => {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d')!;
+            const stream = canvas.captureStream(12);
+            const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+            const result = new Promise<Blob>(resolve => { recorder.ondataavailable = event => resolve(event.data); });
+            recorder.start();
+            for (let i = 0; i < 4; i++) {
+                ctx.fillRect(i * 70, 30, 50, 70);
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+            recorder.stop();
+            stream.getTracks().forEach(track => track.stop());
+            return Array.from(new Uint8Array(await (await result).arrayBuffer()));
+        });
+        await agent.answer('I will.\n\n- **18:00** water the lemon tree\n- then the garden shop', [
+            { name: 'preview.webm', dataBase64: Buffer.from(video).toString('base64') },
+        ]);
+        const player = page.locator('video[aria-label="preview.webm"]');
+        await expect(player).toBeVisible({ timeout: 20_000 });
+        await player.evaluate(async (el: HTMLVideoElement) => { el.muted = true; await el.play(); });
+        await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.videoWidth)).toBeGreaterThan(0);
+        await expect(page.getByRole('link', { name: 'Download preview.webm' })).toBeVisible();
         await expect(page.locator('[data-msg-id]').getByText('I will.')).toBeVisible({ timeout: 20_000 });
         expect((await read()).filter(turn => turn.text === 'Remind me at six')).toHaveLength(1);
         await picture(page, '14-chat');
@@ -272,7 +319,7 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await expect(said(page, 'Yes, I don’t need that computer.')).toBeVisible();
 
         // Disconnect, with the chat kept
-        await page.locator('.cloud-name').click();
+        await page.getByRole('main', { name: agentName }).getByRole('button', { name: 'About ' + agentName }).click();
         await picture(page, '15-about');
         await page.locator('[data-ask-end]').click();
         await expect(page.locator('.cloud-details').getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -287,6 +334,9 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await picture(page, '17-disconnected');
         await page.reload();
         await expect(said(page, 'Hello, phone.')).toBeVisible();
+        // Offscreen files are loaded only as the reader scrolls back to them.
+        await said(page, 'What is on my list today?').scrollIntoViewIfNeeded();
+        await expect(zip).toBeInViewport();
         await expect(agent.answer('Too late')).rejects.toThrow();
         expect(problems).toEqual([]);
     } finally {
