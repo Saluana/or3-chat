@@ -5,7 +5,7 @@ import { guardTenant } from '../remote-access/origin';
 export default defineNitroPlugin(app => {
     if (import.meta.prerender) return;
     const config = useRuntimeConfig().public;
-    const origin = String(config.remoteAccessOrigin ?? '');
+    const origin = config.remoteAccessOrigin;
     // The hosted billing origin is independent of remote access settings.
     const main = config.hostedBillingEnabled === true ? new URL(process.env.OR3_BILLING_BASE_URL ?? '').host : '';
     if (!origin && !main) return;

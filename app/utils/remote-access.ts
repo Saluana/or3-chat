@@ -18,7 +18,7 @@ export function isRemoteAccess(): boolean {
     const hostname = (window.location as Partial<Location> | undefined)?.hostname;
     if (!hostname?.includes('.')) return false;
     const config = useRuntimeConfig().public;
-    return remote = !!remoteLabel(hostname, workspaceSite(String(config.remoteAccessOrigin ?? '')));
+    return remote = !!remoteLabel(hostname, workspaceSite(config.remoteAccessOrigin));
 }
 
 /** The phone can be online while the Mac is asleep or still verifying the workspace. */
