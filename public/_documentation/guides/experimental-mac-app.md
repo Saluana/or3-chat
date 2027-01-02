@@ -93,11 +93,11 @@ After **Allow**, the Mac shows pairing progress until your device appears under 
 
 In the remote browser, choose **Connect with OpenRouter** and authorize in the same tab. Unlock the workspace again if asked. The Mac saves the key for your account. Only connect to a Mac you trust.
 
-Remote chat uses the chat limits set on your Mac.
+Remote chat uses the chat limits set on your Mac. To use a plugin tool in a model reply, open the chat on the Mac. Your tool selections stay saved. Members’ uploads and downloads share a speed limit to leave room for chat.
 
 Use the Mac app itself to open local agents. Changes to unrelated AI preferences leave the Mac’s Agents setting alone.
 
-Both copy actions show **Copied** when the clipboard is ready. **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
+Both copy actions show **Copied** when the clipboard is ready. **Copy remote link** copies your HTTPS address. The address stays the same while the Mac sleeps. Wake the Mac and reopen OR3 before retrying. A sleeping Mac alone doesn’t require pairing again. **Copy local URL** works only on this Mac. Switching servers, closing the lid or quitting OR3 interrupts remote access. With **Keep awake on power** enabled, leave the lid open, OR3 running and the charger connected. Keep the tab open if a download stops. For files up to 16 MiB, OR3 can resume from the last received byte after it reconnects and checks that the file is unchanged. If a reply stops, let the workspace reconnect and check the chat before sending again.
 
 You can use **My plugins** and change workspace model settings remotely. Portable plugins run in isolation with the permissions granted on your Mac. On an **or3.net** workspace, trusted V2 plugins are available to the Mac owner by default. They can read chats and act as the signed-in person. Everyone requires closed or invite-only registration. Open **Admin → Plugins → Whole site → Remote access** on your Mac to change who can use them. Installation and grant review stay on the Mac.
 

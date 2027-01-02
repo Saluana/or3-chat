@@ -98,6 +98,28 @@ it('streams files and concurrent replies with backpressure, cancellation and int
     expect(sends).toBe(2);
 });
 
+it('paces shared uploads and downloads together without delaying chat', async () => {
+    const { server, pipe } = await openPipe();
+    const client = workspaceChannel(pipe, undefined, true);
+    const file = new Blob([new Uint8Array(1024 * 1024)]);
+    const host = workspaceChannel(server, async (op, body) => {
+        await new Response(body).arrayBuffer();
+        return op === 'file.download' ? new Response(file.stream()) : Response.json('ok');
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'performance'] });
+    try {
+        await client.request('file.upload', file);
+        const download = (await client.request('file.download', {})).arrayBuffer();
+        const finished = vi.fn();
+        void download.then(finished);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await (await client.request('chat.stream', {})).json()).toBe('ok');
+        expect(finished).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect((await download).byteLength).toBe(file.size);
+    } finally { vi.useRealTimers(); client.close(); await host.done; }
+});
+
 it('streams files beyond the 32 MiB message ceiling in either direction', async () => {
     const { server, client } = await pair();
     const size = 33 * 1024 * 1024;
@@ -289,11 +311,7 @@ it('pins the listener, separates cookie jars, resumes an approved guest and reje
         const replacement = await workspaceFetch(await grant(), { headers: { Range: 'bytes=2-', 'If-Range': changed } });
         expect(replacement.status).toBe(200);
         expect(await replacement.text()).toBe('hello');
-        const file = new URL(await grant(), origin).searchParams.get('handle')!;
-        const legacy = await owner.client.request('file.download', {}, undefined, { file });
-        expect(legacy.headers.has('etag')).toBe(false);
-        expect(await legacy.text()).toBe('hello');
-        expect(downloads).toEqual([[undefined, undefined], ['bytes=2-', etag], ['bytes=2-', changed], [undefined, undefined]]);
+        expect(downloads).toEqual([[undefined, undefined], ['bytes=2-', etag], ['bytes=2-', changed]]);
         expect(await member.read()).toMatchObject({ session: null });
         const lookup = vi.spyOn(identity, 'invitation');
         try {

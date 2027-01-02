@@ -129,7 +129,7 @@ export async function prepareSelectedPackageRuntimeEligibility(
             let blockCode: PluginRuntimeManifestBlockCode | undefined;
             if (!input.packageRuntimeDecision.allowed) {
                 blockCode = input.packageRuntimeDecision.code;
-            } else if (catalog.manifest.trust === 'trusted-host' && input.event.context?.remoteWorkspace === true &&
+            } else if (catalog.manifest.trust === 'trusted-host' && input.event.context.remoteWorkspace === true &&
                 input.event.context.remoteTrustedPlugins !== true) {
                 blockCode = 'package-policy-denied';
             } else if (

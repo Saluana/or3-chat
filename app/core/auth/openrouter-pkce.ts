@@ -8,7 +8,7 @@ export interface OpenRouterPkceAttempt {
     state: string;
     method: 'S256' | 'plain';
     consumed?: boolean;
-    remote?: { owner: string; expires: number };
+    remote?: { owner: string; expires: number; member?: boolean };
     callback?: { code: string; state: string };
 }
 

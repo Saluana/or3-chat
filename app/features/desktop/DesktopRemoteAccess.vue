@@ -80,7 +80,8 @@ async function share() {
             </div>
             <p v-if="error || status?.problem" role="alert" class="dashboard-list-footnote text-error">{{ summary }}</p>
             <UButton v-if="(error || status?.state === 'unavailable') && status?.state !== 'authorizing'"
-                color="neutral" variant="outline" class="self-start" :loading="pending === 'status'" :disabled="busy" @click="act('status')">
+                color="neutral" variant="outline" class="self-start" :loading="pending === 'status' || pending === 'disable'" :disabled="busy"
+                @click="act(status?.state === 'unavailable' && !statusFailed ? 'disable' : 'status')">
                 {{ error && !statusFailed ? 'Check status' : 'Try again' }}
             </UButton>
         </section>

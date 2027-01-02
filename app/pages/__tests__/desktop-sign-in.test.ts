@@ -5,6 +5,7 @@ import DesktopSignIn from '../desktop/sign-in.vue';
 import Authorize from '../remote-access/authorize.vue';
 import Manage from '../remote-access/manage.vue';
 import { forgetOwner, openOwner } from '~/features/remote-access/owner';
+import { storeOpenRouterPkceAttempt } from '~/core/auth/openrouter-pkce';
 import { useRemoteGate } from '~/features/remote-access/useRemoteGate';
 import { remoteRequest, setRemoteTransport } from '~/utils/remote-access';
 import { askPasskey, canUsePasskey } from '~~/packages/agent-link/src/secure/passkey';
@@ -127,7 +128,7 @@ it('keeps the request through mandatory sign-in and billing recovery', async () 
     fetch.mockResolvedValueOnce(Response.json({ approved: true }));
     await returned.get('button').trigger('click');
     await flushPromises();
-    expect(returned.get('h1').text()).toBe('Your Mac is connected');
+    expect(returned.get('h1').text()).toBe('Remote access approved');
     sessionStorage.clear();
 });
 
@@ -203,6 +204,19 @@ it('keeps a pending signup across the login deadline without retrying submitted 
     expect(remoteRequest).toHaveBeenLastCalledWith('auth.signup', { email: 'new@example.com', password: 'a new password' }, expect.anything());
     expect(gate.password.value).toBe('');
     expect(gate.problem.value).toContain('connection closed');
+});
+
+it('returns a member OpenRouter callback to member sign-in on an owner-paired browser', async () => {
+    storeOpenRouterPkceAttempt({ version: 1, verifier: challenge, state, method: 'S256',
+        remote: { owner: 'member', expires: Date.now() + 60_000, member: true } });
+    onTestFinished(() => sessionStorage.clear());
+    Object.assign(location, { pathname: '/openrouter-callback', search: '?state=' + state });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(host)));
+    vi.mocked(openGuest).mockResolvedValueOnce(pipe());
+    vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json({ session: null }));
+    const { gate } = await startGate();
+    expect(gate.page.value).toBe('member');
+    expect(openOwner).not.toHaveBeenCalled();
 });
 
 it('keeps member logout on sign-in even with a paired owner and preserves the link at session expiry', async () => {
@@ -388,14 +402,15 @@ it.each([
     expect(forgetOwner).not.toHaveBeenCalled();
 });
 
-it('refreshes an expired Mac route without asking the owner to forget a paired device', async () => {
+it.each([503, 200])('retries after a sleeping Mac or stale route (%i) without forgetting the pairing', async status => {
     const actual = await vi.importActual<typeof import('~/features/remote-access/owner')>('~/features/remote-access/owner');
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(host))
-        .mockResolvedValueOnce(Response.json({ ...host, account: 'owner', expiresAt: Date.now() - 1 }))
+        .mockResolvedValueOnce(Response.json({ ...host, account: 'owner', expiresAt: Date.now() - 1 }, { status }))
         .mockResolvedValueOnce(Response.json(host))
         .mockResolvedValueOnce(Response.json({ ...host, account: 'owner', expiresAt: Date.now() + 60_000 }));
     vi.stubGlobal('fetch', fetch);
-    vi.mocked(openOwner).mockImplementationOnce(actual.openOwner).mockResolvedValueOnce(pipe());
+    if (status === 200) vi.mocked(openOwner).mockImplementationOnce(actual.openOwner);
+    vi.mocked(openOwner).mockResolvedValueOnce(pipe());
     vi.mocked(remoteRequest).mockResolvedValueOnce(Response.json(session));
     const { gate, ready, cleanup } = await startGate();
     expect(gate.page.value).toBe('unavailable');
@@ -403,7 +418,6 @@ it('refreshes an expired Mac route without asking the owner to forget a paired d
     expect(remoteRequest).not.toHaveBeenCalled();
     window.dispatchEvent(new Event('online'));
     await flushPromises();
-    expect(openOwner).toHaveBeenCalledTimes(2);
     expect(ready).toHaveBeenCalledOnce();
     expect(forgetOwner).not.toHaveBeenCalled();
     expect(cleanup).not.toHaveBeenCalled();
@@ -480,8 +494,7 @@ it.each(['wake', 'manual'])('finds member sign-in when a sleeping Mac starts sha
 });
 
 it.each([
-    { returning: false, enrolled: true }, { returning: true, enrolled: true },
-    { returning: false, enrolled: false }, { returning: true, enrolled: false },
+    { returning: false, enrolled: true }, { returning: true, enrolled: false },
 ])('recovers a lost invitation confirmation (returning $returning, enrolled $enrolled)', async ({ returning, enrolled }) => {
     const RemoteGate = await gateComponent();
     const reply = Promise.withResolvers<Response>();

@@ -91,7 +91,7 @@ The directory uses the billing database and checks for paid access or renewal
 grace. Pending approvals, device sessions and relay admissions are in memory.
 Disconnect invalidates the credential and retains the owner's address.
 Account deletion retires the address even when the directory is disabled.
-Uninterrupted renewals and grace preserve pairing without renewing the Mac’s
+If a renewal notice is late, the directory pauses access at the paid boundary and keeps the binding pending reconciliation. Uninterrupted renewals and grace preserve pairing without renewing the Mac’s
 live connection. A lapse, pause, review hold or replacement subscription
 requires the owner to approve the Mac again. Local files stay on the Mac.
 

@@ -24,7 +24,7 @@ vi.mock('~/core/auth/useUserApiKey', () => ({
 }));
 vi.mock('~/core/auth/openrouter-auth', () => ({ exchangeOpenRouterCode: mocks.exchange }));
 
-vi.mock('~/utils/remote-access', () => ({ isRemoteAccess: () => mocks.remote }));
+vi.mock('~/utils/remote-access', () => ({ isRemoteAccess: () => mocks.remote, isRemoteMember: () => false }));
 
 import Callback from '../openrouter-callback.vue';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';

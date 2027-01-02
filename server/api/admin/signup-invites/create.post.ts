@@ -23,9 +23,17 @@ export default defineEventHandler(async event => {
     const exp = Math.floor(Date.now() / 1000) + body.expiresInSeconds;
     const token = createSignupInviteCode();
     if (context.principal.kind !== 'super_admin') throw createError({ statusCode: 403, statusMessage: 'Forbidden' });
-    await store.createSignupInvite!({ id, email, token_hash: hashSignupInviteCode(token, secret), expires_at: exp * 1000, created_by_admin: context.principal.username });
     const shared = remoteAdmin();
-    const inviteUrl = shared ? `${shared.inviteOrigin?.() ?? shared.origin}/#invite=${encodeURIComponent(token)}` : `/?invite=${encodeURIComponent(token)}`;
+    let origin = shared?.origin;
+    if (shared?.inviteOrigin) {
+        try {
+            origin = await shared.inviteOrigin();
+        } catch {
+            throw createError({ statusCode: 503, statusMessage: 'Check that your Mac is online and sharing, then create the invitation again.' });
+        }
+    }
+    await store.createSignupInvite!({ id, email, token_hash: hashSignupInviteCode(token, secret), expires_at: exp * 1000, created_by_admin: context.principal.username });
+    const inviteUrl = origin ? `${origin}/#invite=${encodeURIComponent(token)}` : `/?invite=${encodeURIComponent(token)}`;
     await notifyInviteCreated({
         kind: 'signup', inviteId: id, email, expiresAt: exp * 1000, inviteUrl,
     });

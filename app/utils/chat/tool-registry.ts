@@ -17,10 +17,11 @@ import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
  * - Handlers must return a string
  */
 
-import { markRaw, ref, watch, computed, type Ref } from 'vue';
-import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
+import { markRaw, ref, watch, type Ref } from 'vue';
+import type { ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
 import {
     toolRegistryState as registryState,
+    useToolRegistryRead,
     toolReadOnlyRegistrations as readOnlyRegistrations,
     isChatToolSelected,
     isToolAvailable,
@@ -57,7 +58,6 @@ import {
     MAX_TOOL_ARGUMENT_BYTES,
     MAX_TOOL_DURABLE_RESULT_BYTES,
 } from '~~/shared/chat/tool-limits';
-import type { ChatToolPreferences } from './tool-preferences';
 import { cloudConnectorBindingEquals, cloudConnectorChangedText, connectorUncertainResult } from '~~/shared/chat/cloud-connectors';
 import { afterConnectorExecution, onConnectorWriteDispatched } from '~/utils/connectors/action-review';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
@@ -352,17 +352,7 @@ export function useToolRegistry() {
         persistEnabledStates();
     }
 
-    /**
-     * List all registered tools as a reactive computed array.
-     */
-    const listTools = computed(() => Array.from(registryState.tools.values()));
-
-    /**
-     * Get a tool by name (for handler lookup).
-     */
-    function getTool(name: string): RegisteredTool | undefined {
-        return registryState.tools.get(name);
-    }
+    const { listTools, getTool, getEnabledDefinitions } = useToolRegistryRead();
 
     /**
      * Toggle or set enabled state for a tool.
@@ -387,24 +377,6 @@ export function useToolRegistry() {
                 if (tool.manualWidget) tool.manualWidget.value = enabled;
             }
         }
-    }
-
-    /**
-     * Get all tool definitions that are currently enabled (for OpenRouter).
-     */
-    function getEnabledDefinitions(context: ToolAvailabilityContext = { workspaceId: null, threadId: null }, preferences?: ChatToolPreferences): ToolDefinition[] {
-        return Array.from(registryState.tools.values())
-            .filter(tool => {
-                const selected = tool.chatOptInKey
-                    ? preferences?.connectorsEnabled !== false && preferences?.tools[tool.chatOptInKey] === true
-                    : preferences ? preferences.enabled && isChatToolSelected(tool, preferences) : !tool.requiresChatOptIn && tool.enabled.value;
-                return selected && isToolAvailable(tool, context);
-            })
-            .map((tool) => {
-                const readOnly = readOnlyRegistrations.has(tool) ? true : undefined;
-                const { ui } = tool.definition;
-                return { ...tool.definition, ui: ui || readOnly ? { ...ui, readOnly } : undefined };
-            });
     }
 
     /**

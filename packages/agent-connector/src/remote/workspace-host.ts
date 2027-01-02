@@ -46,7 +46,7 @@ export interface HostOptions {
     restored: boolean;
     startHost?: typeof startIroh;
     configureRemoteAdmin(info: {
-        origin: string; inviteOrigin(): string; sharedSince: number; mode: RegistrationMode; saveMode(mode: RegistrationMode): Promise<void>;
+        origin: string; inviteOrigin(): Promise<string>; sharedSince: number; mode: RegistrationMode; saveMode(mode: RegistrationMode): Promise<void>;
     } | null): void;
     serve(pipe: MessagePipe, access: {
         origin: string; workspaceOrigin: string; role: 'owner' | 'member'; revision: number; sharingGeneration: number;
@@ -57,7 +57,7 @@ export interface HostOptions {
 const LEASE_MS = 300_000;
 const RENEW_MS = 120_000;
 class Refused extends Error {}
-const failure = 'Remote access is unavailable. Your local server is still running.';
+const failure = 'Couldn’t finish turning off remote access. Check the free space on your Mac and try again.';
 
 async function startIroh(secretKey: Uint8Array, admit: (id: string) => Promise<string>) {
     const { SecretKey } = await import('@number0/iroh');
@@ -218,18 +218,25 @@ export class WorkspaceHost {
             return relayAddress(relayUrl);
         });
         if (!this.current(epoch)) return running.stop();
+        let links: WorkspaceLinks;
+        try {
+            this.#store.setToggles({ userEnabled: true, instanceEnabled: true, hostRemoteEnabled: true });
+            links = new WorkspaceLinks({
+                store: this.#store, lock: this.#lock, origin: binding.origin, key,
+                validate: grant => this.post('validate', { grant, revision: binding.revision }, binding.credential),
+                active: () => this.#running === running && this.active(),
+                serve: (pipe, owner) => this.#options.serve(pipe, {
+                    ...owner, role: 'owner', origin: binding.origin, revision: this.#state.revision,
+                    sharingGeneration: this.#state.sharingGeneration, authenticated() {},
+                }),
+            });
+            if (pair) links.offer(running.route);
+        } catch (error) {
+            await running.stop().catch(() => {});
+            throw error;
+        }
         this.#running = running;
-        this.#store.setToggles({ userEnabled: true, instanceEnabled: true, hostRemoteEnabled: true });
-        const links = this.#links = new WorkspaceLinks({
-            store: this.#store, lock: this.#lock, origin: binding.origin, key,
-            validate: grant => this.post('validate', { grant, revision: binding.revision }, binding.credential),
-            active: () => this.#running === running && this.active(),
-            serve: (pipe, owner) => this.#options.serve(pipe, {
-                ...owner, role: 'owner', origin: binding.origin, revision: this.#state.revision,
-                sharingGeneration: this.#state.sharingGeneration, authenticated() {},
-            }),
-        });
-        if (pair) links.offer(running.route);
+        this.#links = links;
         void this.listen(running, links).catch(() => {});
         await this.refresh(epoch);
     }
@@ -298,7 +305,17 @@ export class WorkspaceHost {
             // close it so the next renewal must retry the local configuration.
             try {
                 this.#options.configureRemoteAdmin({
-                    origin: binding.origin, inviteOrigin: () => this.linkOrigin(binding),
+                    origin: binding.origin,
+                    inviteOrigin: async () => {
+                        // A custom name may have been disabled since the previous lease.
+                        if (this.#lease?.addressName) {
+                            await this.#pending;
+                            await this.refresh(epoch);
+                        }
+                        if (!this.current(epoch) || guest !== this.#gateway || !guest.online || !this.active())
+                            throw Error('Sharing unavailable');
+                        return this.linkOrigin(binding);
+                    },
                     sharedSince, mode: this.#state.registrationMode ?? 'invite_only',
                     saveMode: async mode => {
                         if (!this.active() || guest !== this.#gateway || !guest.online ||

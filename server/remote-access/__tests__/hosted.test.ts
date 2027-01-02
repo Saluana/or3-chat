@@ -55,8 +55,8 @@ function fixture(shared = false, cloud = origin) {
         const auth = { credential: result.credential, revision, sharingGeneration: 1 };
         const endpoint = owner === 'alice' ? 'a'.repeat(64) : 'b'.repeat(64);
         const route = makeRoute(endpoint, relay);
-        const renew = (mode: 'shared' | 'private', sharingGeneration = 1) =>
-            directory.renew(directory.host(auth.credential, revision, now), { mode, sharingGeneration, revision, route }, relay, now);
+        const renew = (mode: 'shared' | 'private', sharingGeneration = 1, at = now) =>
+            directory.renew(directory.host(auth.credential, revision, at), { mode, sharingGeneration, revision, route }, relay, at);
         return { auth, endpoint, renew, slug, requestId, verifier, input };
     }
     return { db, directory, paid, enroll, restart };
@@ -139,6 +139,9 @@ describe('hosted remote access', () => {
         directory.admit(row, device, 'device', now, cookie);
         expect(directory.admits(device, now)).toBe(true);
         expect(directory.admits(device, row.expiresAt)).toBe(false);
+        expect(() => directory.device(cookie, mac.slug, row.expiresAt)).toThrow(expect.objectContaining({ statusCode: 503 }));
+        mac.renew('private', 1, row.expiresAt);
+        expect(directory.device(cookie, mac.slug, row.expiresAt).row.revision).toBe(row.revision);
         paid.clear();
         expect(directory.admits(mac.endpoint, now)).toBe(false);
         expect(() => mac.renew('private')).toThrow();

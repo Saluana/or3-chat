@@ -5,7 +5,7 @@ import { createError } from 'h3';
 type Mode = 'disabled' | 'invite_only' | 'open';
 type RemoteAdmin = {
     origin: string;
-    inviteOrigin?: () => string;
+    inviteOrigin?: () => string | Promise<string>;
     sharedSince: number;
     mode: Mode;
     opening?: boolean;

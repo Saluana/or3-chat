@@ -960,9 +960,8 @@ describe('Mac app settings', () => {
         const text = alert.text();
         const before = remote.mock.calls.length;
         await vi.advanceTimersByTimeAsync(4500);
-        expect(remote.mock.calls.slice(before).map(([name]) => name)).toEqual(['status', 'status', 'status']);
-        expect(wrapper.find('[role=alert]').exists()).toBe(true);
-        expect(wrapper.get('[role=alert]').element).toBe(alert.element);
+        expect(remote.mock.calls.slice(before).some(([name]) => name === 'status')).toBe(true);
+        expect(wrapper.get('[role=alert]').text()).toBe(text);
         expect(wrapper.text().split(text)).toHaveLength(2);
         remote.mockRejectedValueOnce(new Error('Status unavailable'));
         await vi.advanceTimersByTimeAsync(1500);

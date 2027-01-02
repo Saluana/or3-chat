@@ -51,7 +51,15 @@ type Transfer = {
 };
 
 /** Omit dispatch on the browser. A pipe never accepts requests in both directions. */
-export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
+export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch, sharedGuest = false) {
+    // One guest tab shares the relay's 128 MiB/minute source budget in both directions.
+    // Pace file frames and download credits only. Leave room for chat and protocol traffic.
+    let nextFile = -Infinity;
+    async function pace(bytes: number) {
+        const now = performance.now();
+        nextFile = Math.max(now - 1000, nextFile) + bytes * 1000 / (1.5 * 1024 * 1024);
+        if (nextFile > now) await new Promise(resolve => setTimeout(resolve, nextFile - now));
+    }
     const active = new Map<number, Transfer>();
     let closed = false, serial = 0;
     const send = (id: number, type: number, data?: Uint8Array) => {
@@ -93,10 +101,17 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
         pipe.close();
     }
     function stream(id: number, item: Transfer): ReadableStream<Uint8Array> {
+        let accounted = 0;
         return new ReadableStream<Uint8Array>({
             start(controller) { item.input = controller; },
             async pull(controller) {
                 while (!item.end && active.has(id) && item.outstanding < (controller.desiredSize ?? 0)) {
+                    if (sharedGuest && item.op === 'file.download' && item.received > accounted) {
+                        const bytes = item.received - accounted;
+                        accounted = item.received;
+                        await pace(bytes);
+                        continue;
+                    }
                     item.outstanding++;
                     await send(id, MORE).catch(close);
                 }
@@ -119,8 +134,13 @@ export function workspaceChannel(pipe: MessagePipe, dispatch?: Dispatch) {
                     item.stop.signal.throwIfAborted();
                     if (!item.credit) await new Promise<void>(resolve => { item.wake = resolve; });
                     item.stop.signal.throwIfAborted();
+                    const chunk = value.subarray(pos, pos + CHUNK);
+                    if (sharedGuest && item.op === 'file.upload') {
+                        await pace(chunk.byteLength);
+                        item.stop.signal.throwIfAborted();
+                    }
                     item.credit--;
-                    await send(id, DATA, value.subarray(pos, pos + CHUNK));
+                    await send(id, DATA, chunk);
                 }
             }
             if (!item.stop.signal.aborted) await send(id, END);

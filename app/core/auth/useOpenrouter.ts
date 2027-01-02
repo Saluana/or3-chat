@@ -1,4 +1,4 @@
-import { isRemoteAccess } from '~/utils/remote-access';
+import { isRemoteAccess, isRemoteMember } from '~/utils/remote-access';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /**
  * @module app/core/auth/useOpenrouter
@@ -187,7 +187,7 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
             }
             // Keep the remote attempt in this tab. Only the Mac can exchange it.
             storeOpenRouterPkceAttempt({ version: 1, verifier: codeVerifier, state, method: codeChallengeMethod,
-                ...(owner && { remote: { owner, expires: Date.now() + 600_000 } }),
+                ...(owner && { remote: { owner, member: isRemoteMember(), expires: Date.now() + 600_000 } }),
             });
 
             // default callback to current origin + known path when not provided

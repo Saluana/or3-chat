@@ -11,6 +11,7 @@ import { fixture } from './fixture.ts';
 import { memoryStore, until } from './linked-fixture.ts';
 import { WorkspaceHost, type HostOptions } from '../../src/remote/workspace-host.ts';
 import { join } from 'node:path';
+import { JournalStore } from '../../src/storage/index.ts';
 
 async function macFixture(t: TestContext, sharedAvailable = false, directory = 'https://or3.chat') {
     const { dataDir } = fixture(t);
@@ -79,6 +80,18 @@ test('a missing renewal route retries the same Mac binding, but a refused renewa
     assert.equal((await host.request('status')).state, 'expired');
 });
 
+test('a failed host startup write retries the listener before advertising pairing', async t => {
+    const { host } = await macFixture(t, true);
+    await host.request('sleep');
+    t.mock.method(JournalStore.prototype, 'setToggles', () => { throw Error('Disk full'); }, { times: 1 });
+    await host.request('wake');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('status')).origin, undefined);
+    t.mock.timers.tick(10_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await host.request('pair')).pairing, true);
+});
+
 test('copy and QR follow the paid name on renewal without changing the enrolled origin', async t => {
     const { host, resume, lease } = await macFixture(t, false, 'https://staging.or3.chat');
     t.mock.timers.tick(120_000);
@@ -118,7 +131,7 @@ test('Shared resumes only after registration recovers and stays private when swi
         close() { if (this.readyState === 1) sockets--; this.readyState = 3; }
     } as unknown as typeof WebSocket;
     let full = false, configured = false;
-    let inviteOrigin!: () => string;
+    let inviteOrigin!: () => Promise<string>;
     options.configureRemoteAdmin = state => {
         if (state && full) throw Error('No space');
         if (state) inviteOrigin = state.inviteOrigin;
@@ -126,13 +139,12 @@ test('Shared resumes only after registration recovers and stays private when swi
     };
     assert.equal((await host.request('shared')).mode, 'shared');
     const currentInvite = inviteOrigin;
-    assert.equal(currentInvite(), lease.origin);
+    assert.equal(await currentInvite(), lease.origin);
     lease.addressName = 'studio';
     await host.request('pair');
-    assert.equal(currentInvite(), 'https://studio.or3.net');
+    assert.equal(await currentInvite(), 'https://studio.or3.net');
     lease.addressName = undefined;
-    await host.request('pair');
-    assert.equal(currentInvite(), lease.origin);
+    assert.equal(await currentInvite(), lease.origin);
     await host.request('sleep');
     full = true;
     await host.request('wake');

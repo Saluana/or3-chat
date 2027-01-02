@@ -199,6 +199,11 @@ it('classifies API writes by their mutation guard or non-cookie authority', asyn
         'requireWebhookApiContext', 'accountRequest', 'shopChange',
     ]);
     const admin = new Set(['requireAdminApiContext', 'requireAdminApi', 'requireAdminWebhookApiContext', 'requireSupportAdmin']);
+    const mutations = new Map([
+        ['billingUser', ['checkout', 'refresh', 'portal']],
+        ['connectionRoute', ['connect', 'disconnect', 'poll']],
+        ['defineSyncDataHandler', ['push', 'cursor']],
+    ]);
     const missing: string[] = [];
     for (const [root, prefix] of [
         ['server/api', ''], ['packages/hosted-billing/runtime/server/routes', 'billing/'],
@@ -213,18 +218,26 @@ it('classifies API writes by their mutation guard or non-cookie authority', asyn
             function checksOrigin(node: import('typescript').Node): boolean {
                 if (ts.isCallExpression(node)) {
                     const name = node.expression.getText(source);
-                    const option = node.arguments[1]?.getText(source) ?? '';
+                    const option = node.arguments[1];
                     if (guarded.has(name)) return true;
                     if (!visited.has(name)) {
                         visited.add(name);
                         const local = source.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === name);
                         if (local && checksOrigin(local)) return true;
                     }
-                    if (admin.has(name) && /\bmutation:\s*(?:true\b|event\.method === 'POST')/.test(option)) return true;
-                    if (name === 'requireSignupInviteStore' && option === 'true') return true;
-                    if (name === 'billingUser' && /^'(checkout|refresh|portal)'$/.test(option)) return true;
-                    if (name === 'connectionRoute' && /^'(connect|disconnect|poll)'$/.test(option)) return true;
-                    if (name === 'defineSyncDataHandler' && /^'(push|cursor)'$/.test(node.arguments[0]?.getText(source) ?? '')) return true;
+                    if (admin.has(name) && option && ts.isObjectLiteralExpression(option)) {
+                        return option.properties.some(property => {
+                            if (!ts.isPropertyAssignment(property) || property.name.getText(source) !== 'mutation') return false;
+                            const value = property.initializer;
+                            return value.kind === ts.SyntaxKind.TrueKeyword || (ts.isBinaryExpression(value)
+                                && value.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+                                && value.left.getText(source) === 'event.method'
+                                && ts.isStringLiteral(value.right) && value.right.text === 'POST');
+                        });
+                    }
+                    if (name === 'requireSignupInviteStore' && option?.kind === ts.SyntaxKind.TrueKeyword) return true;
+                    const action = name === 'defineSyncDataHandler' ? node.arguments[0] : option;
+                    if (action && ts.isStringLiteral(action) && mutations.get(name)?.includes(action.text)) return true;
                     if (route === 'admin/pro/acquire.post' && name === 'defineEventHandler' && node.arguments[0]?.getText(source) === 'acquire') return true;
                 }
                 return ts.forEachChild(node, child => checksOrigin(child) || undefined) === true;
@@ -232,6 +245,6 @@ it('classifies API writes by their mutation guard or non-cookie authority', asyn
             if (!checksOrigin(handler)) missing.push(route);
         }
     }
-    expect(missing, 'Guard new cookie writes before reading their body or handling the request').toEqual([]);
+    expect(missing, 'Classify new write handlers by their mutation guard or non-cookie authority').toEqual([]);
     expect([...exceptions], 'Remove stale route classifications').toEqual([]);
 });

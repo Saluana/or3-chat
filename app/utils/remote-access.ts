@@ -26,11 +26,15 @@ export function isRemoteWorkspacePaused() {
     return remote && (!current || !workspaceReady);
 }
 
-export function setRemoteTransport(pipe: MessagePipe | null) {
+let memberSession = false;
+export function isRemoteMember() { return memberSession; }
+
+export function setRemoteTransport(pipe: MessagePipe | null, member = false) {
+    memberSession = member;
     workspaceReady = false;
     authenticated = false;
     const last = current;
-    current = pipe ? workspaceChannel(pipe) : undefined;
+    current = pipe ? workspaceChannel(pipe, undefined, member) : undefined;
     last?.close();
     if (current) {
         remote = true;
@@ -92,7 +96,7 @@ export async function workspaceFetch(input: RequestInfo | URL, init: RequestInit
     };
     if (op === 'file.upload' || op === 'file.download') hints.file = url.searchParams.get('handle') ?? '';
     const payload: unknown = op === 'file.download'
-        ? { ranges: true, range: headers.get('range'), validator: headers.get('if-range') }
+        ? { range: headers.get('range'), validator: headers.get('if-range') }
         : op === 'file.policy' || op === 'chat.limits' || op === 'workspace.models' ? { workspaceId: url.searchParams.get('workspaceId') }
         : typeof init.body === 'string' ? JSON.parse(init.body) : init.body ?? {};
     if (op === 'file.upload' && !(payload instanceof Blob)) throw new TypeError('Invalid file.');

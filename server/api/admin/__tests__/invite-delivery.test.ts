@@ -43,7 +43,10 @@ it('uses the Mac’s current address for new invitations while keeping the origi
     const origin = 'https://m-0123456789ab.or3.net';
     let address = 'https://studio.or3.net';
     try {
-        configureRemoteAdmin({ origin, inviteOrigin: () => address, sharedSince: 1, mode: 'invite_only' });
+        const inviteOrigin = vi.fn(async () => address).mockRejectedValueOnce(new Error('offline'));
+        configureRemoteAdmin({ origin, inviteOrigin, sharedSince: 1, mode: 'invite_only' });
+        await expect(createSignup({} as never)).rejects.toMatchObject({ statusCode: 503 });
+        expect(fixture.saveSignup).not.toHaveBeenCalled();
         for (const target of [address, origin]) {
             address = target;
             const { invite } = await createSignup({} as never);

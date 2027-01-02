@@ -10,6 +10,7 @@ export const secret = () => randomBytes(32).toString('base64url');
 export const digest = (value: string) => createHash('sha256').update(value).digest('base64url');
 export const denied = () => createError({ statusCode: 403, statusMessage: 'Remote access unavailable' });
 export const missing = () => createError({ statusCode: 404, statusMessage: 'Not found' });
+const unavailable = () => createError({ statusCode: 503, statusMessage: 'Temporarily unavailable' });
 const conflict = () => createError({ statusCode: 409, statusMessage: 'Review your connected Mac and try again.' });
 const LEASE = 5 * 60_000;
 const APPROVAL = 5 * 60_000;
@@ -164,7 +165,7 @@ export class RemoteDirectory {
         if (end === null) throw createError({ statusCode: 423, statusMessage: 'Remote access is suspended.' });
         if (end <= now || !Number.isSafeInteger(end)) {
             const row = this.byOwner(owner);
-            if (row?.installationId) this.withdraw(row);
+            if (row?.installationId && row.planEnd > now) this.withdraw(row);
             throw createError({ statusCode: 402, statusMessage: 'A paid OR3 plan is required.' });
         }
         return end;
@@ -263,11 +264,9 @@ export class RemoteDirectory {
             .get(digest(credential)) as Binding | undefined;
         if (!row || row.revision !== revision) throw denied();
         if (!disconnect) {
-            // Billing reconciliation moves this boundary for continuous coverage only.
-            if (row.planEnd <= now) {
-                this.withdraw(row);
-                throw denied();
-            }
+            // Only reconciliation can confirm continuity. Keep the binding dormant
+            // while a renewal notice is pending, without extending access.
+            if (row.planEnd <= now) throw unavailable();
             row.planEnd = this.requirePaid(row.owner, now);
         }
         return row;
@@ -354,8 +353,10 @@ export class RemoteDirectory {
     device(cookie: string, slug: string, now: number, alias?: string) {
         const session = this.sessions.get(digest(cookie));
         if (!session || session.expiresAt <= now || session.slug !== slug || session.alias !== alias) throw denied();
-        const row = this.active(slug, now);
-        if (session.revision !== row.revision) throw denied();
+        const row = this.byName(slug);
+        if (!row || session.revision !== row.revision) throw denied();
+        if (!row.endpoint || row.expiresAt <= now || row.planEnd <= now) throw unavailable();
+        this.requirePaid(row.owner, now);
         const offer = this.offers.get(slug);
         return { row, offer: offer && offer.endsAt > now ? offer : undefined };
     }

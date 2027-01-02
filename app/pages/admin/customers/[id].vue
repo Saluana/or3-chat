@@ -582,7 +582,11 @@ async function submitAction() {
         actionReason.value = '';
         pendingOperation.value = null;
         await loadBilling();
-        notice.value = { tone: 'success', title: `${actionTitle.value}: applied.`, description: billing.value ? `Now: ${billing.value.access.allowed ? 'Cloud access allowed' : 'Cloud access blocked'} · ${sourceLabels[billing.value.access.source]}` : undefined };
+        notice.value = actionKind.value === 'pause_remote' || actionKind.value === 'resume_remote'
+            ? { tone: 'success', title: actionLabels[actionKind.value]!, description: actionKind.value === 'pause_remote'
+                ? 'Existing connections may take up to five minutes to close.'
+                : 'The owner can reconnect their Mac and pair devices again.' }
+            : { tone: 'success', title: `${actionTitle.value}: applied.`, description: billing.value ? `Now: ${billing.value.access.allowed ? 'Cloud access allowed' : 'Cloud access blocked'} · ${sourceLabels[billing.value.access.source]}` : undefined };
         announcement.value = notice.value.title;
     } catch (error) {
         const status = (error as { statusCode?: number }).statusCode ?? (error as { response?: { status?: number } }).response?.status;

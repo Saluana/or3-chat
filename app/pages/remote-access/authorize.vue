@@ -111,8 +111,8 @@ async function approve() {
                 :variant="[402, 409].includes(status) ? 'outline' : 'solid'" @click="preview">{{ status === 401 ? 'Sign in' : 'Try again' }}</UButton>
         </template>
         <template v-else-if="done">
-            <h1>Your Mac is connected</h1>
-            <p role="status">Return to OR3 on your Mac to pair a device.</p>
+            <h1>Remote access approved</h1>
+            <p role="status">Return to OR3 on your Mac to finish connecting and pair a device.</p>
         </template>
         <template v-else-if="request">
             <h1>{{ request.kind === 'mac' ? 'Enable remote access?' : 'Connect this device?' }}</h1>

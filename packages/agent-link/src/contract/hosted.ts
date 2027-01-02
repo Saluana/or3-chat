@@ -105,12 +105,3 @@ export interface RemoteDevice {
     expiresAt: number;
     account: string;
 }
-
-export interface GatewayAuth { credential: string; revision: number; sharingGeneration: number }
-export type GatewayControl = { type: 'ready' } | { type: 'open'; handle: string; origin: string };
-export interface GatewayConfirmation {
-    type: 'authenticated';
-    handle: string;
-    revision: number;
-    sharingGeneration: number;
-}

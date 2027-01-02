@@ -207,7 +207,12 @@
                             </template>
                         </USelectMenu>
                     </div>
-                    <div v-if="registeredTools.length || chatConnectors.connectors.value.length"
+                    <div v-if="remoteChat && registeredTools.length" class="chat-settings-row-item">
+                        <span class="chat-settings-icon" aria-hidden="true"><UIcon :name="iconToolWrench" class="size-4" /></span>
+                        <span class="chat-settings-row-title">Plugin tools</span>
+                        <span class="chat-settings-option-value">Available on the Mac</span>
+                    </div>
+                    <div v-else-if="!remoteChat && (registeredTools.length || chatConnectors.connectors.value.length)"
                         class="chat-settings-row-item chat-settings-tools-entry">
                         <button ref="toolsButton" type="button" class="chat-settings-row-trigger" @click="openTools">
                             <span class="chat-settings-icon" aria-hidden="true"><UIcon :name="iconToolWrench" class="size-4" /></span>
@@ -575,6 +580,7 @@ import ConnectorKeyForm from '~/components/connectors/ConnectorKeyForm.vue';
 import { useChatConnectors } from '~/composables/connectors/useConnectors';
 import { computed, nextTick, onScopeDispose, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
+import { isRemoteAccess } from '~/utils/remote-access';
 import { useToolRegistry } from '~/utils/chat/tools-public';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -662,6 +668,7 @@ const showAgentSettings = computed(() =>
     Boolean(props.agentBinding || props.agentThread) || agentIsolation.isAgent.value);
 
 // Tool Registry
+const remoteChat = isRemoteAccess();
 const toolRegistry = useToolRegistry();
 const toolPreferences = props.toolPreferences ?? useChatToolPreferences({
     threadId: () => props.threadId, draftId: () => props.paneId,
@@ -795,6 +802,7 @@ watch(groupedToolCategories, (groups) => {
 });
 
 async function navigateToCategory(category: string | null, showTools = true) {
+    if (remoteChat && showTools) return;
     if (!showTools) lockedHeight.value = undefined;
     else if (!toolsView.value) lockedHeight.value = root.value?.offsetHeight;
     navigatingBack.value = !category && (Boolean(activeGroup.value) || !showTools);

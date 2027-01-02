@@ -86,8 +86,7 @@ export function fileHandles() {
             const file = files.get(id);
             if (!file || file.upload !== upload || file.until <= Date.now()) return;
             files.delete(id);
-            // Older tabs reject unfamiliar response metadata. Only send range headers on opt-in.
-            if (!upload && data.ranges === true) {
+            if (!upload) {
                 const { range, validator } = data;
                 const headers: Record<string, string> = {};
                 if (range !== null || validator !== null) {
@@ -99,7 +98,7 @@ export function fileHandles() {
                 }
                 return { method: 'GET', path: file.path, downloadRanges: true, headers };
             }
-            return { method: upload ? 'PUT' : 'GET', path: file.path, mime: file.mime, body: upload ? body : undefined };
+            return { method: 'PUT', path: file.path, mime: file.mime, body };
         },
     };
 }

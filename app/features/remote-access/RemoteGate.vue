@@ -73,7 +73,7 @@ watchEffect(() => {
                     :aria-busy="connecting" @click="checkSharing">Check for member access</button>
             </template>
             <template v-else-if="page === 'waitingForPair'">
-                <p>On your Mac, open OR3 Settings → Server and backups → Remote access and choose <strong>Pair a device</strong>.</p>
+                <p>On your Mac, open OR3 Settings → Remote access and choose <strong>Pair a device</strong>.</p>
                 <p role="status">Waiting for your Mac… A code will appear here automatically.</p>
                 <button class="secondary" @click="end">Cancel</button>
             </template>

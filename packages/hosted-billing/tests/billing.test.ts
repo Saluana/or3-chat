@@ -459,7 +459,7 @@ describe('optional hosted billing', () => {
         expect((await service.refresh('alice')).paidUntil).toBe(current.items.data[0].current_period_end * 1000);
     });
 
-    it('renews an uninterrupted sleeping Mac through a delayed grace notice without extending the old lease', async () => {
+    it('keeps a Mac paired but offline when renewal arrives after a host retry', async () => {
         await customer();
         const current = subscription();
         const end = current.items.data[0]!.current_period_end;
@@ -467,6 +467,9 @@ describe('optional hosted billing', () => {
         await service.refresh('alice');
         const mac = sharedMac();
         const clock = vi.spyOn(Date, 'now').mockReturnValue((end + 30) * 1000);
+        expect(mac.wake).toThrow(expect.objectContaining({ statusCode: 503 }));
+        expect(() => mac.directory.active(mac.slug, Date.now())).toThrow();
+        expect(mac.directory.byOwner('alice')?.revision).toBe(mac.revision);
         Object.assign(current.items.data[0]!, { current_period_start: end, current_period_end: end + 86400 * 365 });
         Object.assign(current.latest_invoice.lines.data[0]!.period, { start: end, end: end + 86400 * 365 });
         Object.assign(current.latest_invoice, { status: 'draft', billing_reason: 'subscription_cycle', auto_advance: true, attempt_count: 0 });

@@ -55,10 +55,10 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
         isSsrAuthEnabled
     );
 
-    // Remote workspaces expose foreground chat only. Keep the admission count and wire request identical.
-    const { hostBody: body, providerBody } = await prepareOpenRouterDispatch(
-        isRemoteAccess() ? { ...params, tools: undefined, toolChoice: undefined } : params
-    );
+    if (isRemoteAccess() && params.tools?.length) {
+        throw new Error('This action needs plugin tools. Open OR3 on your Mac to use them.');
+    }
+    const { hostBody: body, providerBody } = await prepareOpenRouterDispatch(params);
     if (params.contextPolicy) body._context = captureContextEnvelope({ ...params.contextPolicy,
         requestedCompletionTokens: params.contextPolicy.requestedCompletionTokens ?? params.maxCompletionTokens });
 

@@ -4,6 +4,7 @@ import { LinkError, RECONNECT_MS, SILENCE_MS, type ChallengeAnswer, type Message
 import { askPasskey, canUsePasskey } from '~~/packages/agent-link/src/secure/passkey';
 import { nudgeWorkspaceSyncPull } from '~/core/sync/pull-nudge';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
+import { readOpenRouterPkceAttempt, isCurrentOpenRouterPkceAttempt } from '~/core/auth/openrouter-pkce';
 import { remoteRequest, setRemoteTransport } from '~/utils/remote-access';
 import { authorizeOwner, directory, DirectoryError, finishOwner, type takeFragment } from './directory';
 import { clearGuest, openGuest } from './guest';
@@ -357,7 +358,7 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     }
 
     function attach(pipe: MessagePipe, signal: AbortSignal) {
-        confirmTransport = setRemoteTransport(pipe);
+        confirmTransport = setRemoteTransport(pipe, role === 'member');
         void pipe.closed.then(() => failed(undefined, signal));
     }
 
@@ -473,6 +474,12 @@ export function useRemoteGate(fragment: ReturnType<typeof takeFragment>, ready: 
     }
     onMounted(() => {
         if (location.hash === '#owner') role = 'owner';
+        if (location.pathname === '/openrouter-callback') {
+            const attempt = readOpenRouterPkceAttempt();
+            if (attempt?.remote?.member === true && !attempt.consumed && attempt.remote.expires > Date.now()
+                && isCurrentOpenRouterPkceAttempt(attempt)
+                && (attempt.callback || new URLSearchParams(location.search).get('state') === attempt.state)) role = 'member';
+        }
         window.addEventListener('online', resume);
         document.addEventListener('visibilitychange', resume);
         window.addEventListener('or3:remote-session-ended', end);
